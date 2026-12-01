@@ -37,6 +37,7 @@ composable and util for a reference outside comments.
 | File | What it did | Status |
 |------|-------------|--------|
 | `migrate-sheet-full-mode.mjs` | Moved sheet dashboards from `interactive` to `full` | Ran on prod 2026-09-27 (3 dashboards); a re-run changes nothing |
+| `migrate-user-names.mjs` | Split `users.name` into `firstName` / `lastName`, then deleted `name` | Ran on prod: `split` 2026-11-24, `drop-name` 2026-11-25 (6/6 users each); no user has `name` now, so a re-run changes nothing |
 | `spike-sheets-read.mjs` | Read a sheet through a service account | Spike for the option not chosen ([google-sheets-embed-plan.md](../docs/OPERATIONS/archive/google-sheets-embed-plan.md)) |
 | `spike-sheets-addchart.mjs` | Added a chart to a sheet through the API | Same spike |
 
