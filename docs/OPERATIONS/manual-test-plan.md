@@ -503,7 +503,7 @@
 | 4.2.3 | Remove user from dashboard | 1. Select dashboard 2. Remove user 3. Save | User loses access | High | ✅ |
 | 4.2.4 | Layer 3 restrictions hidden | 1. Check permission editor | Layer 3 (restrictions) not visible | Medium | ✅ |
 | 4.2.5 | Cannot open an unassigned dashboard | 1. As moderator, open `/manage/permissions?dashboard=<id of a dashboard outside the assigned folders>` | "ไม่พบแดชบอร์ดนี้" + ปุ่มไป Explorer — the editor never loads | Medium | ✅ (prod 2026-09-28 — `dash_1788832026632` "ลงทะเบียนรับคูปองส่วนลด" in Restech 2026, the one dashboard outside this moderator's folders: "ไม่พบแดชบอร์ดนี้", editor never shown · pick the id from Firestore — a made-up id only repeats 3.10.24) |
-| 4.2.6 | Moderator ดาวน์โหลดรายชื่อผู้มีสิทธิ์ | 1. เป็น moderator → `/manage/explorer` → 🔑 ที่แดชบอร์ดในโฟลเดอร์ที่ดูแล 2. กด "📥 ดาวน์โหลดรายชื่อผู้มีสิทธิ์" | ได้ไฟล์แบบเดียวกับ 3.10.27 (มีคอลัมน์ นามสกุล และ role) · ตัวเองอยู่ในไฟล์ในชื่อ "ผู้ดูแลโฟลเดอร์ …" · แดชบอร์ดนอกโฟลเดอร์ที่ดูแลยังเปิดไม่ได้ (4.2.5) จึงดาวน์โหลดไม่ได้ | High | ☐ (คอลัมน์เปลี่ยน 2026-11 — ทดสอบใหม่ · ผลรอบก่อน: prod 2026-10-06, moderator `n.noikaeo@gmail.com` — `/manage/permissions?dashboard=dash_1790652958602`: ไม่มีแท็บข้อจำกัด ปุ่มชิดขวา · ไฟล์ 2 แถวเหมือนของ admin: ก ข `สิทธิ์ตรง / กลุ่ม Sales`, Nopphol `กลุ่ม Sales / ผู้ดูแลโฟลเดอร์ แดชบอร์ดหลัก` · `dash_1788832026632` ⇒ "ไม่พบแดชบอร์ดนี้" ไม่มีปุ่ม) |
+| 4.2.6 | Moderator ดาวน์โหลดรายชื่อผู้มีสิทธิ์ | 1. เป็น moderator → `/manage/explorer` → 🔑 ที่แดชบอร์ดในโฟลเดอร์ที่ดูแล 2. กด "📥 ดาวน์โหลดรายชื่อผู้มีสิทธิ์" | ได้ไฟล์แบบเดียวกับ 3.10.27 (มีคอลัมน์ นามสกุล และ role) · ตัวเองอยู่ในไฟล์ในชื่อ "ผู้ดูแลโฟลเดอร์ …" · แดชบอร์ดนอกโฟลเดอร์ที่ดูแลยังเปิดไม่ได้ (4.2.5) จึงดาวน์โหลดไม่ได้ | High | ✅ 2026-12-01 prod, moderator `n.noikaeo@gmail.com` — `/manage/permissions?dashboard=dash_1790652958602` (Hotline): ไม่มีแท็บข้อจำกัด ปุ่ม 📥 ชิดขวาในหัวหน้า · `streamhub-access-Hotline-2026-12-01.csv` 7 คอลัมน์ (มี นามสกุล และ role) 2 แถว เหมือนไฟล์ของ admin ใน 3.10.27: ช่าง STSB `สิทธิ์ตรง` · Nopphol (ตัวเอง) `กลุ่ม Sales / ผู้ดูแลโฟลเดอร์ แดชบอร์ดหลัก` · `dash_1795507706187` (แดชบอร์ดขายเคมีตลาด นอกโฟลเดอร์ที่ดูแล จาก `qa-moderator-scope.mjs`) ⇒ "ไม่พบแดชบอร์ดนี้" ไม่มีปุ่ม 📥 |
 
 ---
 
@@ -848,11 +848,11 @@ drawer ตัดที่ `max-width: 768px` ส่วนการย่อ side
 | Admin Audit Logs | 8 | Medium | ✅ (8/8 — BUG-007 fixed) |
 | Admin Explorer | 14 | High | ✅ (12/14 ✅ / 2 🐛 BUG-008 + BUG-013 fixed และ re-verified · เคสชีต 3.13.10–3.13.13 ครบ 2026-09-28 · 3.13.14 ดาวน์โหลดชีต Chrome ✅ prod 2026-10-04 · Safari ❌ ติด `frame-ancestors` ของ Google) |
 | Moderator Explorer | 6 | High | ✅ (6/6) |
-| Moderator Permissions | 6 | High | 🟡 (5 ✅ / **1 ☐** 4.2.6 คอลัมน์ CSV เปลี่ยน 2026-11 — 4.2.6 moderator ดาวน์โหลด prod 2026-10-06 · 4.2.1, 4.2.5 rewritten for the Explorer path and re-verified on prod 2026-09-28) |
+| Moderator Permissions | 6 | High | ✅ (6 ✅ — 4.2.6 คอลัมน์ใหม่ผ่านบน prod 2026-12-01 · 4.2.1, 4.2.5 rewritten for the Explorer path and re-verified on prod 2026-09-28) |
 | Cross-Cutting (CRUD) | 11 | High | ✅ (11/11 — 5.1.6 ยืนยันด้วย throttle 3G 2026-08-19) |
 | Navigation & Middleware | 6 | Critical | ✅ (6/6 — 5.2.5 ปิดครบทุกทาง 2026-08-19 · 5.2.6 แถบเวอร์ชันใหม่ 2026-09-28) |
 | Error Scenarios | 10 | Medium | ✅ (8 ✅ / 1 🔍 จงใจข้าม 6.3.1 / 1 ⊘ 6.3.2 เกิดไม่ได้) |
-| **TOTAL** | **252** | — | 231 ✅ / 1 🔍 / 7 ☐ / 11 ⊘ N/A / 2 🐛 fixed+verified |
+| **TOTAL** | **252** | — | 232 ✅ / 1 🔍 / 6 ☐ / 11 ⊘ N/A / 2 🐛 fixed+verified |
 
 > ตัวเลขนี้นับจากช่องสถานะ (คอลัมน์สุดท้าย) ของแถวเคสทั้ง 252 แถว (นับใหม่ 2026-09-30 · +2.3.15, +3.13.14 2026-10-04 · +3.2.15–16, +3.10.27–28, +4.2.6 2026-10-06 · +3.10.29 2026-10-07 · +3.2.17 2026-10-08 · +3.2.18, +3.9.15–17 และ 3.2.16/3.2.17/3.10.27/4.2.6 กลับเป็น ☐ เพราะคอลัมน์ CSV เปลี่ยน 2026-11-24 · +3.9.18–20 นำเข้า CSV · +3.9.21 ปุ่มเปิด template 2026-12) — แถวเลขที่มีตัวอักษรต่อท้าย (`2.1.4a`, `3.2.6a`) นับด้วย · ทุกเคส N/A ใช้สัญลักษณ์ `⊘ N/A` เหมือนกันหมดแล้ว (เดิมมี 4 แถวเขียน `N/A` เปล่า ๆ ทำให้นับตกไป) ⇒ นับซ้ำได้ด้วย regex `^\| [0-9]+\.[0-9]+\.[0-9]+[a-z]?` แล้วดูสัญลักษณ์ในช่องท้าย · §7 ตั้งใจใช้เลขคนละทรง (`7.1.a` — ตัวอักษร**แทน**ตัวเลขตัวที่สาม ไม่ใช่ต่อท้ายแบบ `2.1.4a`) regex นี้จึงไม่จับ และเมทริกซ์สภาพแวดล้อมไม่ปนเข้ามาในยอดรวม
 
