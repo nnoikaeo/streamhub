@@ -21,11 +21,11 @@ export type InviteRole = typeof INVITE_ROLES[number]
 
 /**
  * The Google Sheets template the admin copies for each company — dropdowns for
- * company code, groups and role, fed from its "รายการ" tab. Empty until the
- * sheet exists; the modal hides the link while it is. How to build it:
- * docs/OPERATIONS/invite-csv-template.md.
+ * company code, groups and role, fed from its "รายการ" tab. `#gid=0` opens the
+ * "กรอกข้อมูล" tab, which is not the first one. The modal hides the link when
+ * this is empty. How it was built: docs/OPERATIONS/invite-csv-template.md.
  */
-export const INVITE_TEMPLATE_SHEET_URL = ''
+export const INVITE_TEMPLATE_SHEET_URL = 'https://docs.google.com/spreadsheets/d/1y-ntNwXtjVbAetn-rRHEZ419Dj4WvAzWKyYIqBSQJ-8/edit#gid=0'
 
 /** Most rows one file may hold — a company sends tens, not thousands. */
 export const INVITE_CSV_MAX_ROWS = 500
