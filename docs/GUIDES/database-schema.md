@@ -186,7 +186,7 @@ Group (1) ──── access given to ────► (many) Dashboards
 }
 ```
 
-> ⚠️ **No `name` field.** Until 2026-11 users held one `name` string, filled from the Google account at acceptance ("ช่าง STSB", "Hotline Streamwash"), which matched nobody in One Data's PIC sheet — that sheet keys people by ชื่อ and นามสกุล. Read the name through `fullName(user)` (`''` when neither part is set) or `userLabel(user)` (falls back to the email) in `shared/utils/userName.ts`; never join the two parts by hand. `scripts/migrate-user-names.mjs` moved the old field: `split`, then `drop-name` once the new build was live.
+> ⚠️ **No `name` field.** Until 2026-11 users held one `name` string, filled from the Google account at acceptance ("ช่าง STSB", "Hotline Streamwash"), which matched nobody in One Data's PIC sheet — that sheet keys people by ชื่อ and นามสกุล. Read the name through `fullName(user)` (`''` when neither part is set) or `userLabel(user)` (falls back to the email) in `shared/utils/userName.ts`; never join the two parts by hand. `migrate-user-names.mjs` moved the old field (`split` 2026-11-24, then `drop-name` 2026-11-25 once the new build was live) and is now retired to `archive/scripts/`.
 >
 > At acceptance the name typed on the invitation wins; an invitation without one falls back to the Google display name split at the first space (`nameAtAcceptance`).
 
