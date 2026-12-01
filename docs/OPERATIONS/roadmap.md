@@ -350,6 +350,7 @@ One Data reviewed `/admin/invitations` and `/admin/users` and asked that the adm
   - Data: `node scripts/migrate-user-names.mjs split --apply` **before** the deploy (the new build reads only the two parts), `drop-name --apply` after it is live and checked
   - TC 3.2.18, 3.9.15–3.9.17 new; 3.2.16, 3.2.17, 3.10.27, 4.2.6 to re-run
 - [ ] **PR B — import invitations from CSV** (`feat/invite-csv-import`, [invite-csv-template.md](invite-csv-template.md)) — template on Google Sheets with dropdowns for company code, groups 1–3 and role (CSV itself cannot hold a dropdown); columns `ชื่อ, นามสกุล, บริษัท, กลุ่ม 1, กลุ่ม 2, กลุ่ม 3, gmail, บทบาท`; company by code only, role `user`/`moderator`/`admin` only; rows that fail are listed with the reason and never queued; reads UTF-8, falls back to `windows-874` for a file saved by Thai Excel. `.xlsx` deferred — no parser is installed and adding one drags lock-file churn
+- [ ] **Template link** (`fix/invite-template-url`) — the admin built the template sheet 2026-12; `INVITE_TEMPLATE_SHEET_URL` now points at its `กรอกข้อมูล` tab (`#gid=0`), so the ↗ เปิด template button shows. TC 3.9.21 new
 
 ---
 
