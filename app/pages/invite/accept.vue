@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import logoImage from '../../../assets/images/logo.png'
 import type { InvitationAcceptResponse, InvitationVerifyData, InvitationVerifyResponse } from '~/types/invitation'
+import { POPUP_HINT_DELAY_MS, acceptedSessionUser, createAttemptGuard } from '~/utils/inviteAccept'
 
 definePageMeta({
   layout: false,
@@ -14,6 +15,7 @@ const { apiBase: getApiBase } = useServiceMode()
 const apiBase = getApiBase('invitations')
 
 const authStore = useAuthStore()
+const permissionsStore = usePermissionsStore()
 const invitation = ref<InvitationVerifyData | null>(null)
 const errorMessage = ref('')
 const status = ref<'loading' | 'valid' | 'invalid' | 'expired' | 'cancelled' | 'already_accepted' | 'email_mismatch' | 'processing' | 'success' | 'error'>('loading')
@@ -83,17 +85,11 @@ const handleAccept = async () => {
     })
 
     if (response.success) {
-      // Update auth store with new user data
-      authStore.setUser({
-        uid: authStore.user!.uid,
-        email: authStore.user!.email,
-        displayName: authStore.user!.displayName,
-        photoURL: authStore.user!.photoURL,
-        // Read from the accept response rather than the earlier verify payload:
-        // it is authoritative, and useAuth's auto-accept path already does this.
-        role: response.data.user.role,
-        company: response.data.user.company
-      })
+      // Same session user as useAuth's auto-accept: name and groups from the
+      // profile the server just wrote, not the Google account (BUG-044).
+      const userData = acceptedSessionUser(authStore.user!, response.data.user)
+      authStore.setUser(userData)
+      permissionsStore.initializePermissions(userData)
       authStore.setAuthError(null)
       status.value = 'success'
       setTimeout(() => navigateTo('/dashboard/discover'), 2000)
@@ -110,11 +106,36 @@ const handleAccept = async () => {
   }
 }
 
-// Sign in with Google via popup then check email match and accept
+// Waiting on Google's popup. Firebase cannot tell when that popup is closed
+// (Google's COOP hides `popup.closed`), so a popup behind the window — or one
+// already closed — would spin here forever. After a while say where to look
+// and offer a fresh popup (BUG-045).
+const awaitingPopup = ref(false)
+const popupSlow = ref(false)
+let popupHintTimer: ReturnType<typeof setTimeout> | undefined
+const signInAttempts = createAttemptGuard()
+
+const stopPopupWait = () => {
+  clearTimeout(popupHintTimer)
+  awaitingPopup.value = false
+  popupSlow.value = false
+}
+
+// Sign in with Google via popup then check email match and accept.
+// Safe to call again while a popup is pending: Firebase closes the old popup
+// and fails its promise, which the attempt guard then ignores.
 const signInAndAccept = async () => {
+  const attempt = signInAttempts.start()
   const { signInWithGoogle } = useAuth()
+  stopPopupWait()
   status.value = 'processing'
+  awaitingPopup.value = true
+  popupHintTimer = setTimeout(() => { popupSlow.value = true }, POPUP_HINT_DELAY_MS)
+
   const result = await signInWithGoogle({ skipAutoAccept: true })
+  if (!signInAttempts.isCurrent(attempt)) return
+  stopPopupWait()
+
   if (!result.success) {
     if (result.error) {
       status.value = 'error'
@@ -132,6 +153,11 @@ const signInAndAccept = async () => {
     status.value = 'email_mismatch'
   }
 }
+
+onBeforeUnmount(() => {
+  signInAttempts.reset()
+  stopPopupWait()
+})
 
 // Sign out and reset to valid state
 const handleSignOutAndRetry = async () => {
@@ -293,8 +319,24 @@ onMounted(async () => {
           <div class="flex justify-center mb-4">
             <div class="animate-spin rounded-full h-10 w-10 border-4 border-slate-200 border-t-green-500" />
           </div>
-          <h2 class="text-xl font-bold text-slate-900 mb-2">กำลังตั้งค่าบัญชี...</h2>
-          <p class="text-slate-600">กรุณารอสักครู่</p>
+          <h2 class="text-xl font-bold text-slate-900 mb-2">
+            {{ awaitingPopup ? 'กำลังรอการลงชื่อเข้าด้วย Google...' : 'กำลังตั้งค่าบัญชี...' }}
+          </h2>
+          <p class="text-slate-600">
+            {{ awaitingPopup ? 'ทำขั้นตอนในหน้าต่าง Google ให้เสร็จ' : 'กรุณารอสักครู่' }}
+          </p>
+
+          <!-- BUG-045: popup hidden behind the window, or closed without us knowing -->
+          <div v-if="awaitingPopup && popupSlow" class="popup-hint" role="status">
+            <p class="font-semibold text-slate-800 mb-2">ไม่เห็นหน้าต่าง Google?</p>
+            <ul class="popup-hint__list">
+              <li>หน้าต่าง "Sign in – Google Accounts" อาจอยู่หลังหน้าต่างนี้ — หาจากเมนู Window ของเบราว์เซอร์ หรือกด Cmd+` (Windows: Alt+Tab) แล้วทำให้เสร็จ หน้านี้จะไปต่อเอง</li>
+              <li>ถ้าเผลอปิดไปแล้ว หรือเบราว์เซอร์บล็อก popup (ไอคอนท้ายช่อง URL) ให้อนุญาตแล้วกดปุ่มด้านล่าง</li>
+            </ul>
+            <button class="invite-button" @click="signInAndAccept">
+              เปิดหน้าต่าง Google อีกครั้ง
+            </button>
+          </div>
         </div>
 
         <!-- Success -->
@@ -437,6 +479,27 @@ onMounted(async () => {
 .invite-button--warning {
   background-color: var(--color-warning);
   color: #1a1a1a;
+}
+
+.popup-hint {
+  margin-top: 1.5rem;
+  padding: 1rem;
+  text-align: left;
+  font-size: 0.875rem;
+  color: var(--color-text-secondary);
+  background-color: var(--color-bg-secondary);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-lg);
+}
+
+.popup-hint__list {
+  list-style: disc;
+  padding-left: 1.25rem;
+  margin-bottom: 1rem;
+}
+
+.popup-hint__list li + li {
+  margin-top: 0.5rem;
 }
 
 .invite-link {

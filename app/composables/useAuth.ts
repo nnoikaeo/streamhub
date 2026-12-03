@@ -5,6 +5,7 @@ import { useAuthStore, type UserData } from '~/stores/auth'
 import { usePermissionsStore } from '~/stores/permissions'
 import type { InvitationAcceptResponse, InvitationCheckResponse } from '~/types/invitation'
 import { resolveDisplayName } from '~/utils/displayName'
+import { acceptedSessionUser } from '~/utils/inviteAccept'
 
 /** The fields the auth flow reads off a stored user profile. */
 interface UserProfile {
@@ -93,16 +94,7 @@ export const useAuth = () => {
             })
 
             if (acceptResponse.success) {
-              const newUser = acceptResponse.data.user
-              const userData: UserData = {
-                uid: userCredential.user.uid,
-                email: userCredential.user.email,
-                displayName: resolveDisplayName(fullName(newUser), userCredential.user.displayName),
-                photoURL: userCredential.user.photoURL,
-                role: newUser.role,
-                company: newUser.company,
-                groups: newUser.groups
-              }
+              const userData = acceptedSessionUser(userCredential.user, acceptResponse.data.user)
               authStore.setUser(userData)
               authStore.setAuthError(null)
               authStore.setLoading(false)
