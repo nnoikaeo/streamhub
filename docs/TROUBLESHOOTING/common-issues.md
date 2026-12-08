@@ -176,19 +176,31 @@ curl -s https://streamhub-1c27a.web.app/ | grep -o 'entry[.][^"]*css'
 
 ---
 
-## Issue: Google Sign-in Fails on Production (COOP)
+## Issue: Google Sign-in Popup และ error COOP ใน console
 
-**Error:** `Cross-Origin-Opener-Policy policy would block the window.close call`
+**Error:** `Cross-Origin-Opener-Policy policy would block the window.closed call` (ขึ้นซ้ำหลายบรรทัดระหว่าง login)
 
-**Cause:** `signInWithPopup` ไม่ทำงานบน production เพราะ Google's COOP header บล็อก cross-origin popup messaging
+**Cause:** login ทุกทาง — `/login` และ `/invite/accept` — ใช้ `signInWithPopup` ([useAuth.ts](../../app/composables/useAuth.ts)) หน้า Google ใน popup ส่ง COOP header ที่ทำให้ Firebase อ่าน `popup.closed` ไม่ได้ ข้อความนี้จึงขึ้นทุกครั้ง **ไม่ใช่ตัวทำให้ login ล้ม** — ผลการ login ยังส่งกลับมาได้ (เอกสารนี้เคยบอกว่าโปรเจกต์ใช้ `signInWithRedirect` — ไม่จริงแล้ว ไม่มีโค้ด redirect เหลือใน `app/`)
 
-**Solution:** เปลี่ยนเป็น `signInWithRedirect` + `getRedirectResult` (ทำแล้วตั้งแต่ Phase 7)
+**ผลข้างเคียงที่เจอจริง:** เพราะ Firebase มองไม่เห็นว่า popup ถูกปิดหรือยัง หน้าเราจึงรอไปเรื่อย ๆ ถ้า popup ไปอยู่**หลังหน้าต่างหลัก** — บัญชี Google ที่เพิ่งสร้างมีหน้ายินยอมเพิ่มอีกหนึ่งขั้นใน popup ทำให้เจอบ่อย ดูหัวข้อถัดไป
 
-โปรเจกต์นี้ใช้ redirect flow ดังนี้:
+---
 
-1. กด "ลงชื่อเข้าด้วย Google" → navigate ไปยัง Google โดยตรง
-2. Google redirect กลับมาที่ `/login`
-3. `onMounted` เรียก `handleRedirectResult()` → ดึง credential → navigate ไป `/dashboard`
+## Issue: ผู้ใช้ใหม่ค้างที่ "กำลังตั้งค่าบัญชี..." หลังกดรับคำเชิญ
+
+**อาการ:** กด "ลงชื่อเข้าด้วย Google เพื่อยอมรับ" แล้วหน้าหมุนอยู่ที่ "กำลังตั้งค่าบัญชี..." นานเกินนาที · console มีแต่ error COOP (หัวข้อบน) · ใน Firebase Auth ยังไม่มีบัญชีนั้น และคำเชิญยัง `pending` — แปลว่า popup ยังไม่เสร็จ ไม่ใช่ server ค้าง
+
+**Cause:** popup ของ Google ยังเปิดรออยู่หลังหน้าต่าง Chrome (มักเป็นหน้ายินยอมของบัญชีใหม่) หรือถูกปิดไปแล้วโดยที่หน้าเรารู้ไม่ได้ — เจอจริงตอนทดสอบ TC 3.9.11 บน prod 2026-12-01 (BUG-045 ใน [manual-test-plan.md](../OPERATIONS/manual-test-plan.md#8-known-bugs))
+
+**ตั้งแต่ BUG-045 แก้แล้ว:** หัวข้อระหว่างรอเปลี่ยนเป็น "กำลังรอการลงชื่อเข้าด้วย Google..." และเกิน 10 วินาทีหน้าจะขึ้นกล่อง "ไม่เห็นหน้าต่าง Google?" พร้อมปุ่ม "เปิดหน้าต่าง Google อีกครั้ง" (ปิด popup เดิมให้เอง) — ถ้าผู้ใช้ยังเห็น "กำลังตั้งค่าบัญชี..." ค้าง แปลว่า popup เสร็จแล้วและค้างที่การเรียก `/api/invitations/accept` ไม่ใช่เรื่อง popup · ผู้ใช้ที่ยังเปิดแท็บ build เก่าค้างอยู่จะไม่เห็นกล่องนี้ ใช้ขั้นตอนด้านล่าง
+
+**คำแนะนำให้ผู้ใช้:**
+
+1. หาหน้าต่าง "Sign in – Google Accounts" — เมนู Window ของ Chrome หรือ Cmd+` (Windows: Alt+Tab) แล้วทำให้จบ (เลือกบัญชี → ยินยอม/Continue) หน้าเราจะไปต่อเอง
+2. ไม่เจอ หรือเผลอปิดไปแล้ว → กด "เปิดหน้าต่าง Google อีกครั้ง" (หรือโหลดหน้าคำเชิญใหม่แล้วกดปุ่มแรก) — ทำซ้ำได้ คำเชิญยังไม่ถูกใช้จนกว่าจะรับสำเร็จ
+3. Chrome บล็อก popup (ไอคอนขวาสุดของช่อง URL) → อนุญาต popup ของ `streamhub-1c27a.web.app` ก่อน
+
+ฝั่ง admin เช็คได้ว่าเกิดอะไร: คำเชิญยัง "รอตอบรับ" = ยังไม่เสร็จ ให้ผู้ใช้ลองใหม่ได้เลย ไม่ต้องส่งคำเชิญใหม่
 
 ---
 
