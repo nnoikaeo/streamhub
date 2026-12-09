@@ -1,21 +1,37 @@
 import { getAdminDb } from '../../utils/firestoreAdmin'
 import { logActivity } from '../../utils/auditLog'
 import { sendInvitationEmail } from '../../utils/emailService'
+import { requireActiveAdmin, parseInvitationChange, RESENDABLE_STATUSES, INVITATION_TTL_MS } from '../../utils/invitationAuth'
 import type { Invitation } from '~/types/invitation'
+
+/**
+ * PUT /api/invitations/:id — the two things the admin page does to an
+ * invitation, and nothing else:
+ *
+ * - **cancel** `{ status: 'cancelled' }` — only a pending invitation
+ * - **resend** `{ status: 'pending', resend: true }` — a pending, cancelled or
+ *   expired invitation gets a new code (the old link dies), a fresh 14 days
+ *   and a new mail. An accepted one cannot be revived: its user exists. Every
+ *   resend refuses (409) while another pending invitation or a profile exists
+ *   for the address.
+ *
+ * This route used to spread the whole body into the update, so a caller could
+ * rewrite `role`, `email`, `invitationCode` or `status: 'accepted'` on any
+ * invitation. Role, company, groups and folders are fixed once sent; to change
+ * them, cancel and invite again. The expiry is the server's, not the body's.
+ */
 
 export default defineEventHandler(async (event) => {
   try {
-    const id = getRouterParam(event, 'id')
-    const body = await readBody<Partial<Invitation> & { resend?: boolean; performedBy?: string; performedByEmail?: string }>(event)
-    console.log('[API] PUT /api/invitations/:id -', id, '| body.status:', body.status)
+    // Before anything is read, written or mailed — see invitationAuth.ts
+    const actor = await requireActiveAdmin(event)
 
+    const id = getRouterParam(event, 'id')
     if (!id) {
       throw createError({ statusCode: 400, message: 'Invitation ID is required' })
     }
-    // An edit cannot move an invitation off Gmail either
-    if (body.email !== undefined && !isGmailAddress(body.email)) {
-      throw createError({ statusCode: 400, message: 'Only @gmail.com addresses can be invited' })
-    }
+    const change = parseInvitationChange(await readBody(event))
+    console.log('[API] PUT /api/invitations/:id -', id, '|', change)
 
     const db = getAdminDb()
     if (!db) {
@@ -23,80 +39,86 @@ export default defineEventHandler(async (event) => {
     }
 
     const docRef = db.collection('invitations').doc(id)
-    const docSnap = await docRef.get()
+    const now = new Date().toISOString()
+    const updates = change === 'cancel'
+      ? { status: 'cancelled' as const, updatedAt: now }
+      : {
+          status: 'pending' as const,
+          invitationCode: crypto.randomUUID(),
+          expiresAt: new Date(Date.now() + INVITATION_TTL_MS).toISOString(),
+          updatedAt: now
+        }
 
-    if (!docSnap.exists) {
-      throw createError({ statusCode: 404, message: `Invitation with ID "${id}" not found` })
-    }
+    // One transaction: every check reads the state the write lands on. An
+    // accept that commits first makes this one retry and see `accepted` (409);
+    // one that commits after sees the new status or code and refuses. Nothing
+    // is mailed or audited until the write is in.
+    const existing = await db.runTransaction(async (tx) => {
+      const snap = await tx.get(docRef)
+      if (!snap.exists) {
+        throw createError({ statusCode: 404, message: `Invitation with ID "${id}" not found` })
+      }
+      const current = { ...snap.data(), id: snap.id } as Invitation
 
-    const existing = { ...docSnap.data(), id: docSnap.id } as Invitation
-    console.log('[API] Existing invitation:', { id: existing.id, email: existing.email, status: existing.status })
+      if (change === 'cancel') {
+        if (current.status !== 'pending') {
+          throw createError({ statusCode: 409, message: `Only a pending invitation can be cancelled (this one is ${current.status})` })
+        }
+      } else {
+        if (!RESENDABLE_STATUSES.includes(current.status)) {
+          throw createError({ statusCode: 409, message: `An ${current.status} invitation cannot be resent` })
+        }
+        // Checked on every resend — a pending row past its date included, not
+        // only a cancelled/expired one: a new live code must not sit beside
+        // another pending invitation for the address, or go to someone who
+        // already has a profile
+        const [otherInvs, users] = await Promise.all([
+          tx.get(db.collection('invitations').where('email', '==', current.email)),
+          tx.get(db.collection('users').where('email', '==', current.email).limit(1)),
+        ])
+        if (otherInvs.docs.some(d => d.id !== id && d.get('status') === 'pending')) {
+          throw createError({ statusCode: 409, message: 'A pending invitation already exists for this email' })
+        }
+        if (!users.empty) {
+          throw createError({ statusCode: 409, message: 'A user with this email already exists' })
+        }
+      }
 
-    const { resend: isResendFlag, performedBy, performedByEmail, ...bodyUpdates } = body
-    const updates: Record<string, unknown> = { ...bodyUpdates }
-    let emailSent = false
-    const isResend = isResendFlag === true
+      tx.update(docRef, updates)
+      return current
+    })
 
-    // Handle resend: reset expiry + new invitation code + send email
-    if (body.status === 'pending' && (existing.status !== 'pending' || isResend)) {
-      // Hoisted out of the untyped `updates` bag: both values are read back
-      // below and handed to sendInvitationEmail, which wants strings.
-      const invitationCode = crypto.randomUUID()
-      const expiresAt = typeof bodyUpdates.expiresAt === 'string' && bodyUpdates.expiresAt
-        ? bodyUpdates.expiresAt
-        : new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString()
-
-      updates.invitationCode = invitationCode
-      updates.expiresAt = expiresAt
-      updates.updatedAt = new Date().toISOString()
-
-      console.log('[API] 📨 Resend detected — new invitationCode:', invitationCode)
-
-      emailSent = await sendInvitationEmail({
-        to: existing.email,
-        inviterName: existing.invitedByName,
-        role: existing.role,
-        company: existing.company,
-        invitationCode,
-        message: existing.message,
-        expiresAt
-      })
-
-      console.log('[API] 📨 Email result:', emailSent ? '✅ Sent' : '❌ Failed/Skipped')
-
-      await logActivity({
-        action: 'RESEND_INVITATION',
-        performedBy: performedBy || 'system',
-        performedByEmail: performedByEmail || 'System',
-        target: existing.email,
-        metadata: { invitationId: id, emailSent }
-      })
-    }
-
-    // Handle cancel
-    if (body.status === 'cancelled' && existing.status !== 'cancelled') {
-      console.log('[API] ✕ Cancel detected for:', existing.email)
-      updates.updatedAt = new Date().toISOString()
-
+    if (change === 'cancel') {
       await logActivity({
         action: 'CANCEL_INVITATION',
-        performedBy: performedBy || 'system',
-        performedByEmail: performedByEmail || 'System',
+        performedBy: actor.uid,
+        performedByEmail: actor.email,
         target: existing.email,
         metadata: { invitationId: id }
       })
+      return { success: true, data: { ...existing, ...updates }, action: 'updated', emailSent: false }
     }
 
-    await docRef.update(updates)
+    const resent = updates as Extract<typeof updates, { invitationCode: string }>
+    const emailSent = await sendInvitationEmail({
+      to: existing.email,
+      inviterName: existing.invitedByName,
+      role: existing.role,
+      company: existing.company,
+      invitationCode: resent.invitationCode,
+      message: existing.message,
+      expiresAt: resent.expiresAt
+    })
 
-    const updated: Invitation = { ...existing, ...updates }
+    await logActivity({
+      action: 'RESEND_INVITATION',
+      performedBy: actor.uid,
+      performedByEmail: actor.email,
+      target: existing.email,
+      metadata: { invitationId: id, emailSent }
+    })
 
-    return {
-      success: true,
-      data: updated,
-      action: 'updated',
-      emailSent
-    }
+    return { success: true, data: { ...existing, ...updates }, action: 'updated', emailSent }
   } catch (error: unknown) {
     console.error('[API] Error updating invitation:', getErrorMessage(error))
     if (getErrorStatus(error)) throw error

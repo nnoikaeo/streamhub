@@ -46,6 +46,8 @@ export default defineEventHandler(async (event) => {
       return { success: false, status: 'invalid' }
     }
 
+    // Public (the page runs before sign-in), so only what /invite/accept shows:
+    // never the code, the inviter, the groups or the folders
     return {
       success: true,
       status: 'valid',
@@ -53,8 +55,7 @@ export default defineEventHandler(async (event) => {
         email: invitation.email,
         role: invitation.role,
         company: invitation.company,
-        message: invitation.message,
-        expiresAt: invitation.expiresAt
+        message: invitation.message
       }
     }
   } catch (error: unknown) {

@@ -1,18 +1,21 @@
 import { getAdminDb } from '../../utils/firestoreAdmin'
-import type { Invitation } from '~/types/invitation'
+import { requireIdentity } from '../../utils/invitationAuth'
+import type { Invitation, InvitationCheckResponse } from '~/types/invitation'
 
-export default defineEventHandler(async (event) => {
+/**
+ * GET /api/invitations/check — "is there a pending invitation for me?"
+ *
+ * Asked by `/login` right after a Google sign-in finds no profile, so the
+ * caller has a Firebase token but no user doc yet. The address searched is the
+ * one on that verified token, never a query parameter: this route used to be
+ * public, take `?email=` and return the whole invitation — code included — to
+ * anyone who typed an address. It now answers only for the caller, and only
+ * with the two fields the login flow reads.
+ */
+export default defineEventHandler(async (event): Promise<InvitationCheckResponse> => {
   try {
-    const query = getQuery(event)
-    const email = query.email as string
-    console.log('[API] GET /api/invitations/check -', email)
-
-    if (!email) {
-      throw createError({
-        statusCode: 400,
-        message: 'Email query parameter is required'
-      })
-    }
+    const { email } = requireIdentity(event, { needEmail: true })
+    console.log('[API] GET /api/invitations/check')
 
     const db = getAdminDb()
     if (!db) {
@@ -31,7 +34,7 @@ export default defineEventHandler(async (event) => {
 
     return {
       success: true,
-      data: pending || null,
+      data: pending ? { invitationCode: pending.invitationCode, status: pending.status } : null,
       found: !!pending
     }
   } catch (error: unknown) {

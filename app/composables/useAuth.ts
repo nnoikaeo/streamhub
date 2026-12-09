@@ -77,13 +77,18 @@ export const useAuth = () => {
 
         try {
           const invApiBase = useFirestoreMode ? '/api/invitations' : '/api/mock/invitations'
+          // The server reads who is asking from this token, not from the
+          // query or body — the email/uid below only feed the JSON mock
+          const authHeaders = { Authorization: `Bearer ${idToken}` }
           const invResponse = await $fetch<InvitationCheckResponse>(`${invApiBase}/check`, {
+            headers: authHeaders,
             query: { email: userCredential.user.email }
           })
 
           if (invResponse.found && invResponse.data?.status === 'pending') {
             const acceptResponse = await $fetch<InvitationAcceptResponse>(`${invApiBase}/accept`, {
               method: 'POST',
+              headers: authHeaders,
               body: {
                 invitationCode: invResponse.data.invitationCode,
                 uid: userCredential.user.uid,
