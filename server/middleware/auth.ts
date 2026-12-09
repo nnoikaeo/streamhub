@@ -2,36 +2,7 @@ import type { H3Event } from 'h3'
 import { getRequestURL, getHeader, getQuery } from 'h3'
 import { verifyIdToken, isFirebaseAdminAvailable } from '../utils/firebaseAdmin'
 import { sendUnauthorized } from '../utils/apiResponse'
-
-/**
- * Routes that require authentication.
- * All /api/mock/*, /api/looker/* and /api/sheet/* routes are protected —
- * /api/sheet/check-sharing makes an outbound request, so leaving it open would
- * hand anyone a URL prober running on our IP.
- * /api/invitations/* are the Firestore-native invitation handlers (production).
- */
-const PROTECTED_PREFIXES = ['/api/mock/', '/api/looker/', '/api/embed/request', '/api/sheet/', '/api/audit', '/api/invitations', '/api/health']
-
-/**
- * Routes to skip auth even if they match protected prefixes.
- * Used for public endpoints like invitation verification.
- */
-const PUBLIC_ROUTES = [
-  '/api/mock/invitations/check',
-  '/api/mock/invitations/verify',
-  '/api/mock/invitations/accept',
-  '/api/invitations/check',
-  '/api/invitations/verify',
-  '/api/invitations/accept',
-]
-
-function isProtectedRoute(pathname: string): boolean {
-  return PROTECTED_PREFIXES.some((prefix) => pathname.startsWith(prefix))
-}
-
-function isPublicRoute(pathname: string): boolean {
-  return PUBLIC_ROUTES.some((route) => pathname.startsWith(route))
-}
+import { isProtectedRoute, isPublicRoute } from '../utils/authRoutes'
 
 export default defineEventHandler(async (event: H3Event) => {
   const url = getRequestURL(event)

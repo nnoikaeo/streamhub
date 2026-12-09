@@ -83,19 +83,25 @@ export interface InvitationListResponse {
 }
 
 /** GET `{apiBase}/check?email=` — is there a pending invitation for this email. */
+/**
+ * GET `{apiBase}/check` — the caller's own pending invitation, if any. Only the
+ * two fields the login flow reads; the address is the one on the caller's token.
+ */
 export interface InvitationCheckResponse {
   success: true
-  data: Invitation | null
+  data: Pick<Invitation, 'invitationCode' | 'status'> | null
   found: boolean
 }
 
-/** The subset `verify` is allowed to echo back — deliberately no invitationCode. */
+/**
+ * The subset `verify` is allowed to echo back — public, so only what
+ * /invite/accept shows: no code, inviter, groups, folders or expiry.
+ */
 export interface InvitationVerifyData {
   email: string
   role: Invitation['role']
   company: string
   message?: string
-  expiresAt: string
 }
 
 /** GET `{apiBase}/verify?code=` */

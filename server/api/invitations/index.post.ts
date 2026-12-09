@@ -1,10 +1,14 @@
 import { getAdminDb, fsQuery } from '../../utils/firestoreAdmin'
 import { logActivity } from '../../utils/auditLog'
 import { sendInvitationEmail } from '../../utils/emailService'
+import { requireActiveAdmin, parseInviteRole, stringList, INVITATION_TTL_MS } from '../../utils/invitationAuth'
 import type { Invitation, StoredUser } from '~/types/invitation'
 
 export default defineEventHandler(async (event) => {
   try {
+    // Before anything is read, written or mailed — see invitationAuth.ts
+    const actor = await requireActiveAdmin(event)
+
     const body = await readBody(event)
     console.log('[API] POST /api/invitations -', body.email)
 
@@ -24,6 +28,7 @@ export default defineEventHandler(async (event) => {
       })
     }
     const email = String(body.email).trim().toLowerCase()
+    const role = parseInviteRole(body.role)
 
     const db = getAdminDb()
     if (!db) {
@@ -62,8 +67,9 @@ export default defineEventHandler(async (event) => {
     }
 
     const now = new Date()
-    const expiresInDays = body.expiresInDays || 14
-    const expiresAt = new Date(now.getTime() + expiresInDays * 24 * 60 * 60 * 1000)
+    // Fixed, as on every other path (bulk, resend): the form never sends a
+    // length, and an open-ended one from the body is a key that never expires
+    const expiresAt = new Date(now.getTime() + INVITATION_TTL_MS)
     const id = `inv_${Date.now()}`
 
     const invitation: Invitation = {
@@ -71,14 +77,15 @@ export default defineEventHandler(async (event) => {
       email,
       firstName: cleanNamePart(body.firstName),
       lastName: cleanNamePart(body.lastName),
-      role: body.role,
-      company: body.company,
+      role,
+      company: String(body.company),
       status: 'pending',
-      invitedBy: body.invitedBy || 'system',
-      invitedByName: body.invitedByName || 'System',
-      message: body.message || '',
-      assignedFolders: body.assignedFolders || [],
-      assignedGroups: body.assignedGroups || [],
+      // The verified admin, never the body's invitedBy / invitedByName
+      invitedBy: actor.uid,
+      invitedByName: actor.name,
+      message: typeof body.message === 'string' ? body.message : '',
+      assignedFolders: stringList(body.assignedFolders),
+      assignedGroups: stringList(body.assignedGroups),
       invitationCode: crypto.randomUUID(),
       expiresAt: expiresAt.toISOString(),
       createdAt: now.toISOString(),
@@ -101,10 +108,10 @@ export default defineEventHandler(async (event) => {
     // Audit log
     await logActivity({
       action: 'INVITE_USER',
-      performedBy: body.invitedBy || 'system',
-      performedByEmail: body.invitedByName || 'System',
+      performedBy: actor.uid,
+      performedByEmail: actor.email,
       target: email,
-      metadata: { role: body.role, company: body.company, invitationId: id, emailSent }
+      metadata: { role, company: body.company, invitationId: id, emailSent }
     })
 
     return {

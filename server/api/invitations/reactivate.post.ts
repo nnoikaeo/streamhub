@@ -3,13 +3,22 @@ import { getAdminDb, fsQuery } from '../../utils/firestoreAdmin'
 import { logActivity } from '../../utils/auditLog'
 import type { StoredUser } from '~/types/invitation'
 import { planGroupMembership } from '../../utils/inviteMembership'
+import { requireActiveAdmin, parseInviteRole, stringList } from '../../utils/invitationAuth'
 
 export default defineEventHandler(async (event) => {
   try {
+    // Before anything is read or written — see invitationAuth.ts
+    const actor = await requireActiveAdmin(event)
+
     const body = await readBody(event)
     console.log('[API] POST /api/invitations/reactivate -', body.email)
 
-    const { email, role, company, groups, performedBy, performedByEmail } = body
+    // performedBy / performedByEmail in the body are ignored: the actor is verified
+    const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : ''
+    const company = typeof body.company === 'string' ? body.company : undefined
+    // Blank keeps the account's role; anything given must be a real role
+    const role = body.role ? parseInviteRole(body.role) : undefined
+    const groups = Array.isArray(body.groups) ? stringList(body.groups) : undefined
     // Optional — a name left blank keeps the one the account already has
     const firstName = cleanNamePart(body.firstName)
     const lastName = cleanNamePart(body.lastName)
@@ -74,8 +83,8 @@ export default defineEventHandler(async (event) => {
     // Audit log
     await logActivity({
       action: 'REACTIVATE_USER',
-      performedBy: performedBy || 'system',
-      performedByEmail: performedByEmail || 'System',
+      performedBy: actor.uid,
+      performedByEmail: actor.email,
       target: email,
       metadata: { uid: updatedUser.uid, role: updatedUser.role, company: updatedUser.company }
     })
