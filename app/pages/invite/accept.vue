@@ -73,8 +73,16 @@ const handleAccept = async () => {
   status.value = 'processing'
 
   try {
+    // The server takes who is accepting from this token, not from the body
+    const token = await useAuth().getIdToken()
+    if (!token) {
+      status.value = 'error'
+      errorMessage.value = 'ไม่พบการลงชื่อเข้า กรุณาลงชื่อเข้าด้วย Google อีกครั้ง'
+      return
+    }
     const response = await $fetch<InvitationAcceptResponse>(`${apiBase}/accept`, {
       method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
       body: {
         invitationCode: code,
         uid: authStore.user?.uid,

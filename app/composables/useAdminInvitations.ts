@@ -1,13 +1,4 @@
-import type {
-  BulkInviteInput,
-  Invitation,
-  InvitationAcceptResponse,
-  InvitationBulkResponse,
-  InvitationCheckResponse,
-  InvitationReactivateResponse,
-  InvitationUpdateResponse,
-  InvitationVerifyResponse,
-} from '~/types/invitation'
+import type { Invitation, InvitationUpdateResponse } from '~/types/invitation'
 import { useAdminResource } from './useAdminResource'
 
 export function useAdminInvitations() {
@@ -39,100 +30,39 @@ export function useAdminInvitations() {
     }
   }
 
-  const cancelInvitation = async (id: string, performedBy?: string, performedByEmail?: string) => {
+  // The server records who did it from the token, and sets the new expiry
+  // itself — PUT accepts exactly these two bodies (parseInvitationChange)
+  const cancelInvitation = async (id: string) => {
     const headers = await getAuthHeaders()
     await $fetch<InvitationUpdateResponse>(`${apiBase}/${id}`, {
       method: 'PUT',
       headers,
-      body: {
-        status: 'cancelled',
-        performedBy: performedBy || 'system',
-        performedByEmail: performedByEmail || 'System'
-      }
+      body: { status: 'cancelled' }
     })
     await resource.fetch()
   }
 
-  const resendInvitation = async (id: string, performedBy?: string, performedByEmail?: string) => {
+  const resendInvitation = async (id: string) => {
     const headers = await getAuthHeaders()
     const response = await $fetch<InvitationUpdateResponse>(`${apiBase}/${id}`, {
       method: 'PUT',
       headers,
-      body: {
-        status: 'pending',
-        resend: true,
-        expiresAt: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString(),
-        performedBy: performedBy || 'system',
-        performedByEmail: performedByEmail || 'System'
-      }
+      body: { status: 'pending', resend: true }
     })
     await resource.fetch()
     return { emailSent: response?.emailSent === true }
   }
 
-  const bulkInvite = async (input: BulkInviteInput) => {
-    const headers = await getAuthHeaders()
-    const response = await $fetch<InvitationBulkResponse>(`${apiBase}/bulk`, {
-      method: 'POST',
-      headers,
-      body: input
-    })
-    return response.data
-  }
-
-  const checkInvitation = async (email: string) => {
-    const response = await $fetch<InvitationCheckResponse>(`${apiBase}/check`, {
-      query: { email }
-    })
-    return response
-  }
-
-  const verifyInvitation = async (code: string) => {
-    const response = await $fetch<InvitationVerifyResponse>(`${apiBase}/verify`, {
-      query: { code }
-    })
-    return response
-  }
-
-  const acceptInvitation = async (data: {
-    invitationCode: string
-    uid: string
-    email: string
-    displayName: string
-    photoURL?: string
-  }) => {
-    const response = await $fetch<InvitationAcceptResponse>(`${apiBase}/accept`, {
-      method: 'POST',
-      body: data
-    })
-    return response
-  }
-
-  const reactivateUser = async (data: {
-    email: string
-    role: string
-    company: string
-    groups?: string[]
-  }) => {
-    const headers = await getAuthHeaders()
-    const response = await $fetch<InvitationReactivateResponse>(`${apiBase}/reactivate`, {
-      method: 'POST',
-      headers,
-      body: data
-    })
-    return response
-  }
-
+  // Read side only. useAdminResource's create/update/delete write to Firestore
+  // straight from the browser; every invitation write goes through the server
+  // (it checks the caller, sends the mail, writes the audit), and
+  // firestore.rules refuses client writes to this collection.
   return {
     invitations,
     fetchInvitations,
-    ...resource,
+    loading: resource.loading,
+    error: resource.error,
     cancelInvitation,
-    resendInvitation,
-    bulkInvite,
-    checkInvitation,
-    verifyInvitation,
-    acceptInvitation,
-    reactivateUser
+    resendInvitation
   }
 }

@@ -3,7 +3,6 @@ import { ref, computed, watch, onMounted } from 'vue'
 import { useAdminCompanies } from '~/composables/useAdminCompanies'
 import { useAdminRegions } from '~/composables/useAdminRegions'
 import { useAdminGroups } from '~/composables/useAdminGroups'
-import { useAuthStore } from '~/stores/auth'
 import { useAuth } from '~/composables/useAuth'
 import { readInviteCsv, decodeCsvBytes, inviteTemplateCsv, inviteListsCsv, INVITE_TEMPLATE_SHEET_URL } from '~/utils/inviteCsv'
 import type { RejectedRow } from '~/utils/inviteCsv'
@@ -21,7 +20,6 @@ const emit = defineEmits<{
 const { companies: adminCompanies, fetchCompanies } = useAdminCompanies()
 const { regions, fetchRegions } = useAdminRegions()
 const { groups: allGroups, fetchGroups } = useAdminGroups()
-const authStore = useAuthStore()
 const { getIdToken } = useAuth()
 
 const { apiBase: getApiBase } = useServiceMode()
@@ -259,8 +257,6 @@ async function handleSubmit() {
         company: queue.value[0]?.company ?? '',
         message: queue.value[0]?.message || undefined,
         assignedGroups: queue.value[0]?.groups.length ? queue.value[0].groups : undefined,
-        invitedBy: authStore.user?.uid ?? 'admin',
-        invitedByName: authStore.user?.displayName ?? 'Admin',
       },
     })
 

@@ -1,34 +1,10 @@
 import { describe, it, expect } from 'vitest'
+import { isProtectedRoute, isPublicRoute, PUBLIC_ROUTES } from '../../server/utils/authRoutes'
 
-// Unit-test the route-matching logic extracted from server/middleware/auth.ts
-// to prevent regression of the trailing-slash bug that caused POST /api/invitations
-// to bypass the auth middleware and receive a 503 "Firestore not available".
-
-const PROTECTED_PREFIXES = [
-  '/api/mock/',
-  '/api/looker/',
-  '/api/embed/request',
-  '/api/audit',
-  '/api/invitations',
-  '/api/health',
-]
-
-const PUBLIC_ROUTES = [
-  '/api/mock/invitations/check',
-  '/api/mock/invitations/verify',
-  '/api/mock/invitations/accept',
-  '/api/invitations/check',
-  '/api/invitations/verify',
-  '/api/invitations/accept',
-]
-
-function isProtectedRoute(pathname: string): boolean {
-  return PROTECTED_PREFIXES.some((prefix) => pathname.startsWith(prefix))
-}
-
-function isPublicRoute(pathname: string): boolean {
-  return PUBLIC_ROUTES.some((route) => pathname.startsWith(route))
-}
+// Route matching for server/middleware/auth.ts, read from the real lists.
+// This file used to keep its own copy of them, so it went on passing while
+// asserting that /api/invitations/check and /accept skip auth — which was the
+// hole fix/invitation-admin-guard closed.
 
 describe('auth middleware route matching', () => {
   describe('POST /api/invitations (regression: trailing-slash 503 bug)', () => {
@@ -43,25 +19,34 @@ describe('auth middleware route matching', () => {
   })
 
   describe('child invitation routes', () => {
-    it('/api/invitations/check is protected but also public (skips auth)', () => {
-      expect(isProtectedRoute('/api/invitations/check')).toBe(true)
-      expect(isPublicRoute('/api/invitations/check')).toBe(true)
-    })
+    it.each(['/api/invitations/check', '/api/invitations/accept', '/api/invitations/bulk', '/api/invitations/reactivate', '/api/invitations/inv_1'])(
+      '%s needs a verified token',
+      (path) => {
+        expect(isProtectedRoute(path)).toBe(true)
+        expect(isPublicRoute(path)).toBe(false)
+      },
+    )
 
-    it('/api/invitations/verify is protected but also public', () => {
+    it('/api/invitations/verify is the one production route that skips auth', () => {
       expect(isProtectedRoute('/api/invitations/verify')).toBe(true)
       expect(isPublicRoute('/api/invitations/verify')).toBe(true)
+      expect(PUBLIC_ROUTES.filter(r => !r.startsWith('/api/mock/'))).toEqual(['/api/invitations/verify'])
     })
 
-    it('/api/invitations/accept is protected but also public', () => {
-      expect(isProtectedRoute('/api/invitations/accept')).toBe(true)
-      expect(isPublicRoute('/api/invitations/accept')).toBe(true)
+    it('public routes match exactly, not as a prefix', () => {
+      expect(isPublicRoute('/api/invitations/verify-anything')).toBe(false)
+      expect(isPublicRoute('/api/invitations/verify/')).toBe(false)
+      expect(isPublicRoute('/api/mock/invitations/accept/extra')).toBe(false)
     })
   })
 
   describe('non-invitation routes', () => {
     it('/api/mock/* is protected', () => {
       expect(isProtectedRoute('/api/mock/users')).toBe(true)
+    })
+
+    it('/api/sheet/* is protected', () => {
+      expect(isProtectedRoute('/api/sheet/check-sharing')).toBe(true)
     })
 
     it('/api/health is protected', () => {

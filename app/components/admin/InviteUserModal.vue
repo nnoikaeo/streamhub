@@ -5,7 +5,6 @@ import { useAdminCompanies } from '~/composables/useAdminCompanies'
 import { useAdminRegions } from '~/composables/useAdminRegions'
 import { useAdminFolders } from '~/composables/useAdminFolders'
 import { useAdminGroups } from '~/composables/useAdminGroups'
-import { useAuthStore } from '~/stores/auth'
 import { useAuth } from '~/composables/useAuth'
 import type { InvitationCreateResponse } from '~/types/invitation'
 
@@ -23,7 +22,6 @@ const { companies: adminCompanies, fetchCompanies } = useAdminCompanies()
 const { regions, fetchRegions } = useAdminRegions()
 const { folders: allFolders, fetchFolders } = useAdminFolders()
 const { groups: allGroups, fetchGroups } = useAdminGroups()
-const authStore = useAuthStore()
 const { getIdToken } = useAuth()
 
 const { apiBase: getApiBase } = useServiceMode()
@@ -115,8 +113,6 @@ async function handleSubmit() {
       message: form.value.message || undefined,
       assignedFolders: form.value.role === 'moderator' ? form.value.assignedFolders : undefined,
       assignedGroups: groupsForRole(form.value.role, form.value.assignedGroups).length ? groupsForRole(form.value.role, form.value.assignedGroups) : undefined,
-      invitedBy: authStore.user?.uid ?? 'admin',
-      invitedByName: authStore.user?.displayName ?? 'Admin',
     }
 
     const headers = await getAuthHeaders()
@@ -157,8 +153,6 @@ async function handleReactivate() {
         role: form.value.role,
         company: form.value.company,
         groups: groupsForRole(form.value.role, form.value.assignedGroups),
-        performedBy: authStore.user?.uid ?? 'admin',
-        performedByEmail: authStore.user?.email ?? 'admin',
       },
       headers,
     })

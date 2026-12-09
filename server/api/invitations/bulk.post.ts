@@ -2,14 +2,19 @@ import { getAdminDb } from '../../utils/firestoreAdmin'
 import { logActivity } from '../../utils/auditLog'
 import { sendInvitationEmail } from '../../utils/emailService'
 import { normalizeBulkItems } from '../../utils/bulkInvite'
+import { requireActiveAdmin, isInviteRole, INVITATION_TTL_MS } from '../../utils/invitationAuth'
 import type { Invitation, StoredUser } from '~/types/invitation'
 
 export default defineEventHandler(async (event) => {
   try {
+    // Before anything is read, written or mailed — see invitationAuth.ts
+    const actor = await requireActiveAdmin(event)
+
     const body = await readBody(event)
     console.log('[API] POST /api/invitations/bulk')
 
-    const { items, emails, role, company, message, assignedFolders, assignedGroups, invitedBy, invitedByName } = body
+    // invitedBy / invitedByName in the body are ignored: the actor is verified
+    const { items, emails, role, company, message, assignedFolders, assignedGroups } = body
 
     // Normalize to a per-item list. Prefer items[] (per-row role/company/group);
     // fall back to flat arrays (emails[] + shared role/company) for backward compat.
@@ -60,6 +65,12 @@ export default defineEventHandler(async (event) => {
         continue
       }
 
+      // The CSV reader only offers the three roles; a hand-built body may not
+      if (!isInviteRole(item.role)) {
+        skipped.push({ email, reason: 'role must be one of admin, moderator, user' })
+        continue
+      }
+
       const activeUser = allUsers.find(u => u.email === email && u.isActive)
       if (activeUser) {
         skipped.push({ email, reason: 'User already active' })
@@ -85,16 +96,16 @@ export default defineEventHandler(async (event) => {
         email,
         firstName: item.firstName,
         lastName: item.lastName,
-        role: item.role as Invitation['role'],
+        role: item.role,
         company: item.company,
         status: 'pending',
-        invitedBy: invitedBy || 'system',
-        invitedByName: invitedByName || 'System',
+        invitedBy: actor.uid,
+        invitedByName: actor.name,
         message: item.message,
         assignedFolders: item.assignedFolders,
         assignedGroups: item.assignedGroups,
         invitationCode: crypto.randomUUID(),
-        expiresAt: new Date(now.getTime() + 14 * 24 * 60 * 60 * 1000).toISOString(),
+        expiresAt: new Date(now.getTime() + INVITATION_TTL_MS).toISOString(),
         createdAt: now.toISOString(),
         updatedAt: now.toISOString()
       }
@@ -130,8 +141,8 @@ export default defineEventHandler(async (event) => {
     if (created.length > 0) {
       await logActivity({
         action: 'BULK_INVITE',
-        performedBy: invitedBy || 'system',
-        performedByEmail: invitedByName || 'System',
+        performedBy: actor.uid,
+        performedByEmail: actor.email,
         target: `${created.length} emails`,
         metadata: {
           count: created.length,
