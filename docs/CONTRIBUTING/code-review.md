@@ -69,20 +69,12 @@ How we review pull requests **and** keep documentation up-to-date.
 
 ### Review Process
 
-```text
-1. Code Review (automated)
-   - Linting checks
-   - Build validation
-   
-2. Peer Review (manual)
-   - Senior dev reviews code
-   - Tests pass locally
-   - Provides feedback
-   
-3. Approval
-   - "Looks good to me" (LGTM)
-   - Merge to main
-```
+1. Dev sends the Draft PR, head SHA and check results.
+2. Reviewer independently checks the diff and reports findings, validation gaps and merge readiness for that SHA.
+3. Dev addresses findings and sends the updated SHA for review.
+4. The owner authorizes merge to `develop` after the required checks and reviews pass. Production release is authorized separately.
+
+See the [contribution workflow](workflow.md#roles-and-handoffs) for the role boundaries and handoff prompts.
 
 ### Providing Feedback
 

@@ -20,6 +20,41 @@ feat/feature-name (development)
 
 ---
 
+## Roles and handoffs
+
+| Role | Responsibility |
+| --- | --- |
+| PM / Tester / Release Owner (human) | Defines scope and acceptance criteria, runs account-dependent acceptance tests, and authorizes the merge and production release separately. |
+| Dev (Claude) | Implements the issue on a branch from `develop`, runs checks, and opens a Draft PR targeting `develop` when publishing is authorized. Addresses reviewer findings and reports the updated SHA. |
+| Reviewer (Codex) | Independently reviews the diff at a named SHA, runs relevant checks, and reports findings and merge readiness. Sends fixes back to Dev unless the owner assigns implementation explicitly. |
+
+### Review, merge and release
+
+1. **PM → Dev.** Record the intended outcome, scope, acceptance criteria and test environment in the issue or task. For Rules changes, identify existing workflows that need to keep working.
+2. **Dev → Reviewer.** Send the Draft PR link and head SHA, summary, actual checks and results (local and CI separately), unverified behavior, and release impact. Keep this evidence in the PR. Keep the PR in Draft until the owner decides it is ready.
+3. **Reviewer → PM and Dev.** Review the named SHA for correctness, access control, existing data, concurrent writes and rollout risks as relevant. Report actionable findings with file references, checks run, and a verdict of ready for `develop` or changes required. Review any subsequent changes before giving a verdict for the new SHA. A review in chat does not fulfill GitHub's required approval.
+4. **PM → `develop`.** After blockers are resolved and required checks and reviews pass, the owner decides whether to mark Ready and squash merge by PR. Use bypass only as an explicit exception with the reason recorded in the PR.
+5. **Release Owner → `main`.** Approve release separately after reviewing all changes between `main` and `develop`. If a change requires the new app before tighter Firestore Rules, deploy server and frontend first, verify the new flow, then deploy Rules and verify the live ruleset. Follow the [deployment runbook](../OPERATIONS/deployment.md).
+6. **Tester → acceptance record.** Record the result and environment of each check. Use staging or the Emulator where available, and approved test accounts and data for production checks. Close a test case after the required checks are verified. Distinguish a preview build from a browser test and a Rules source check from an Emulator test.
+
+### Repository controls to configure
+
+- Make `npm test` a required PR check. Add lint and typechecks as the relevant jobs are available, and consider Emulator coverage for Rules changes. Verify which checks are actually required before relying on them.
+- Match required reviews on `develop` to reviewer availability. Keep a separate human release decision for `main`. Where available, give agent credentials branch and PR access without bypass or production deploy authority.
+- Use squash for focused feature and revert PRs. For recurring releases from `develop` to `main`, consider a merge commit if branch rules permit it and preserving shared ancestry matters.
+
+### Session prompts
+
+**Dev (Claude)**
+
+> Read `docs/CONTRIBUTING/workflow.md` and follow the Dev role. Implement [issue or task] using the given acceptance criteria. Work on a branch from `develop`. Run relevant checks and, if publication is authorized, open a Draft PR targeting `develop`. Share the PR and SHA, changes, results, unverified behavior, and release impact. Route reviewer feedback back through the PR and report the new SHA after fixes. Stop at Draft pending the owner's merge decision. Production release requires separate authorization.
+
+**Reviewer (Codex)**
+
+> Read `docs/CONTRIBUTING/workflow.md` and review [PR link] at [head SHA] against [issue and acceptance criteria]. Inspect the diff and relevant callers, run the checks needed to verify your findings, and report issues with file references. List checks run, gaps, and whether the SHA is ready for `develop`. Send findings to Dev for fixes. The owner handles merge and release decisions.
+
+---
+
 ## Step 1: Clone Repository
 
 ```bash
@@ -67,7 +102,7 @@ Edit files and test locally:
 npm run dev
 
 # In another terminal
-npm test                                          # must be green (baseline 427)
+npm test                                         # report the actual result
 npx eslint .                                      # baseline 0 — any problem is yours
 npx vue-tsc --noEmit -p .nuxt/tsconfig.app.json   # must be 0; NOT -p tsconfig.json (checks nothing)
 npx vue-tsc --noEmit -p tests/tsconfig.json       # must be 0; no .nuxt project covers tests/
@@ -158,41 +193,19 @@ Tested locally with `npm run dev`
 - [ ] Tests added (if applicable)
 ```
 
-1. Click **"Create pull request"**
+1. Select **Create draft pull request** and send it for review with the head SHA.
 
 ---
 
 ## Step 8: Code Review & Approval
 
-Your PR requires **at least 1 approval** before merging:
-
-- Reviewers will check your code
-- Address any feedback or questions
-- Make additional commits if needed (automatically updates PR)
-- Once approved, proceed to merge
+Follow the review handoff above. Resolve blocking findings and satisfy the branch's required checks and reviews before the owner marks the PR ready and merges it.
 
 ---
 
 ## Step 9: Merge to Develop
 
-Once approved, merge the PR:
-
-```bash
-# Option A: Merge via GitHub (recommended)
-# Click "Merge pull request" → "Create a merge commit" → "Confirm merge"
-
-# Option B: Merge via command line
-git checkout develop
-git pull origin develop
-git merge feat/your-feature-name
-git push origin develop
-```
-
-**Merge strategies:**
-
-- **Create a merge commit** (recommended) - Preserves feature branch history
-- **Squash and merge** - Single commit, clean history
-- **Rebase and merge** - Linear history, advanced users
+The owner uses **Squash and merge** in the PR for focused changes, including feature and revert PRs. A release from `develop` to `main` is a separate decision.
 
 ---
 
@@ -241,18 +254,14 @@ git commit -m "feat(users): add users management page"
 # 6. Push
 git push -u origin feat/users-page
 
-# 7. Create PR on GitHub
+# 7. Create Draft PR on GitHub
 # - Base: develop
 # - Compare: feat/users-page
 # - Add description
 
-# 8. Wait for approval (1 required)
+# 8. Review the head SHA and pass required checks and reviews
 
-# 9. Merge via GitHub or CLI
-git checkout develop
-git pull origin develop
-git merge feat/users-page
-git push origin develop
+# 9. The owner marks Ready and squash-merges via the PR
 
 # 10. Cleanup
 git branch -d feat/users-page
