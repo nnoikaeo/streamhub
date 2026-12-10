@@ -39,7 +39,12 @@ vi.mock('../../server/utils/firestoreAdmin', () => ({
     (await db.collection(collection).where(field, '==', value).get()).docs.map(d => ({ ...d.data(), id: d.id })),
 }))
 
-vi.mock('../../server/utils/auditLog', () => ({ logActivity: vi.fn(async () => {}) }))
+// activityDocument stays real: reactivate commits its audit doc in the
+// transaction, so it shows up in the fake's `audit-log` collection
+vi.mock('../../server/utils/auditLog', async importOriginal => ({
+  ...await importOriginal<typeof import('../../server/utils/auditLog')>(),
+  logActivity: vi.fn(async () => {}),
+}))
 vi.mock('../../server/utils/emailService', () => ({ sendInvitationEmail: vi.fn(async () => true) }))
 
 // ── fixtures ────────────────────────────────────────────────────────────────
@@ -78,6 +83,7 @@ function seed(extra: Record<string, Record<string, Record<string, unknown>>> = {
     users: {
       admin_active: user('admin_active', 'admin'),
       admin_inactive: user('admin_inactive', 'admin', false),
+      admin_other: user('admin_other', 'admin'),
       plain_user: user('plain_user', 'user'),
       gone_user: user('gone_user', 'user', false, { email: 'gone@gmail.com' }),
       ...extra.users,
@@ -152,6 +158,7 @@ describe.each(ADMIN_ROUTES)('$name — admin only', ({ run, body }) => {
     expect(fake.doc('users', 'gone_user')!.isActive).toBe(false)
     expect(sendInvitationEmail).not.toHaveBeenCalled()
     expect(logActivity).not.toHaveBeenCalled()
+    expect(fake.all('audit-log')).toHaveLength(0)
   }
 
   it('401 without a verified identity', async () => {
@@ -287,21 +294,40 @@ describe('PUT /api/invitations/:id', () => {
 })
 
 describe('POST /api/invitations/reactivate', () => {
+  const audits = () => fake.all('audit-log')
+
   it('reactivates and records the verified admin, ignoring performedBy in the body', async () => {
     withBody({ email: 'gone@gmail.com', role: 'user', company: 'STTH', groups: ['analytics'], performedBy: 'someone_else' })
     await reactivateHandler(tokenFor('admin_active'))
 
     expect(fake.doc('users', 'gone_user')!.isActive).toBe(true)
     expect(fake.doc('groups', 'analytics')!.members).toEqual(['gone_user'])
-    expect(vi.mocked(logActivity).mock.calls[0]![0]).toMatchObject({ action: 'REACTIVATE_USER', performedBy: 'admin_active' })
+    // finance named the uid while the account was off; the new groups[] does not
+    expect(fake.doc('groups', 'finance')!.members).toEqual([])
+    expect(audits()).toHaveLength(1)
+    expect(audits()[0]).toMatchObject({ action: 'REACTIVATE_USER', performedBy: 'admin_active', performedByEmail: 'admin_active@gmail.com' })
+    // the audit is committed with the change, never through logActivity afterwards
+    expect(logActivity).not.toHaveBeenCalled()
+  })
+
+  it('answers with the stored user merged with the update, as before', async () => {
+    withBody({ email: 'gone@gmail.com', role: 'moderator', company: 'STSB', firstName: 'ใหม่', lastName: 'ชื่อ' })
+    const res = await reactivateHandler(tokenFor('admin_active'))
+
+    expect(res.success).toBe(true)
+    expect(res.data).toMatchObject({
+      id: 'gone_user', uid: 'gone_user', email: 'gone@gmail.com', isActive: true,
+      role: 'moderator', company: 'STSB', firstName: 'ใหม่', lastName: 'ชื่อ',
+    })
+    expect(fake.doc('users', 'gone_user')).toMatchObject({ isActive: true, role: 'moderator', company: 'STSB', firstName: 'ใหม่', lastName: 'ชื่อ' })
   })
 
   it('audits before/after like ACTIVATE_USER, keeping the REACTIVATE_USER event', async () => {
     withBody({ email: 'gone@gmail.com', role: 'user', company: 'STTH' })
     await reactivateHandler(tokenFor('admin_active'))
 
-    expect(logActivity).toHaveBeenCalledTimes(1)
-    expect(vi.mocked(logActivity).mock.calls[0]![0]).toMatchObject({
+    expect(audits()).toHaveLength(1)
+    expect(audits()[0]).toMatchObject({
       action: 'REACTIVATE_USER',
       target: 'gone@gmail.com',
       metadata: { uid: 'gone_user', role: 'user', company: 'STTH', before: false, after: true },
@@ -315,13 +341,74 @@ describe('POST /api/invitations/reactivate', () => {
     await reactivateHandler(tokenFor('admin_active'))
 
     expect(fake.doc('users', 'legacy_user')!.isActive).toBe(true)
-    expect(vi.mocked(logActivity).mock.calls[0]![0].metadata).toMatchObject({ uid: 'legacy_user', before: null, after: true })
+    expect(audits()[0]).toMatchObject({ metadata: { uid: 'legacy_user', before: null, after: true } })
   })
 
   it('400 for an unknown role, account left disabled', async () => {
     withBody({ email: 'gone@gmail.com', role: 'superadmin', company: 'STTH' })
     expect(await statusOf(reactivateHandler(tokenFor('admin_active')))).toBe(400)
     expect(fake.doc('users', 'gone_user')!.isActive).toBe(false)
+  })
+
+  it('404 for an account that is already active, with no write and no audit', async () => {
+    seed({ users: { on_user: user('on_user', 'user', true, { email: 'on@gmail.com' }) } })
+    withBody({ email: 'on@gmail.com', role: 'user', company: 'STTH' })
+    expect(await statusOf(reactivateHandler(tokenFor('admin_active')))).toBe(404)
+    expect(fake.commits()).toBe(0)
+    expect(audits()).toHaveLength(0)
+  })
+
+  it('a failed commit leaves the account disabled, the groups untouched and no audit', async () => {
+    withBody({ email: 'gone@gmail.com', role: 'user', company: 'STTH', groups: ['analytics'] })
+    fake.failNextCommits(1)
+    expect(await statusOf(reactivateHandler(tokenFor('admin_active')))).toBe(500)
+    expect(fake.doc('users', 'gone_user')!.isActive).toBe(false)
+    expect(fake.doc('groups', 'analytics')!.members).toEqual([])
+    expect(fake.doc('groups', 'finance')!.members).toEqual(['gone_user'])
+    expect(audits()).toHaveLength(0)
+  })
+
+  it.each([
+    { name: 'disabled', change: { isActive: false } },
+    { name: 'demoted', change: { role: 'user' } },
+  ])('an admin $name while the request is in flight gets 403, with no write or audit', async ({ change }) => {
+    withBody({ email: 'gone@gmail.com', role: 'user', company: 'STTH', groups: ['analytics'] })
+    // requireActiveAdmin has already passed; the actor changes between the
+    // transaction's reads and its commit, so the retry reads the new state
+    fake.beforeNextCommit(async () => {
+      await fake.db.collection('users').doc('admin_active').update(change)
+    })
+    expect(await statusOf(reactivateHandler(tokenFor('admin_active')))).toBe(403)
+    expect(fake.doc('users', 'gone_user')!.isActive).toBe(false)
+    expect(fake.doc('groups', 'analytics')!.members).toEqual([])
+    expect(audits()).toHaveLength(0)
+  })
+
+  it('two concurrent reactivates of the same address: one succeeds, the other 404s, one audit', async () => {
+    withBody({ email: 'gone@gmail.com', role: 'user', company: 'STTH', groups: ['analytics'] })
+    let second: number | 'ok' | undefined
+    // The second request runs to completion between the first one's reads and
+    // its commit — both read the account inactive before either wrote
+    fake.beforeNextCommit(async () => {
+      second = await statusOf(reactivateHandler(tokenFor('admin_other')))
+    })
+    const first = await statusOf(reactivateHandler(tokenFor('admin_active')))
+
+    expect(second).toBe('ok')
+    expect(first).toBe(404)
+    expect(fake.doc('users', 'gone_user')!.isActive).toBe(true)
+    expect(fake.doc('groups', 'analytics')!.members).toEqual(['gone_user'])
+    expect(audits()).toHaveLength(1)
+    expect(audits()[0]).toMatchObject({ action: 'REACTIVATE_USER', performedBy: 'admin_other' })
+  })
+
+  it('a reactivate racing the status switch finds the account already on: 404, no audit', async () => {
+    withBody({ email: 'gone@gmail.com', role: 'user', company: 'STTH' })
+    fake.beforeNextCommit(async () => {
+      await fake.db.collection('users').doc('gone_user').update({ isActive: true })
+    })
+    expect(await statusOf(reactivateHandler(tokenFor('admin_active')))).toBe(404)
+    expect(audits()).toHaveLength(0)
   })
 })
 
