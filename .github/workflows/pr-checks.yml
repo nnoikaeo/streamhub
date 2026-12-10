@@ -53,17 +53,27 @@ jobs:
       - name: Lint
         run: npx eslint .
 
+      # vue-tsc is pinned in devDependencies and called from node_modules/.bin,
+      # never through `npx`: npx falls back to its own cache or the registry
+      # when the package is missing (even with --no), and the latest vue-tsc
+      # brings its own TypeScript rather than the project's. A missing binary
+      # here is exit 127, which fails the job.
+      - name: Show typecheck toolchain
+        run: |
+          npm ls vue-tsc typescript
+          node_modules/.bin/vue-tsc --version
+
       - name: Typecheck app
-        run: npx vue-tsc --noEmit -p .nuxt/tsconfig.app.json
+        run: node_modules/.bin/vue-tsc --noEmit -p .nuxt/tsconfig.app.json
 
       - name: Typecheck server
-        run: npx vue-tsc --noEmit -p .nuxt/tsconfig.server.json
+        run: node_modules/.bin/vue-tsc --noEmit -p .nuxt/tsconfig.server.json
 
       - name: Typecheck scripts
-        run: npx vue-tsc --noEmit -p scripts/tsconfig.json
+        run: node_modules/.bin/vue-tsc --noEmit -p scripts/tsconfig.json
 
-      # tests/tsconfig.json is left out until the IntersectionObserver mock in
-      # useLazyLoad.test.ts type-checks again (scrollMargin, newer DOM lib).
+      - name: Typecheck tests
+        run: node_modules/.bin/vue-tsc --noEmit -p tests/tsconfig.json
 
       - name: Build
         env:

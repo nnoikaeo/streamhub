@@ -138,11 +138,10 @@ export function createFakeDb(seed: Record<string, Record<string, Data>> = {}) {
   }
 
   const db = {
+    // A collection is also a query over all its docs, so `tx.get(collection)` reads it
     collection: (name: string) => ({
+      ...query(name),
       doc: (id: string) => docRef(name, id),
-      where: (field: string, op: '==', value: unknown) => query(name).where(field, op, value),
-      limit: (n: number) => query(name).limit(n),
-      get: async () => query(name).run(),
     }),
     getAll: async (...refs: DocRef[]) => refs.map(r => snapOf(r.name, r.id)),
     batch: () => {

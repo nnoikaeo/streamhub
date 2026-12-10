@@ -23,6 +23,7 @@
     "postinstall": "nuxt prepare",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:emulator": "vitest run --config vitest.emulator.config.ts",
     "audit:orphans": "tsx scripts/audit-orphans.mjs",
     "rules:verify": "node scripts/verify-firestore-rules.mjs",
     "docs:links": "node scripts/check-doc-links.mjs",
@@ -59,7 +60,8 @@
     "@types/node": "^22.20.1",
     "tailwindcss": "^4.2.1",
     "tsx": "^4.23.12",
-    "vitest": "^4.1.11"
+    "vitest": "^4.1.11",
+    "vue-tsc": "3.3.8"
   },
   "overrides": {
     "protobufjs": "^7.6.5",
