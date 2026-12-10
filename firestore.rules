@@ -24,6 +24,15 @@ service cloud.firestore {
       return isAdmin() || isModerator();
     }
 
+    // An admin whose account is switched on. `isAdmin()` reads `role` only, so a
+    // disabled admin passes it; `users` writes need this one. A doc with no
+    // `isActive` field is not active — the same reading as the server's
+    // requireActiveAdmin (`isActive !== true`).
+    function isActiveAdmin() {
+      let me = get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+      return isSignedIn() && me.role == 'admin' && me.get('isActive', false) == true;
+    }
+
     // Returns true if folderId is directly assigned to the current moderator
     function isAssignedFolder(folderId) {
       let f = get(/databases/$(database)/documents/folders/$(folderId)).data;
@@ -46,10 +55,22 @@ service cloud.firestore {
     // ── users ─────────────────────────────────────────────────────────────────
     // Each user reads own doc (auth bootstrap on login).
     // Admins/mods read all users (permission management UI).
-    // Only admins write.
+    //
+    // create: no client. Profiles are made only by /api/invitations/accept
+    //   (Admin SDK, which these rules do not apply to).
+    // update: an active admin, as long as `isActive` is untouched — not changed,
+    //   added or removed (affectedKeys covers all three). The status switch goes
+    //   through PUT /api/users/:uid/active, which writes the change and its audit
+    //   in one transaction; a direct write here would skip the audit. The edit
+    //   form and group sync write other fields and keep working.
+    // delete: an active admin (/admin/users still deletes from the client —
+    //   moving it server-side, with an audit, is a separate task).
     match /users/{uid} {
       allow read: if isSignedIn() && (request.auth.uid == uid || isAdminOrMod());
-      allow write: if isAdmin();
+      allow create: if false;
+      allow update: if isActiveAdmin() &&
+        !request.resource.data.diff(resource.data).affectedKeys().hasAny(['isActive']);
+      allow delete: if isActiveAdmin();
     }
 
     // ── folders ───────────────────────────────────────────────────────────────
