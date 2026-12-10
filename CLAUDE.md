@@ -12,6 +12,7 @@ Nuxt 4 SPA (`ssr: false`) deployed on Firebase Hosting + Cloud Functions (Nitro,
 - Flow: `develop` → `feat/xxx` or `fix/xxx` → PR to `develop` → merge to `main`
 - Never push directly to `main` — only via back-merge from `develop`
 - Commit messages: Conventional Commits (`feat:`, `fix:`, `docs:`, `chore:`, etc.)
+- Claude is Dev, Codex is Reviewer, and the human owner owns acceptance, merge, and release. Hand off the Draft PR with its head SHA and test evidence. Stop at Draft until the owner decides to mark it ready. Merge to `develop` and release to production require separate owner decisions.
 - See full workflow: [docs/CONTRIBUTING/workflow.md](docs/CONTRIBUTING/workflow.md)
 
 ### Deploy
