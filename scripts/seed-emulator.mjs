@@ -43,7 +43,9 @@ if (!probe.ok) {
 
 // ── wipe ────────────────────────────────────────────────────────────────────
 const wipe = async (url) => {
-  const res = await fetch(url, { method: 'DELETE' })
+  // redirect: 'error' on every request here: a 3xx would otherwise replay the
+  // DELETE (307/308) or the account POST at whatever host it names
+  const res = await fetch(url, { method: 'DELETE', redirect: 'error' })
   if (!res.ok) throw new Error(`DELETE ${url} → ${res.status}`)
 }
 await wipe(`http://${firestoreHost}/emulator/v1/projects/${projectId}/databases/(default)/documents`)
@@ -64,6 +66,7 @@ async function googleAccount({ email, firstName, lastName }) {
   const idToken = JSON.stringify({ sub: `google-${email}`, email, email_verified: true, name: `${firstName} ${lastName}` })
   const res = await fetch(`http://${authHost}/identitytoolkit.googleapis.com/v1/accounts:signInWithIdp?key=demo-api-key`, {
     method: 'POST',
+    redirect: 'error',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({
       requestUri: 'http://localhost',

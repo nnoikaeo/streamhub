@@ -5,8 +5,8 @@
  * "Something answers on 127.0.0.1:8080" is not enough: any local service on
  * that port would have been sent the seed's DELETE. Each check below needs a
  * response only the emulator gives, on the project-scoped path of the demo
- * project — a bare 200, a 404 or a plain "Ok" fails. GET only: nothing here
- * writes.
+ * project — a bare 200, a 404, a plain "Ok" or any redirect fails. GET only:
+ * nothing here writes.
  *
  * Limit: neither emulator reports which project it was started for (the hub's
  * /emulators lists projectId: null), so the project is tied by the demo- guard
@@ -16,10 +16,12 @@
 
 export type ProbeResult = { ok: true } | { ok: false, reason: string }
 
-type FetchLike = (url: string, init?: { method?: string }) => Promise<{ ok: boolean, status: number, json: () => Promise<unknown> }>
+type FetchLike = (url: string, init?: { method?: string, redirect?: 'error' }) => Promise<{ ok: boolean, status: number, json: () => Promise<unknown> }>
 
 async function getJson(fetchImpl: FetchLike, url: string): Promise<{ status: number, body: unknown }> {
-  const res = await fetchImpl(url, { method: 'GET' })
+  // redirect: 'error' — an emulator never redirects; a look-alike that does must
+  // not get to hand the check to some other host
+  const res = await fetchImpl(url, { method: 'GET', redirect: 'error' })
   const body: unknown = await res.json().catch(() => null)
   return { status: res.status, body }
 }

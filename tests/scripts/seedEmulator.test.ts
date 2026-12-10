@@ -22,9 +22,9 @@ const ROOT = resolve(__dirname, '../..')
 
 type Reply = { status: number, body?: unknown, text?: string }
 function fakeFetch(route: (url: string) => Reply) {
-  const calls: { method: string, url: string }[] = []
-  const impl = async (url: string, init?: { method?: string }) => {
-    calls.push({ method: init?.method ?? 'GET', url })
+  const calls: { method: string, url: string, redirect?: string }[] = []
+  const impl = async (url: string, init?: { method?: string, redirect?: 'error' }) => {
+    calls.push({ method: init?.method ?? 'GET', url, redirect: init?.redirect })
     const r = route(url)
     return {
       ok: r.status >= 200 && r.status < 300,
@@ -52,6 +52,13 @@ describe('verifyEmulators', () => {
     const f = fakeFetch(emulatorLike)
     expect(await verifyEmulators({ ...HOSTS, fetchImpl: f.impl })).toEqual({ ok: true })
     expect(f.calls.every(c => c.method === 'GET')).toBe(true)
+  })
+
+  it('asks fetch to fail on any redirect rather than follow it', async () => {
+    const f = fakeFetch(emulatorLike)
+    await verifyEmulators({ ...HOSTS, fetchImpl: f.impl })
+    expect(f.calls.length).toBe(3)
+    expect(f.calls.every(c => c.redirect === 'error')).toBe(true)
   })
 
   it.each([
@@ -141,3 +148,79 @@ describe('seed-emulator.mjs against services that are not the emulators', () => 
     expect(all.filter(r => !r.startsWith('GET '))).toEqual([])
   }, 30_000)
 })
+
+// ── redirects: two loopback servers ─────────────────────────────────────────
+
+type Handler = (method: string, url: string) => { status: number, body?: string, location?: string }
+
+/** A loopback server with a scripted answer per request; records every request */
+async function scripted(handler: Handler) {
+  const seen: string[] = []
+  const server = createServer((req, res) => {
+    // drain the body so the client sees the response, then answer
+    req.resume()
+    req.on('end', () => {
+      seen.push(`${req.method} ${req.url}`)
+      const r = handler(req.method ?? '', req.url ?? '')
+      const headers: Record<string, string> = { 'content-type': 'application/json' }
+      if (r.location) headers.location = r.location
+      res.writeHead(r.status, headers)
+      res.end(r.body ?? '')
+    })
+  })
+  servers.push(server)
+  await new Promise<void>(r => server.listen(0, '127.0.0.1', r))
+  return { host: `127.0.0.1:${(server.address() as AddressInfo).port}`, seen }
+}
+
+/** What the real emulators answer to the probe's GETs (any port) */
+const emulatorAnswer: Handler = (method, url) => {
+  if (method !== 'GET') return { status: 200, body: '{}' }
+  if (url === '/') return { status: 200, body: JSON.stringify({ authEmulator: { ready: true } }) }
+  if (url === '/emulator/v1/projects/demo-streamhub/config') return { status: 200, body: JSON.stringify({ signIn: {} }) }
+  if (url === '/emulator/v1/projects/demo-streamhub:ruleCoverage') return { status: 200, body: JSON.stringify({ rules: { files: [] } }) }
+  return { status: 404, body: '{}' }
+}
+
+const emulatorEnvFor = (host: string) => ({
+  NUXT_PUBLIC_USE_EMULATORS: 'true',
+  GCLOUD_PROJECT: 'demo-streamhub',
+  FIRESTORE_EMULATOR_HOST: host,
+  FIREBASE_AUTH_EMULATOR_HOST: host,
+})
+
+describe('seed-emulator.mjs never follows a redirect', () => {
+  it.each([307, 308, 302])('a %i on the wipe stops the script; the other host gets nothing', async (status) => {
+    // B would accept anything — it must never be reached
+    const target = await scripted(emulatorAnswer)
+    // A passes the emulator check, then redirects the DELETE (and anything else) to B
+    const first = await scripted((method, url) => method === 'GET'
+      ? emulatorAnswer(method, url)
+      : { status, location: `http://${target.host}${url}` })
+
+    const { code, stderr } = await runSeed(emulatorEnvFor(first.host))
+
+    expect(code).not.toBe(0)
+    // it did get as far as the wipe…
+    expect(first.seen.some(r => r.startsWith('DELETE '))).toBe(true)
+    // …stopped at the first one, and never wrote anything
+    expect(first.seen.filter(r => !r.startsWith('GET '))).toHaveLength(1)
+    expect(target.seen).toEqual([])
+    expect(stderr).toMatch(/redirect|fetch failed/i)
+  }, 30_000)
+
+  it('a redirect during the emulator check stops before any wipe', async () => {
+    // B answers exactly like the emulators — following A's redirect would pass the check
+    const target = await scripted(emulatorAnswer)
+    const first = await scripted((_method, url) => ({ status: 302, location: `http://${target.host}${url}` }))
+
+    const { code, stderr } = await runSeed(emulatorEnvFor(first.host))
+
+    expect(code).not.toBe(0)
+    expect(stderr).toMatch(/Refusing to seed/)
+    expect(target.seen).toEqual([])
+    expect(first.seen.length).toBeGreaterThan(0)
+    expect(first.seen.filter(r => !r.startsWith('GET '))).toEqual([])
+  }, 30_000)
+})
+
