@@ -209,8 +209,9 @@ Retired code and one-off scripts live in [archive/](archive/README.md) — not b
 | `npm run cloudbuild:status` | Read-only Cloud Build history for the functions deploy — tells queue expiry (`EXPIRED`, queued ~600s, ran 0s → Google-side, just rerun) apart from a real build failure. Pass a build id for details |
 | `node scripts/migrate-company-code.mjs OLD NEW [--apply]` | Rename a company `code` (= its Firestore doc id, which the UI locks). Dry run without `--apply`. Copies the doc, repoints `users.company`, deletes the old one — one atomic batch |
 | `npm run dev` | Local dev server |
+| `npm run emulators` · `npm run seed:emulator` · `npm run dev:emulator` | Local Firebase Emulator Suite (project `demo-streamhub`, needs JDK 21) for manual tests that write. `dev:emulator` loads `.env.emulator`, never `.env.local`, and client, Admin SDK and seed refuse to start unless the project is `demo-*` and both hosts are loopback ([installation.md](docs/GETTING-STARTED/installation.md#testing-against-the-firebase-emulator)) |
 | `npm run build` | Production build |
-| `npm test` | Vitest suite. **Baseline is 648 passing** |
+| `npm test` | Vitest suite. **Baseline is 656 passing** |
 | `npx eslint .` | Lint check (no `lint` npm script exists). **Baseline is 0 — any problem is yours** |
 | `npx vue-tsc --noEmit -p .nuxt/tsconfig.app.json` | Typecheck — **never** `-p tsconfig.json` (root is `"files": []`, checks nothing, false pass). **Baseline is 0 — any error is yours** · run `npx nuxi prepare` first — a stale `.nuxt` hid four real errors for weeks (#484 → #505) |
 | `npx vue-tsc --noEmit -p tests/tsconfig.json` | Typecheck `tests/` — the generated `.nuxt/tsconfig.*` projects do **not** cover it (Nuxt only looks at `tests/nuxt/**`), so test fixtures go unchecked without this. **Baseline is 0** |

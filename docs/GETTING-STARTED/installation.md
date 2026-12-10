@@ -100,6 +100,37 @@ Visit **<http://localhost:3000>** and you should see:
 
 ---
 
+## Testing against the Firebase Emulator
+
+`npm run dev` talks to the **production** Firestore and Auth. When a manual test needs to write, such as switching a user off or trying a write the rules should refuse, run the app against the local Emulator Suite instead. Nothing in this setup can reach `streamhub-1c27a`.
+
+Requirements: JDK 21 (`brew install openjdk@21`; it is keg-only, so put `/opt/homebrew/opt/openjdk@21/bin` on `PATH` for the emulator terminal).
+
+```bash
+npm run emulators       # terminal 1: Auth :9099 and Firestore :8080, rules from firestore.rules, project demo-streamhub
+npm run seed:emulator   # terminal 2: wipes the emulators, then creates the test accounts below
+npm run dev:emulator    # terminal 3: the app, with .env.emulator instead of .env.local
+```
+
+Sign in with "ลงชื่อเข้าด้วย Google". The emulator's popup lists the seeded accounts:
+
+| Account | Role | `isActive` |
+|---|---|---|
+| `admin.active@demo.test` | admin | `true` |
+| `admin.inactive@demo.test` | admin | `false` |
+| `user.plain@demo.test` | user | `true` |
+| `target.on@demo.test` / `target.off@demo.test` | user | `true` / `false` |
+| `legacy.noflag@demo.test` | user | field missing |
+
+**Guards.** The client, the Admin SDK and the seed script all go through `decideEmulatorEnv` ([emulatorEnv.ts](../../shared/utils/emulatorEnv.ts)). Each refuses to start unless:
+
+- the project id starts with `demo-`
+- both emulator hosts are loopback addresses
+
+An emulator host set without the rest is refused, not ignored. Emulator mode is also refused outside dev. In emulator mode the CSP `frame-src` gains `http://<auth emulator>` (dev only). Without it the sign-in popup fails with "Auth Emulator Internal Error: No matching frame".
+
+**What it is not.** A browser test against the emulator checks the app and the rules together. It does not replace checking the live ruleset after a rules deploy (`npm run rules:verify`).
+
 ## ✅ Verification
 
 Your setup is complete if:
