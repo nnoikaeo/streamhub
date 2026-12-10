@@ -127,7 +127,14 @@ Sign in with "ลงชื่อเข้าด้วย Google". The emulator's
 - the project id starts with `demo-`
 - both emulator hosts are loopback addresses
 
-An emulator host set without the rest is refused, not ignored. Emulator mode is also refused outside dev. In emulator mode the CSP `frame-src` gains `http://<auth emulator>` (dev only). Without it the sign-in popup fails with "Auth Emulator Internal Error: No matching frame".
+An emulator host set without the rest is refused, not ignored. Emulator mode is also refused outside dev.
+
+Before it wipes anything, the seed script also checks that the two hosts answer as the emulators ([emulatorProbe.ts](../../scripts/emulatorProbe.ts)), using GET requests only:
+
+- **Auth:** `authEmulator.ready` at `/`, and a `signIn` config at `/emulator/v1/projects/demo-streamhub/config`
+- **Firestore:** `rules.files` at `/emulator/v1/projects/demo-streamhub:ruleCoverage`
+
+Another service on 8080 or 9099 that answers with a bare 200, a 404 or a plain "Ok" is refused, with no DELETE sent. The emulators do not report which project they were started for, so the project is tied by the `demo-` check and these project-scoped paths. In emulator mode the CSP `frame-src` gains `http://<auth emulator>` (dev only). Without it the sign-in popup fails with "Auth Emulator Internal Error: No matching frame".
 
 **What it is not.** A browser test against the emulator checks the app and the rules together. It does not replace checking the live ruleset after a rules deploy (`npm run rules:verify`).
 

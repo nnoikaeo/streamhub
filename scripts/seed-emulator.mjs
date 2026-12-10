@@ -7,7 +7,8 @@
  *
  * EMULATOR ONLY. It refuses to run unless the project id is demo-* and both
  * emulator hosts are loopback addresses (shared/utils/emulatorEnv.ts), and
- * unless both emulators answer. It never reads .env.local or a service account.
+ * unless both hosts answer as the Auth and Firestore emulators
+ * (scripts/emulatorProbe.ts) — checked with GETs before anything is wiped. It never reads .env.local or a service account.
  * It WIPES the emulator's Auth accounts and Firestore documents first, so each
  * run starts from the same state.
  *
@@ -18,6 +19,7 @@
 import { initializeApp } from 'firebase-admin/app'
 import { getFirestore } from 'firebase-admin/firestore'
 import { decideEmulatorEnv } from '../shared/utils/emulatorEnv.ts'
+import { verifyEmulators } from './emulatorProbe.ts'
 
 const decision = decideEmulatorEnv({
   useEmulators: process.env.NUXT_PUBLIC_USE_EMULATORS,
@@ -31,19 +33,12 @@ if (decision.mode !== 'emulator') {
 }
 const { projectId, firestoreHost, authHost } = decision
 
-async function reachable(url) {
-  try {
-    const res = await fetch(url)
-    return res.status < 500
-  } catch {
-    return false
-  }
-}
-for (const [name, url] of [['Firestore', `http://${firestoreHost}/`], ['Auth', `http://${authHost}/`]]) {
-  if (!(await reachable(url))) {
-    console.error(`❌ ${name} emulator not reachable at ${url} — start it with: npm run emulators`)
-    process.exit(1)
-  }
+// Only an answer the emulators alone give counts — anything else on these
+// ports must not receive the DELETEs below (scripts/emulatorProbe.ts)
+const probe = await verifyEmulators({ projectId, firestoreHost, authHost })
+if (!probe.ok) {
+  console.error(`❌ Refusing to seed: ${probe.reason} — start the emulators with: npm run emulators`)
+  process.exit(1)
 }
 
 // ── wipe ────────────────────────────────────────────────────────────────────
