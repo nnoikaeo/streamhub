@@ -63,11 +63,22 @@ describe('.github/workflows — pull request CI', () => {
     for (const cmd of [
       'npm test',
       'npx eslint .',
-      'npx vue-tsc --noEmit -p .nuxt/tsconfig.app.json',
-      'npx vue-tsc --noEmit -p .nuxt/tsconfig.server.json',
-      'npx vue-tsc --noEmit -p scripts/tsconfig.json',
+      'node_modules/.bin/vue-tsc --noEmit -p .nuxt/tsconfig.app.json',
+      'node_modules/.bin/vue-tsc --noEmit -p .nuxt/tsconfig.server.json',
+      'node_modules/.bin/vue-tsc --noEmit -p scripts/tsconfig.json',
+      'node_modules/.bin/vue-tsc --noEmit -p tests/tsconfig.json',
       'npm run build',
     ]) expect(src).toContain(`run: ${cmd}`)
+  })
+
+  // `npx vue-tsc` runs whatever vue-tsc npx finds — its cache or the latest
+  // release, with that release's own TypeScript — even with --no, and exits 0
+  // when the project has none installed. TypeScript 6 broke the tests
+  // typecheck that way without a change in this repo (#550).
+  it('pr-checks.yml typechecks with the vue-tsc pinned in this repo, never npx', () => {
+    expect(uncommented(read('pr-checks.yml'))).not.toMatch(/npx\s+(--\S+\s+)*vue-tsc/)
+    const pkg = JSON.parse(readFileSync(resolve(__dirname, '../../package.json'), 'utf8'))
+    expect(pkg.devDependencies['vue-tsc']).toMatch(/^\d+\.\d+\.\d+$/)
   })
 })
 
