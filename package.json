@@ -59,7 +59,8 @@
     "@types/node": "^22.20.1",
     "tailwindcss": "^4.2.1",
     "tsx": "^4.23.12",
-    "vitest": "^4.1.11"
+    "vitest": "^4.1.11",
+    "vue-tsc": "3.3.8"
   },
   "overrides": {
     "protobufjs": "^7.6.5",

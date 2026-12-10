@@ -9,6 +9,9 @@ let observedElements: Element[] = []
 class MockIntersectionObserver implements IntersectionObserver {
   readonly root: Element | null = null
   readonly rootMargin: string = ''
+  // In the DOM lib from TypeScript 6 on, not in the pinned 5.9. Declared
+  // anyway so the mock still implements the interface after an upgrade.
+  readonly scrollMargin: string = ''
   readonly thresholds: ReadonlyArray<number> = []
   constructor(callback: IntersectionObserverCallback, _options?: IntersectionObserverInit) {
     observerCallback = callback
