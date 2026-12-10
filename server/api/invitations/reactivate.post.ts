@@ -4,7 +4,6 @@ import { logActivity } from '../../utils/auditLog'
 import type { StoredUser } from '~/types/invitation'
 import { planGroupMembership } from '../../utils/inviteMembership'
 import { requireActiveAdmin, parseInviteRole, stringList } from '../../utils/invitationAuth'
-import { storedActiveStatus } from '../../utils/userStatus'
 
 export default defineEventHandler(async (event) => {
   try {
@@ -87,15 +86,7 @@ export default defineEventHandler(async (event) => {
       performedBy: actor.uid,
       performedByEmail: actor.email,
       target: email,
-      // before/after in the same shape as ACTIVATE_USER (PUT /api/users/:uid/active):
-      // `before` is false, or null for a profile that never had the field
-      metadata: {
-        uid: updatedUser.uid,
-        role: updatedUser.role,
-        company: updatedUser.company,
-        before: storedActiveStatus(inactiveUser.isActive),
-        after: true,
-      }
+      metadata: { uid: updatedUser.uid, role: updatedUser.role, company: updatedUser.company }
     })
 
     return {

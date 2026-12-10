@@ -26,31 +26,6 @@ export function useAdminUsers(options?: { skipCompanyFilter?: boolean }) {
     }
   })
 
-  const { isFirestore } = useServiceMode()
-
-  /**
-   * Turn an account on or off — the status switch on /admin/users.
-   *
-   * In Firestore mode this goes through the server, which checks the caller is
-   * an active admin and writes the change and its audit entry together
-   * (server/api/users/[uid]/active.put.ts). A client `updateDoc` would change
-   * `isActive` with no record of who did it. The JSON mock keeps its own route.
-   */
-  const setUserActive = async (uid: string, isActive: boolean): Promise<void> => {
-    if (!isFirestore) {
-      await resource.update(uid, { isActive })
-      return
-    }
-    const token = await useAuth().getIdToken()
-    if (!token) throw new Error('Not signed in')
-    await $fetch(`/api/users/${encodeURIComponent(uid)}/active`, {
-      method: 'PUT',
-      headers: { Authorization: `Bearer ${token}` },
-      body: { isActive },
-    })
-    await resource.fetch()
-  }
-
   // Create backward-compatible aliases for existing page code
   return {
     // Generic API first so the aliases below win on any overlapping key
@@ -63,6 +38,5 @@ export function useAdminUsers(options?: { skipCompanyFilter?: boolean }) {
     createUser: resource.create,
     updateUser: resource.update,
     deleteUser: resource.delete,
-    setUserActive,
   }
 }

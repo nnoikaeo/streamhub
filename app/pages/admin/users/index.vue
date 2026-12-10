@@ -75,7 +75,7 @@ definePageMeta({
 console.log('📄 [admin/users/index.vue] Users management page initialized')
 
 // States
-const { users, loading, fetchUsers, updateUser, deleteUser, setUserActive } = useAdminUsers()
+const { users, loading, fetchUsers, updateUser, deleteUser } = useAdminUsers()
 const { companies, fetchCompanies } = useAdminCompanies()
 const { regions, fetchRegions } = useAdminRegions()
 const { folders, fetchFolders, updateFolder, buildFolderTree } = useAdminFolders()
@@ -333,15 +333,14 @@ const performSaveUser = async (payload: UserFormSubmitPayload) => {
 }
 
 /**
- * Custom toggle with toast (page-specific override). Goes through the server
- * so the change is audited with the verified admin as actor.
+ * Custom toggle with toast (page-specific override)
  */
 const confirmToggleActive = async () => {
   if (!userToToggle.value) return
   const user = userToToggle.value
   const newStatus = !user.isActive
   try {
-    await setUserActive(user.uid, newStatus)
+    await updateUser(user.uid, { isActive: newStatus })
     showToggleDialog.value = false
     showToast(
       newStatus

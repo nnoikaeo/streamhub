@@ -296,28 +296,6 @@ describe('POST /api/invitations/reactivate', () => {
     expect(vi.mocked(logActivity).mock.calls[0]![0]).toMatchObject({ action: 'REACTIVATE_USER', performedBy: 'admin_active' })
   })
 
-  it('audits before/after like ACTIVATE_USER, keeping the REACTIVATE_USER event', async () => {
-    withBody({ email: 'gone@gmail.com', role: 'user', company: 'STTH' })
-    await reactivateHandler(tokenFor('admin_active'))
-
-    expect(logActivity).toHaveBeenCalledTimes(1)
-    expect(vi.mocked(logActivity).mock.calls[0]![0]).toMatchObject({
-      action: 'REACTIVATE_USER',
-      target: 'gone@gmail.com',
-      metadata: { uid: 'gone_user', role: 'user', company: 'STTH', before: false, after: true },
-    })
-  })
-
-  it('records before: null for a profile that never had isActive', async () => {
-    const { isActive: _dropped, ...legacy } = user('legacy_user', 'user', false, { email: 'legacy@gmail.com' })
-    seed({ users: { legacy_user: legacy } })
-    withBody({ email: 'legacy@gmail.com' })
-    await reactivateHandler(tokenFor('admin_active'))
-
-    expect(fake.doc('users', 'legacy_user')!.isActive).toBe(true)
-    expect(vi.mocked(logActivity).mock.calls[0]![0].metadata).toMatchObject({ uid: 'legacy_user', before: null, after: true })
-  })
-
   it('400 for an unknown role, account left disabled', async () => {
     withBody({ email: 'gone@gmail.com', role: 'superadmin', company: 'STTH' })
     expect(await statusOf(reactivateHandler(tokenFor('admin_active')))).toBe(400)
