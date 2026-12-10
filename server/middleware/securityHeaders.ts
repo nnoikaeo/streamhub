@@ -25,8 +25,18 @@ export default defineEventHandler((event: H3Event) => {
   // instead of naming one. (firebase.json carries a static copy of this header
   // for assets Hosting serves directly; it cannot read runtime config, and on
   // production `'self'` already covers the authDomain, so it is left as is.)
-  const authDomain = useRuntimeConfig(event).public.firebase.authDomain
+  const publicConfig = useRuntimeConfig(event).public
+  const authDomain = publicConfig.firebase.authDomain
   const authFrameSrc = authDomain && !authDomain.startsWith('YOUR_') ? ` https://${authDomain}` : ''
+  // Local Auth emulator (npm run dev:emulator): its helper iframe is served
+  // over plain http from the emulator's own host:port. Without it the popup
+  // fails with "Auth Emulator Internal Error: No matching frame". Dev only,
+  // and only when the emulator setup is complete (shared/utils/emulatorEnv.ts).
+  const emulators = publicConfig.emulators
+  const emulator = import.meta.dev && emulators
+    ? decideEmulatorEnv({ useEmulators: emulators.enabled, projectId: publicConfig.firebase.projectId, firestoreHost: emulators.firestoreHost, authHost: emulators.authHost })
+    : { mode: 'off' as const }
+  const emulatorFrameSrc = emulator.mode === 'emulator' ? ` http://${emulator.authHost}` : ''
   // accounts.google.com is a redirect hop, never a page we show. On
   // production Safari a framed sheet (`/edit`, with or without `rm=minimal`)
   // was seen navigating to accounts.google.com/ServiceLogin?passive=… before
@@ -48,7 +58,7 @@ export default defineEventHandler((event: H3Event) => {
     'Content-Security-Policy',
     "frame-src 'self' https://lookerstudio.google.com https://datastudio.google.com " +
       "https://docs.google.com https://accounts.google.com " +
-      `https://*.firebaseapp.com https://*.googleapis.com blob:${authFrameSrc}; frame-ancestors 'self'`
+      `https://*.firebaseapp.com https://*.googleapis.com blob:${authFrameSrc}${emulatorFrameSrc}; frame-ancestors 'self'`
   )
 
   const pathname = getRequestURL(event).pathname
