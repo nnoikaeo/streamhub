@@ -115,6 +115,14 @@ firebase deploy --only firestore:rules --project streamhub-1c27a
 
 > **หมายเหตุ:** rules ไฟล์อยู่ที่ `firestore.rules` ใน root เพิ่ม section `"firestore"` ใน firebase.json ถ้าต้องการ (**แต่ CI จะ fail** เพราะ SA ไม่มีสิทธิ์ `firebaserules.googleapis.com`)
 
+**ถ้า rules ชุดใหม่ปิดทางเขียนที่หน้าเว็บเวอร์ชันเดิมยังใช้อยู่ ให้ deploy rules เป็นอย่างสุดท้าย:**
+
+1. merge → back-merge ไป `main` ⇒ CI deploy functions และ hosting ชุดที่ใช้ API ใหม่ (ถ้า CI แดงที่ขั้น "Verify deployment" ให้รัน `bash scripts/deploy-hosting.sh`)
+2. ตรวจว่า entry ที่ใช้งานจริงเป็น build ใหม่: `curl -s https://streamhub-1c27a.web.app/ | grep -o 'entry[.][^"]*js'`
+3. `firebase deploy --only firestore:rules --project streamhub-1c27a` แล้วรัน `npm run rules:verify`
+
+ถ้า deploy rules ก่อน หน้าเวอร์ชันเดิมจะเขียนไม่ผ่านจนกว่า build ใหม่จะขึ้น ส่วนแท็บที่เปิดค้างไว้ตั้งแต่ก่อน deploy ยังรันโค้ดเดิมอยู่ ถ้าหน้านั้นกดแล้วได้ `permission-denied` ให้ reload (แถบเวอร์ชันใหม่ไม่บังคับ reload) — ตัวอย่างล่าสุดคือ `users.isActive` (TC 3.2.19)
+
 ### Workflow แดงโดยไม่มี step ไหนรันเลย — ปัญหาฝั่ง GitHub ไม่ใช่โค้ด
 
 อาการ: run เป็น **`startup_failure`** หรือ job ถูก **cancelled** โดยที่ **step count = 0** และ

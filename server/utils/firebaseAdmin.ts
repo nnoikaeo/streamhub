@@ -20,6 +20,27 @@ function ensureInitialized(): boolean {
     return true
   }
 
+  // Emulator run (npm run dev:emulator): no credentials, a demo- project, and
+  // the Admin SDK routes Firestore and Auth to the hosts in the environment.
+  // Anything half set up is refused rather than falling back to the service
+  // account in .env.local — see shared/utils/emulatorEnv.ts.
+  const emulator = decideEmulatorEnv({
+    useEmulators: process.env.NUXT_PUBLIC_USE_EMULATORS,
+    projectId: process.env.GCLOUD_PROJECT || process.env.NUXT_PUBLIC_FIREBASE_PROJECT_ID,
+    firestoreHost: process.env.FIRESTORE_EMULATOR_HOST,
+    authHost: process.env.FIREBASE_AUTH_EMULATOR_HOST,
+  })
+  if (emulator.mode === 'refuse' || (emulator.mode === 'emulator' && !import.meta.dev)) {
+    initError = emulator.mode === 'refuse' ? emulator.reason : 'Emulator mode is for local dev only'
+    console.error(`❌ [firebaseAdmin] ${initError}`)
+    return false
+  }
+  if (emulator.mode === 'emulator') {
+    adminApp = initializeApp({ projectId: emulator.projectId })
+    console.warn(`🧪 [firebaseAdmin] Emulator mode: project ${emulator.projectId}, Auth ${emulator.authHost}, Firestore ${emulator.firestoreHost}`)
+    return true
+  }
+
   try {
     const config = useRuntimeConfig()
     const serviceAccountKey = config.googleServiceAccountKey || process.env.GOOGLE_SERVICE_ACCOUNT_KEY

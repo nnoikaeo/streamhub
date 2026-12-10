@@ -109,6 +109,20 @@ describe('CSP frame-src (BUG-036)', () => {
     expect(frameSrc(middlewareCsp('YOUR_AUTH_DOMAIN')).some(s => s.includes('YOUR_'))).toBe(false)
   })
 
+  it('never frames a plain-http emulator host outside dev, whatever the config says', () => {
+    // A build that somehow carried emulator settings must not open frame-src
+    // to http://127.0.0.1:9099 — the emulator branch is dev-only
+    vi.stubGlobal('useRuntimeConfig', () => ({
+      public: {
+        firebase: { authDomain: AUTH_DOMAIN, projectId: 'demo-streamhub' },
+        emulators: { enabled: true, firestoreHost: '127.0.0.1:8080', authHost: '127.0.0.1:9099' },
+      },
+    }))
+    securityHeaders({} as H3Event)
+    const call = vi.mocked(setHeader).mock.calls.findLast(([, name]) => name === 'Content-Security-Policy')
+    expect(frameSrc(String(call![2])).some(s => s.startsWith('http://'))).toBe(false)
+  })
+
   it('both lists agree apart from the runtime authDomain', () => {
     const fromMiddleware = frameSrc(middlewareCsp(AUTH_DOMAIN))
       .filter(source => source !== `https://${AUTH_DOMAIN}`)

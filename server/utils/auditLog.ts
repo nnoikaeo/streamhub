@@ -406,6 +406,20 @@ export async function getAuditSummary(): Promise<{
 // LEGACY COMPAT — keep old logActivity for invitation events
 // ============================================================================
 
+/**
+ * The `audit-log` document `logActivity` would write, without writing it — for
+ * a route that must commit the audit entry in the same Firestore transaction
+ * as the change it records, so neither can land without the other.
+ */
+export function activityDocument(entry: Omit<LegacyAuditEntry, 'timestamp'>): { id: string, data: Record<string, unknown> } {
+  const full: LegacyAuditEntry = { ...entry, timestamp: new Date().toISOString() }
+  return {
+    id: `activity_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    // Firestore Admin SDK rejects `undefined` field values
+    data: Object.fromEntries(Object.entries(full).filter(([, v]) => v !== undefined)),
+  }
+}
+
 export async function logActivity(entry: Omit<LegacyAuditEntry, 'timestamp'>): Promise<void> {
   const newEntry: LegacyAuditEntry = {
     ...entry,

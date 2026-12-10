@@ -230,6 +230,15 @@ export default defineNuxtConfig({
       useFirestore: process.env.NUXT_PUBLIC_USE_FIRESTORE === 'true',
       useJsonMock: process.env.NUXT_PUBLIC_USE_JSON_MOCK !== 'false',
 
+      // Local Firebase Emulator Suite (npm run dev:emulator). Off and empty in
+      // every real build; the client refuses to start if it is half set up —
+      // see shared/utils/emulatorEnv.ts.
+      emulators: {
+        enabled: process.env.NUXT_PUBLIC_USE_EMULATORS === 'true',
+        firestoreHost: process.env.FIRESTORE_EMULATOR_HOST || '',
+        authHost: process.env.FIREBASE_AUTH_EMULATOR_HOST || '',
+      },
+
       firebase: {
         apiKey: process.env.NUXT_PUBLIC_FIREBASE_API_KEY || 'YOUR_API_KEY',
         authDomain: process.env.NUXT_PUBLIC_FIREBASE_AUTH_DOMAIN || 'YOUR_AUTH_DOMAIN',
