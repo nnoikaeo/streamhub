@@ -15,6 +15,15 @@ permissions:
 
 jobs:
   build-and-deploy:
+    # Production deploys come from main and nowhere else. workflow_dispatch
+    # accepts any ref, so without this `gh workflow run --ref <branch>` would
+    # put an unmerged branch on production.
+    if: github.ref == 'refs/heads/main'
+    # The deploy credentials are meant to live in this environment, limited to
+    # main (Settings → Environments → production → Deployment branches). Until
+    # they are moved there from repository secrets, every workflow — PR ones
+    # included — can still read them.
+    environment: production
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
