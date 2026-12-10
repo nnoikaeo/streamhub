@@ -62,8 +62,8 @@ jobs:
       - name: Typecheck scripts
         run: npx vue-tsc --noEmit -p scripts/tsconfig.json
 
-      # tests/tsconfig.json is left out until the IntersectionObserver mock in
-      # useLazyLoad.test.ts type-checks again (scrollMargin, newer DOM lib).
+      - name: Typecheck tests
+        run: npx vue-tsc --noEmit -p tests/tsconfig.json
 
       - name: Build
         env:

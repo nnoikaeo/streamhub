@@ -46,7 +46,9 @@ StreamHub deploys to **Firebase Hosting** (static SPA) + **Cloud Functions for F
 Deployment is automated via GitHub Actions:
 
 - **Push to `main`** → auto-deploy to production (`deploy.yml`). A manual run (`workflow_dispatch`) deploys only from `main`; any other ref is skipped
-- **Pull request** → checks only (`pr-checks.yml`): tests, lint, typechecks, build. No secrets, no deploy
+- **Pull request** → checks only (`pr-checks.yml`): tests, lint, typechecks (app, server, scripts, tests), build. No secrets, no deploy
+
+`vue-tsc` is not a devDependency, so `npx vue-tsc` installs the latest release with the TypeScript it bundles — 6.0.3 at the time of writing, not the project's 5.9.3. A newer DOM lib can therefore break a typecheck with no change in this repo: TypeScript 6 added `scrollMargin` to `IntersectionObserver`, the mock in `useLazyLoad.test.ts` stopped implementing it, and the tests typecheck stayed out of PR CI until the mock declared it.
 
 **PR CI never deploys.** `preview.yml` used to run `firebase deploy --only functions` against production on every PR push. Functions have no preview channel, so the last PR pushed replaced the live `server` function, five times in two hours on 2026-12-10 while `main` stayed put. The workflow was disabled the same day, production was redeployed from `main`, and the file was replaced by `pr-checks.yml`. [workflows.test.ts](../../tests/config/workflows.test.ts) fails if a PR workflow reads `secrets.*` or calls Firebase. The hosting preview could not sign in anyway, because its CSP `'self'` does not cover the auth domain.
 
