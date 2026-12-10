@@ -1,0 +1,72 @@
+name: PR Checks
+
+# Checks for every pull request, with no access to deploy credentials.
+#
+# This replaces preview.yml, which ran on every PR push with the production
+# service account and ran `firebase deploy --only functions` against the
+# production project. Functions have no preview channel, so each push to any
+# open PR replaced production's `server` function — the last PR pushed won
+# (found 2026-12-10, five deploys in two hours while main stayed put). The
+# hosting preview it also made could not sign in anyway (its CSP `'self'`
+# does not cover the auth domain).
+#
+# Nothing here may reference `secrets.*`, deploy, or call Firebase.
+# tests/config/workflows.test.ts pins that.
+
+on:
+  pull_request:
+    branches: [main, develop]
+
+concurrency:
+  group: pr-checks-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Prepare Nuxt types
+        run: npx nuxi prepare
+
+      - name: Run tests
+        run: npm test
+
+      - name: Lint
+        run: npx eslint .
+
+      - name: Typecheck app
+        run: npx vue-tsc --noEmit -p .nuxt/tsconfig.app.json
+
+      - name: Typecheck server
+        run: npx vue-tsc --noEmit -p .nuxt/tsconfig.server.json
+
+      - name: Typecheck scripts
+        run: npx vue-tsc --noEmit -p scripts/tsconfig.json
+
+      # tests/tsconfig.json is left out until the IntersectionObserver mock in
+      # useLazyLoad.test.ts type-checks again (scrollMargin, newer DOM lib).
+
+      - name: Build
+        env:
+          NUXT_PUBLIC_USE_FIRESTORE: 'true'
+          NUXT_PUBLIC_USE_JSON_MOCK: 'false'
+        run: npm run build

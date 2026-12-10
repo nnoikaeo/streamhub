@@ -19,6 +19,7 @@ Nuxt 4 SPA (`ssr: false`) deployed on Firebase Hosting + Cloud Functions (Nitro,
 
 - **Push to `main` deploys BOTH hosting and functions** via GitHub Actions (`--only hosting,functions --force`)
 - **Hosting from local**: `bash scripts/deploy-hosting.sh` — never run build + deploy manually without env vars. Running it after a back-merge is normal practice, not a sign CI failed: CI's last "Verify deployment" step sleeps only 10s before comparing the live entry chunk, so it often goes red on edge propagation while the deploy itself succeeded
+- **PR CI never deploys** — `pr-checks.yml` reads no secrets and calls no Firebase. Its predecessor `preview.yml` deployed **production Functions** on every PR push (functions have no preview channel), so the last PR pushed was live — five swaps on 2026-12-10. Pinned by [workflows.test.ts](tests/config/workflows.test.ts). `deploy.yml` deploys only from `main` (a `workflow_dispatch` from any other ref is skipped), through the `production` environment
 - **Functions from local**: never — a mac-built `sharp` is the wrong arch for the linux runtime; let CI build them
 - **Firestore rules**: must deploy manually — `firebase deploy --only firestore:rules --project streamhub-1c27a` — CI service account lacks permission. **Check whether that actually happened with `npm run rules:verify`** — a rules file that was merged but never deployed looks exactly like one that is live
 - Never run `node scripts/generate-spa-index.mjs` directly without env vars (produces blank Firebase config → login broken)
@@ -160,7 +161,7 @@ Retired code and one-off scripts live in [archive/](archive/README.md) — not b
 | [docs/REFERENCE/google-sheets-embeds.md](docs/REFERENCE/google-sheets-embeds.md) | Sheets embeds as measured: modes, what edits on which browser, the CSP/sandbox values that must stay, console noise, how to test |
 | [firestore.rules](firestore.rules) | Security rules (admin / moderator / user) |
 | [.github/workflows/deploy.yml](.github/workflows/deploy.yml) | Production CI/CD pipeline |
-| [.github/workflows/preview.yml](.github/workflows/preview.yml) | PR preview deploy pipeline |
+| [.github/workflows/pr-checks.yml](.github/workflows/pr-checks.yml) | PR checks: tests, lint, typechecks, build. No secrets, no deploy |
 
 ### Troubleshooting
 
@@ -209,7 +210,7 @@ Retired code and one-off scripts live in [archive/](archive/README.md) — not b
 | `node scripts/migrate-company-code.mjs OLD NEW [--apply]` | Rename a company `code` (= its Firestore doc id, which the UI locks). Dry run without `--apply`. Copies the doc, repoints `users.company`, deletes the old one — one atomic batch |
 | `npm run dev` | Local dev server |
 | `npm run build` | Production build |
-| `npm test` | Vitest suite. **Baseline is 635 passing** |
+| `npm test` | Vitest suite. **Baseline is 648 passing** |
 | `npx eslint .` | Lint check (no `lint` npm script exists). **Baseline is 0 — any problem is yours** |
 | `npx vue-tsc --noEmit -p .nuxt/tsconfig.app.json` | Typecheck — **never** `-p tsconfig.json` (root is `"files": []`, checks nothing, false pass). **Baseline is 0 — any error is yours** · run `npx nuxi prepare` first — a stale `.nuxt` hid four real errors for weeks (#484 → #505) |
 | `npx vue-tsc --noEmit -p tests/tsconfig.json` | Typecheck `tests/` — the generated `.nuxt/tsconfig.*` projects do **not** cover it (Nuxt only looks at `tests/nuxt/**`), so test fixtures go unchecked without this. **Baseline is 0** |
