@@ -136,6 +136,8 @@ Before it wipes anything, the seed script also checks that the two hosts answer 
 
 Another service on 8080 or 9099 that answers with a bare 200, a 404 or a plain "Ok" is refused, with no DELETE sent. No request in the script follows a redirect (`redirect: 'error'`): the check, the wipe and the account sign-ups all stop on a 3xx. Without that, a 307 or 308 would replay a DELETE at whatever host it names. The emulators do not report which project they were started for, so the project is tied by the `demo-` check and these project-scoped paths. In emulator mode the CSP `frame-src` gains `http://<auth emulator>` (dev only). Without it the sign-in popup fails with "Auth Emulator Internal Error: No matching frame".
 
+**Route tests on the emulator.** `npm run test:emulator` runs [tests/emulator/](../../tests/emulator/) against the running emulators: server route handlers called directly, on real Firestore transactions (contention, retries, a commit the server rejects), where `npm test` uses an in-memory fake. It reads `.env.emulator` only, never `.env.local`, and refuses to start under the same guards and probe as the seed script. It does not wipe anything: every doc it writes carries a per-run id. `npm test` leaves this folder out, so it needs no Java.
+
 **What it is not.** A browser test against the emulator checks the app and the rules together. It does not replace checking the live ruleset after a rules deploy (`npm run rules:verify`).
 
 ## ✅ Verification
