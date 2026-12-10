@@ -9,8 +9,9 @@
  * /api/sheet/check-sharing makes an outbound request, so leaving it open would
  * hand anyone a URL prober running on our IP.
  * /api/invitations/* are the Firestore-native invitation handlers (production).
+ * /api/users/* are admin-only user changes that need a server-side audit.
  */
-export const PROTECTED_PREFIXES = ['/api/mock/', '/api/looker/', '/api/embed/request', '/api/sheet/', '/api/audit', '/api/invitations', '/api/health']
+export const PROTECTED_PREFIXES = ['/api/mock/', '/api/looker/', '/api/embed/request', '/api/sheet/', '/api/audit', '/api/invitations', '/api/users/', '/api/health']
 
 /**
  * Routes that skip auth even though they match a protected prefix — matched

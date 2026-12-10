@@ -49,6 +49,10 @@ describe('auth middleware route matching', () => {
       expect(isProtectedRoute('/api/sheet/check-sharing')).toBe(true)
     })
 
+    it('/api/users/* is protected', () => {
+      expect(isProtectedRoute('/api/users/uid_1/active')).toBe(true)
+    })
+
     it('/api/health is protected', () => {
       expect(isProtectedRoute('/api/health')).toBe(true)
     })
