@@ -45,8 +45,16 @@ StreamHub deploys to **Firebase Hosting** (static SPA) + **Cloud Functions for F
 
 Deployment is automated via GitHub Actions:
 
-- **Push to `main`** → auto-deploy to production (`deploy.yml`)
-- **Pull request** → preview channel deploy (`preview.yml`)
+- **Push to `main`** → auto-deploy to production (`deploy.yml`). A manual run (`workflow_dispatch`) deploys only from `main`; any other ref is skipped
+- **Pull request** → checks only (`pr-checks.yml`): tests, lint, typechecks, build. No secrets, no deploy
+
+**PR CI never deploys.** `preview.yml` used to run `firebase deploy --only functions` against production on every PR push. Functions have no preview channel, so the last PR pushed replaced the live `server` function, five times in two hours on 2026-12-10 while `main` stayed put. The workflow was disabled the same day, production was redeployed from `main`, and the file was replaced by `pr-checks.yml`. [workflows.test.ts](../../tests/config/workflows.test.ts) fails if a PR workflow reads `secrets.*` or calls Firebase. The hosting preview could not sign in anyway, because its CSP `'self'` does not cover the auth domain.
+
+**Owner settings, outside the repo.** The test cannot see these:
+
+1. Create **Settings → Environments → `production`** with **Deployment branches: `main` only**. Add required reviewers if releases need an approval step.
+2. Move `FIREBASE_SERVICE_ACCOUNT` and `FIREBASE_PROJECT_ID`, and the `NUXT_PUBLIC_*` build values if wanted, from repository secrets to that environment. Then delete the repository copies. Until then, any workflow file a branch adds can still read them on a PR.
+3. Delete the disabled **Preview Deploy (PR)** workflow entry once this file is gone from every branch.
 
 ### Required GitHub Secrets
 
@@ -198,17 +206,11 @@ firebase deploy
 
 ## Preview Channels
 
-Preview deployments are created automatically for PRs. To manage manually:
+PRs no longer get a preview channel (see [CI/CD](#cicd-automated)). Channels left over from before 2026-12-10 expire on their own, within 3 days. To manage one by hand:
 
 ```bash
-# Create a preview channel
-firebase hosting:channel:deploy preview-feature-x
-
-# List channels
 firebase hosting:channel:list
-
-# Delete a channel
-firebase hosting:channel:delete preview-feature-x
+firebase hosting:channel:delete <channel-id>
 ```
 
 ## Rollback
