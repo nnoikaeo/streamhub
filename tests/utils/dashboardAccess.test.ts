@@ -12,6 +12,7 @@ import { describe, it, expect } from 'vitest'
 import {
   checkDashboardAccess,
   decideDashboardAction,
+  filterAccessibleDashboards,
   getInheritingAncestors,
   managesFolder,
   walkFolderChain,
@@ -345,5 +346,34 @@ describe('decideDashboardAction — typed decisions per action (A7)', () => {
       expect(code(action, 'd_public', 'user_stth')).toBe('ROLE_NOT_ALLOWED')
       expect(decide(action, 'd_public', 'user_stth').allowed).toBe(false)
     }
+  })
+})
+
+describe('a revoked admin — listed for management, denied view and source', () => {
+  const revoked = dashboards.find(d => d.id === 'd_revoked')!
+  const admin = principals.admin
+
+  it('the fixture names the admin in d_revoked\'s revoke list', () => {
+    expect(revoked.restrictions?.revoke).toContain('admin')
+  })
+
+  it('filterAccessibleDashboards still lists it — a management listing, not a view grant', () => {
+    expect(filterAccessibleDashboards(dashboards, admin, matrixFolders)).toContain(revoked)
+  })
+
+  it('checkDashboardAccess (view) denies it with ADMIN_REVOKED', () => {
+    expect(checkDashboardAccess(revoked, admin, matrixFolders)).toMatchObject({ allowed: false, code: 'ADMIN_REVOKED' })
+  })
+
+  it('view and source deny it; manage allows it — manage does not stand in for source', () => {
+    expect(decideDashboardAction('view', revoked, admin, matrixFolders)).toMatchObject({ allowed: false, code: 'ADMIN_REVOKED' })
+    expect(decideDashboardAction('source', revoked, admin, matrixFolders)).toMatchObject({ allowed: false, code: 'ADMIN_REVOKED' })
+    expect(decideDashboardAction('manage', revoked, admin, matrixFolders)).toMatchObject({ allowed: true, code: 'ADMIN' })
+  })
+
+  it('so counting viewers from the admin listing would overcount by exactly the revoked dashboards', () => {
+    const listed = filterAccessibleDashboards(dashboards, admin, matrixFolders)
+    const viewable = dashboards.filter(d => checkDashboardAccess(d, admin, matrixFolders).allowed)
+    expect(listed.filter(d => !viewable.includes(d)).map(d => d.id)).toEqual(['d_revoked'])
   })
 })

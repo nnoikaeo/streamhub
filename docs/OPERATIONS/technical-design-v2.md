@@ -17,11 +17,11 @@ Claude รับผิดชอบการพัฒนาและส่ง Dra
 
 ### PR-0b as built
 
-- สถานะ: รอรีวิว · โมดูล [shared/utils/dashboardAccess.ts](../../shared/utils/dashboardAccess.ts) แทนส่วนตัดสินสิทธิ์ใน `server/utils/companyAccess.ts` ซึ่งเหลือเพียง `validateCompanyAccess` Server ใช้โมดูลนี้แล้วที่ `POST /api/embed/request` และ route JSON (`/api/mock/*`) ส่วน Client ยังใช้ `checkAccess` เดิม
+- สถานะ: รอรีวิว · โมดูล [shared/utils/dashboardAccess.ts](../../shared/utils/dashboardAccess.ts) แทนส่วนตัดสินสิทธิ์ใน `server/utils/companyAccess.ts` ซึ่งเหลือเพียง `validateCompanyAccess` Server เรียก `checkDashboardAccess()` (view decision) โดยตรงที่ `POST /api/embed/request` และ route JSON (`/api/mock/*`) และเรียก `filterAccessibleDashboards()` ที่ `GET /api/mock/folders` ส่วน Client ยังใช้ `checkAccess` เดิม
 - ทุกผลตัดสินมี `code` แบบ typed (A7) และเก็บ `reason` เป็นข้อความเดิมทุกตัวอักษร ข้อความ 403 จึงไม่เปลี่ยน
   - อนุญาต: `ADMIN`, `MODERATOR_SCOPE`, `DASHBOARD_GRANT`, `FOLDER_GRANT`
   - ปฏิเสธ: `ADMIN_REVOKED`, `REVOKED`, `EXPIRED`, `FOLDER_RESTRICTED`, `NO_GRANT`, `FOLDER_CYCLE`, `NOT_IN_SCOPE`, `ADMIN_ONLY`, `ROLE_NOT_ALLOWED`
-- `decideDashboardAction` แยก 5 action ตาม A7 มีเพียง `view` ที่มีผู้เรียก ส่วนอีก 4 action รอ PR-2b ขึ้นไป
+- `decideDashboardAction()` เป็น Action API ที่เตรียมไว้สำหรับ route เขียนตั้งแต่ PR-2b ขึ้นไป ยังไม่มี route ใดเรียก แต่มี test ตรึงผลทั้ง 5 action ตาม A7
   - `view` เท่ากับ `checkDashboardAccess`
   - `source` ให้ Admin ใช้ผลเดียวกับ view (ยังเคารพ revoke) ส่วน Moderator ได้เฉพาะผล `MODERATOR_SCOPE` (ตรวจ restrictions ก่อนตาม §4.6) หาก Moderator เห็นได้ผ่าน grant อื่นจะได้ `NOT_IN_SCOPE`
   - `manage` ให้ Admin ผ่านเสมอ (revoke จำกัดการดู ไม่จำกัดการดูแล) ส่วน Moderator ใช้เงื่อนไขเดียวกับ `source`
@@ -35,10 +35,13 @@ Claude รับผิดชอบการพัฒนาและส่ง Dra
   - `client` เก็บผลของ `canAccessDashboard` วันนี้ ซึ่งบันทึกช่องว่าง C2 ไว้ครบ (inheritance, folder restrictions, admin ข้าม revoke และการวนไม่จบ 2 ช่อง)
   - ชั้น Rules เข้ามาพร้อม R1 (PR-4) เพราะใน R0 ทุกบัญชีอ่านเอกสาร dashboards ได้หมด
 - หลักฐานก่อนและหลังย้ายโค้ด: commit แรกของ PR รันคอลัมน์ server กับ `companyAccess.ts` เดิม (96 ช่อง ไม่รวมเคสวงจรซึ่งค้าง) commit ถัดมาย้ายโค้ด แล้วชุดคาดหวังเดิมยังผ่าน พร้อมตรวจ `code`
-- คำถามที่ขอให้รีวิวตัดสิน
-  1. การปฏิเสธเมื่อเกิดวงจร (fail-closed) เหมาะสมหรือไม่
-  2. Admin `manage` ควรข้าม revoke หรือไม่
-  3. `delete` ของ Moderator ควรเป็น `ADMIN_ONLY` ตั้งแต่ตอนนี้หรือไม่ ปัจจุบัน Client ยังให้ Moderator ลบได้จนถึง PR-2c
+- `filterAccessibleDashboards()` คืนรายการทั้งหมดให้ Admin ซึ่งเป็นรายการสำหรับบริหาร ไม่ใช่หลักฐานว่า Admin เปิดได้ทุกแดชบอร์ด Admin ที่ถูก revoke ยังอยู่ในรายการ แต่ view และ source ถูกปฏิเสธ ([dashboardAccess.test.ts](../../tests/utils/dashboardAccess.test.ts) ตรวจไว้) PR-0c ต้องนับผู้มีสิทธิ์ดูจริงด้วย view decision รายแดชบอร์ด ห้ามนับจากรายการนี้
+- Known issue: test ฝั่ง client ที่ skip 2 ข้อ (`d_cycle` × Moderator ทั้งสองคน) ค้างเพราะ client ไล่โฟลเดอร์โดยไม่มีตัวกันวงจร ต้องเปลี่ยนเป็น test ที่รันจริงและผ่านใน PR-3b หรือเร็วกว่านั้นหาก PR-0c พบวงจรในข้อมูลจริง
+- มติจากรีวิวรอบแรก (Codex และเจ้าของโครงการ 23 ธ.ค. 2569)
+  1. อนุมัติให้ปฏิเสธ non-admin ด้วย `FOLDER_CYCLE` (fail-closed)
+  2. Admin ที่ถูก revoke โดยตรงยัง `manage` ได้ แต่ `view` และ `source` ต้องถูกปฏิเสธ
+  3. `manage` ใช้แทนสิทธิ์ `source` โดยอัตโนมัติไม่ได้ นโยบายเรื่อง Admin ถอน revoke ของตนเองและการแก้ source ที่ตนดูไม่ได้ ต้องกำหนดให้ชัดก่อน PR-2b และ PR-2e
+  4. `delete` ของ Moderator เป็น `ADMIN_ONLY` ใน shared module ตาม D3, D4 และ D5 รอบนี้ยังไม่เปลี่ยน Client และ Rules
 
 ### มติที่ใช้แทนข้อเสนอเดิม
 

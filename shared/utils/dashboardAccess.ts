@@ -15,14 +15,23 @@
  * - `source`      — read or change the embed URL (Design v2 § 4.6). Admin as
  *                   for view (a revoke still applies); a moderator only through
  *                   their folder scope, with restrictions checked first.
- * - `manage`      — metadata, move, archive (D5). Admin always; a moderator in
- *                   scope, restrictions first, as for source.
+ * - `manage`      — metadata, move, archive (D5). Admin always — an admin
+ *                   named in a revoke still manages, but view and source
+ *                   stay denied; a moderator in scope, restrictions first,
+ *                   as for source. `manage` never implies `source`: callers
+ *                   check `source` separately. Whether an admin may lift a
+ *                   revoke on themselves, or edit a source they cannot view,
+ *                   is a policy for PR-2b/2e to set — not decided here.
  * - `permissions` — grants, restrictions, inheritance. Admin only (D4, A8).
  * - `delete`      — admin only: moderators archive instead (D3, D5).
  *
- * Only `view` is wired to routes in PR-0b. The other four have no caller until
- * the write routes land (PR-2b onward); they are here so those PRs inherit one
- * reviewed answer instead of each writing its own.
+ * Server routes call `checkDashboardAccess()` directly (the `view` decision).
+ * `decideDashboardAction()` is the action API prepared for the write routes
+ * (PR-2b onward) and has no caller yet; its answers are pinned by tests so
+ * those PRs inherit one reviewed answer instead of each writing its own.
+ * Approved 2026-12-23: FOLDER_CYCLE fails closed for non-admins; a revoked
+ * admin keeps `manage` and loses `view`/`source`; moderator `delete` is
+ * ADMIN_ONLY (D3/D4/D5) — the client and the rules are not changed by this.
  *
  * Account state is the caller's job: every function assumes the user's
  * profile was found and `isActive === true` was checked first, as
@@ -246,7 +255,16 @@ export function checkDashboardAccess(
   return { allowed: false, code: 'NO_GRANT', reason: 'No matching access rule' }
 }
 
-/** The dashboards the user may open. Admins get the list unchanged. */
+/**
+ * The dashboards to list for the user. Admins get the list unchanged.
+ *
+ * For an admin this is a management listing, **not** evidence that they can
+ * open every dashboard on it: an admin named in a dashboard's revoke list is
+ * still listed here, while `checkDashboardAccess` (view) and `source` deny
+ * them. Anything that counts who can actually view a dashboard — the PR-0c
+ * effective-access audit included — must use the per-dashboard view decision,
+ * never this list.
+ */
 export function filterAccessibleDashboards<T extends AccessDashboard>(
   dashboards: T[],
   user: AccessUser,

@@ -78,7 +78,11 @@ describe('access matrix — client canAccessDashboard (unchanged in PR-0b)', () 
     expect(await service.canAccessDashboard(d.id, p)).toBe(want)
   })
 
-  // Not run: the client's moderator folder walk has no cycle guard and never
-  // returns. Listed so the count of known hangs is visible in the output.
-  it.skip.each(cells.filter(c => c.want === 'hangs'))('$d.id × $p → hangs (client walk loops on a cycle)', () => {})
+  // KNOWN ISSUE — not run: the client's moderator folder walk has no cycle
+  // guard and never returns. Listed so the count of known hangs is visible in
+  // the output. These two must be turned into real, passing tests in PR-3b
+  // (the client moves to the shared module), or sooner if the PR-0c audit
+  // finds a folder cycle in real data.
+  // Expected then: d_cycle × mod_in / mod_out → false (FOLDER_CYCLE).
+  it.skip.each(cells.filter(c => c.want === 'hangs'))('$d.id × $p → hangs — KNOWN ISSUE, run for real in PR-3b (client walk loops on a cycle)', () => {})
 })
