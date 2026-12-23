@@ -1,5 +1,6 @@
 /**
- * Regression tests for server/utils/companyAccess.ts — checkDashboardAccess
+ * Regression tests for shared/utils/dashboardAccess.ts — checkDashboardAccess
+ * (moved from server/utils/companyAccess.ts in P0-1 PR-0b)
  *
  * DESIGN-001 (v6.1, Looker-style visibility):
  * - Default is PRIVATE: no public flag, no grants, no company → only admin.
@@ -8,7 +9,16 @@
  */
 
 import { describe, it, expect } from 'vitest'
-import { checkDashboardAccess } from '../../server/utils/companyAccess'
+import {
+  checkDashboardAccess,
+  decideDashboardAction,
+  getInheritingAncestors,
+  managesFolder,
+  walkFolderChain,
+  type AccessDecision,
+  type DashboardAction,
+} from '../../shared/utils/dashboardAccess'
+import { dashboards, folders as matrixFolders, principals, type PrincipalId } from '../fixtures/accessMatrix'
 import type { AccessControl, User } from '~/types/dashboard'
 
 interface TestUser {
@@ -203,5 +213,137 @@ describe('checkDashboardAccess — folder inheritance', () => {
     ]
     expect(checkDashboardAccess(d, user({ uid: 'u2', company: 'STTH' }), folders).allowed).toBe(true)
     expect(checkDashboardAccess(d, user({ uid: 'u3', company: 'ORAY' }), folders).allowed).toBe(false)
+  })
+})
+
+describe('walkFolderChain — malformed folder data (PR-0b)', () => {
+  const f = (id: string, parentId: string | null) => ({ id, parentId })
+
+  it('walks to the root', () => {
+    const r = walkFolderChain('c', [f('a', null), f('b', 'a'), f('c', 'b')])
+    expect(r.end).toBe('root')
+    expect(r.chain.map(x => x.id)).toEqual(['c', 'b', 'a'])
+  })
+
+  it('stops at a missing parent and keeps what it found', () => {
+    const r = walkFolderChain('c', [f('c', 'gone')])
+    expect(r).toEqual({ chain: [f('c', 'gone')], end: 'missing' })
+  })
+
+  it('a missing start folder is an empty chain', () => {
+    expect(walkFolderChain('gone', [])).toEqual({ chain: [], end: 'missing' })
+  })
+
+  it('no folder id is an empty chain at the root', () => {
+    expect(walkFolderChain(null, [f('a', null)])).toEqual({ chain: [], end: 'root' })
+  })
+
+  it('ends on a self-parent instead of looping', () => {
+    const r = walkFolderChain('a', [f('a', 'a')])
+    expect(r.end).toBe('cycle')
+    expect(r.chain.map(x => x.id)).toEqual(['a'])
+  })
+
+  it('ends on a longer cycle, visiting each folder once', () => {
+    const r = walkFolderChain('a', [f('a', 'b'), f('b', 'c'), f('c', 'a')])
+    expect(r.end).toBe('cycle')
+    expect(r.chain.map(x => x.id)).toEqual(['a', 'b', 'c'])
+  })
+
+  it('a cycle above an ordinary start is still a cycle', () => {
+    expect(walkFolderChain('x', [f('x', 'a'), f('a', 'b'), f('b', 'a')]).end).toBe('cycle')
+  })
+
+  it('the first record wins when an id appears twice, as folders.find did', () => {
+    const r = walkFolderChain('a', [{ id: 'a', parentId: null, name: 'first' }, { id: 'a', parentId: null, name: 'second' }])
+    expect(r.chain[0]?.name).toBe('first')
+  })
+
+  it('managesFolder: a cycle manages nothing, even with the moderator on it', () => {
+    const cyc = [{ id: 'a', parentId: 'b', assignedModerators: ['m'] }, { id: 'b', parentId: 'a' }]
+    expect(managesFolder('m', 'a', cyc)).toBe(false)
+  })
+
+  it('getInheritingAncestors returns, not hangs, on a cycle', () => {
+    const cyc = [
+      { id: 'a', parentId: 'b', inheritPermissions: true, access: { direct: { users: [], groups: [] }, company: [] } },
+      { id: 'b', parentId: 'a' },
+    ]
+    expect(getInheritingAncestors('a', cyc).map(x => x.id)).toEqual(['a'])
+  })
+})
+
+describe('decideDashboardAction — typed decisions per action (A7)', () => {
+  const dash = (id: string) => {
+    const d = dashboards.find(x => x.id === id)
+    if (!d) throw new Error(`fixture has no ${id}`)
+    return d
+  }
+  const decide = (action: DashboardAction, id: string, p: PrincipalId): AccessDecision =>
+    decideDashboardAction(action, dash(id), principals[p], matrixFolders)
+  const code = (action: DashboardAction, id: string, p: PrincipalId) => decide(action, id, p).code
+
+  it('view is checkDashboardAccess', () => {
+    for (const d of dashboards) {
+      for (const p of Object.keys(principals) as PrincipalId[]) {
+        expect(decide('view', d.id, p)).toEqual(checkDashboardAccess(d, principals[p], matrixFolders))
+      }
+    }
+  })
+
+  it('source: admin as for view — a revoke still applies', () => {
+    expect(code('source', 'd_private', 'admin')).toBe('ADMIN')
+    expect(code('source', 'd_revoked', 'admin')).toBe('ADMIN_REVOKED')
+  })
+
+  it('source: a moderator only through folder scope, at any depth', () => {
+    expect(code('source', 'd_private', 'mod_in')).toBe('MODERATOR_SCOPE')
+    expect(code('source', 'd_mod_deep', 'mod_in')).toBe('MODERATOR_SCOPE')
+    expect(code('source', 'd_private', 'mod_out')).toBe('NOT_IN_SCOPE')
+  })
+
+  it('source: a grant that lets a moderator view does not let them read the source', () => {
+    expect(code('view', 'd_inherited', 'mod_in')).toBe('FOLDER_GRANT')
+    expect(code('source', 'd_inherited', 'mod_in')).toBe('NOT_IN_SCOPE')
+    expect(code('view', 'd_public', 'mod_in')).toBe('DASHBOARD_GRANT')
+    expect(code('source', 'd_public', 'mod_in')).toBe('NOT_IN_SCOPE')
+  })
+
+  it('source and manage: restrictions come before the moderator scope', () => {
+    expect(code('source', 'd_mod_restricted', 'mod_in')).toBe('REVOKED')
+    expect(code('manage', 'd_mod_restricted', 'mod_in')).toBe('REVOKED')
+    expect(code('source', 'd_revoked', 'mod_out')).toBe('REVOKED')
+  })
+
+  it('source and manage: a folder cycle refuses a moderator', () => {
+    expect(code('source', 'd_cycle', 'mod_in')).toBe('FOLDER_CYCLE')
+    expect(code('manage', 'd_cycle', 'mod_in')).toBe('FOLDER_CYCLE')
+  })
+
+  it('manage: admin always — a revoke limits viewing, not administering', () => {
+    expect(code('manage', 'd_revoked', 'admin')).toBe('ADMIN')
+    expect(code('manage', 'd_cycle', 'admin')).toBe('ADMIN')
+  })
+
+  it('manage: moderator in scope only', () => {
+    expect(code('manage', 'd_private', 'mod_in')).toBe('MODERATOR_SCOPE')
+    expect(code('manage', 'd_direct', 'mod_out')).toBe('MODERATOR_SCOPE')
+    expect(code('manage', 'd_direct', 'mod_in')).toBe('NOT_IN_SCOPE')
+  })
+
+  it('permissions and delete: admin only — moderators get ADMIN_ONLY even in scope (D3, D4)', () => {
+    for (const action of ['permissions', 'delete'] as const) {
+      expect(code(action, 'd_private', 'admin')).toBe('ADMIN')
+      expect(code(action, 'd_revoked', 'admin')).toBe('ADMIN')
+      expect(code(action, 'd_private', 'mod_in')).toBe('ADMIN_ONLY')
+      expect(code(action, 'd_direct', 'mod_out')).toBe('ADMIN_ONLY')
+    }
+  })
+
+  it('a user role never manages, reads the source, grants or deletes — even with a grant', () => {
+    for (const action of ['source', 'manage', 'permissions', 'delete'] as const) {
+      expect(code(action, 'd_public', 'user_stth')).toBe('ROLE_NOT_ALLOWED')
+      expect(decide(action, 'd_public', 'user_stth').allowed).toBe(false)
+    }
   })
 })

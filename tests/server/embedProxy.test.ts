@@ -4,7 +4,8 @@ import type { H3Event } from 'h3'
 import { getCookie, readBody, sendRedirect, setCookie } from 'h3'
 import { createEmbedToken, verifyEmbedToken, createEmbedSession, verifyEmbedSession } from '../../server/utils/embedToken'
 import { findById } from '../../server/utils/jsonDatabase'
-import { validateCompanyAccess, checkDashboardAccess } from '../../server/utils/companyAccess'
+import { validateCompanyAccess } from '../../server/utils/companyAccess'
+import { checkDashboardAccess } from '../../shared/utils/dashboardAccess'
 import type { User } from '~/types/dashboard'
 
 // Import handlers (defineEventHandler is mocked to return the function directly)
@@ -33,6 +34,8 @@ vi.mock('../../server/utils/jsonDatabase', () => ({
 // Mock companyAccess
 vi.mock('../../server/utils/companyAccess', () => ({
   validateCompanyAccess: vi.fn(),
+}))
+vi.mock('../../shared/utils/dashboardAccess', () => ({
   checkDashboardAccess: vi.fn(),
 }))
 
@@ -103,7 +106,7 @@ describe('POST /api/embed/request', () => {
     vi.mocked(readBody).mockResolvedValue({ dashboardId: 'dash_001' })
     vi.mocked(validateCompanyAccess).mockResolvedValue({ allowed: true, user: storedUser(), reason: 'Admin access' })
     vi.mocked(findById).mockResolvedValue(storedDashboard('https://lookerstudio.google.com/embed/abc'))
-    vi.mocked(checkDashboardAccess).mockReturnValue({ allowed: true, reason: 'Admin access' })
+    vi.mocked(checkDashboardAccess).mockReturnValue({ allowed: true, code: 'ADMIN', reason: 'Admin access' })
     vi.mocked(createEmbedToken).mockReturnValue('test.token')
 
     const result = await requestHandler(event)
@@ -127,7 +130,7 @@ describe('POST /api/embed/request', () => {
     vi.mocked(readBody).mockResolvedValue({ dashboardId: 'dash_001' })
     vi.mocked(validateCompanyAccess).mockResolvedValue({ allowed: true, user: storedUser(), reason: 'ok' })
     vi.mocked(findById).mockResolvedValue(storedDashboard('https://lookerstudio.google.com/embed/abc'))
-    vi.mocked(checkDashboardAccess).mockReturnValue({ allowed: true, reason: 'ok' })
+    vi.mocked(checkDashboardAccess).mockReturnValue({ allowed: true, code: 'DASHBOARD_GRANT', reason: 'ok' })
     vi.mocked(createEmbedSession).mockReturnValue('sealed-session')
 
     await requestHandler(event)
@@ -181,7 +184,7 @@ describe('POST /api/embed/request', () => {
     vi.mocked(readBody).mockResolvedValue({ dashboardId: 'dash_001' })
     vi.mocked(validateCompanyAccess).mockResolvedValue({ allowed: true, user: storedUser({ uid: 'user1', role: 'user' }), reason: 'ok' })
     vi.mocked(findById).mockResolvedValue(storedDashboard('https://example.com'))
-    vi.mocked(checkDashboardAccess).mockReturnValue({ allowed: false, reason: 'No matching access rule' })
+    vi.mocked(checkDashboardAccess).mockReturnValue({ allowed: false, code: 'NO_GRANT', reason: 'No matching access rule' })
 
     const result = await requestHandler(event)
 
@@ -193,7 +196,7 @@ describe('POST /api/embed/request', () => {
     vi.mocked(readBody).mockResolvedValue({ dashboardId: 'dash_001' })
     vi.mocked(validateCompanyAccess).mockResolvedValue({ allowed: true, user: storedUser(), reason: 'ok' })
     vi.mocked(findById).mockResolvedValue({ id: 'dash_001' }) // no lookerEmbedUrl
-    vi.mocked(checkDashboardAccess).mockReturnValue({ allowed: true, reason: 'ok' })
+    vi.mocked(checkDashboardAccess).mockReturnValue({ allowed: true, code: 'DASHBOARD_GRANT', reason: 'ok' })
 
     await expect(requestHandler(event)).rejects.toThrow('No embed URL configured for this dashboard')
   })

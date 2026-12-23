@@ -10,7 +10,7 @@ import { describe, it, expect } from 'vitest'
 import { toCsv, csvDateStamp, fileNamePart } from '../../app/utils/csv'
 import { usersCsv, dashboardAccessCsv, allDashboardsAccessCsv } from '../../app/utils/accessExport'
 import { buildAccessEntries } from '../../app/utils/effectiveAccess'
-import { checkDashboardAccess } from '../../server/utils/companyAccess'
+import { checkDashboardAccess } from '../../shared/utils/dashboardAccess'
 import { isExpired } from '../../shared/utils/dates'
 import type { AccessControl, AccessRestrictions, User } from '~/types/dashboard'
 

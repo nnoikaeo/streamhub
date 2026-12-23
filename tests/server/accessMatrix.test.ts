@@ -2,14 +2,14 @@
  * The access-matrix fixture against the server's view decision (A10).
  *
  * Every dashboard × principal cell in tests/fixtures/accessMatrix.ts, checked
- * for `allowed` and the `reason` text the 403 responses carry. Run once
- * against the old `server/utils/companyAccess.ts` before the move, then
- * against the shared module after it, with the same expectations — that is
- * the evidence the move changed nothing except the cases marked `changedFrom`.
+ * for `allowed`, the typed `code` (A7) and the `reason` text the 403 responses
+ * carry. The previous commit ran the same `allowed` + `reason` expectations
+ * against the old `server/utils/companyAccess.ts`; they still hold here, so
+ * the move changed nothing except the cases marked `changedFrom`.
  */
 
 import { describe, it, expect } from 'vitest'
-import { checkDashboardAccess } from '../../server/utils/companyAccess'
+import { checkDashboardAccess } from '../../shared/utils/dashboardAccess'
 import {
   PRINCIPAL_IDS,
   dashboards,
@@ -33,14 +33,21 @@ const LEGACY_REASON: Record<ExpectedViewCode, RegExp> = {
   FOLDER_CYCLE: /^Folder chain has a cycle$/,
 }
 
-const cells = dashboards
-  .filter(d => !d.changedFrom)
-  .flatMap(d => PRINCIPAL_IDS.map(p => ({ d, p, code: d.expected.server[p] })))
+const cells = dashboards.flatMap(d => PRINCIPAL_IDS.map(p => ({ d, p, code: d.expected.server[p] })))
 
 describe('access matrix — server view decision', () => {
-  it.each(cells)('$d.id × $p → $code', ({ d, p, code }) => {
+  it.each(cells.filter(c => !c.d.changedFrom))('$d.id × $p → $code', ({ d, p, code }) => {
     const result = checkDashboardAccess(d, principals[p], folders)
+    expect(result.code).toBe(code)
     expect(result.allowed).toBe(isAllowCode(code))
     expect(result.reason).toMatch(LEGACY_REASON[code])
+  })
+
+  // The one behaviour PR-0b changes: these used to hang until the function
+  // timed out (no answer at all). Now they are refused, with a code.
+  it.each(cells.filter(c => c.d.changedFrom))('$d.id × $p → $code (was: $d.changedFrom)', ({ d, p, code }) => {
+    const result = checkDashboardAccess(d, principals[p], folders)
+    expect(result.code).toBe(code)
+    expect(result.allowed).toBe(isAllowCode(code))
   })
 })

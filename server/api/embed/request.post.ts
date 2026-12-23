@@ -1,6 +1,7 @@
 import { readBody, setCookie } from 'h3'
 import { findById, readJSON } from '../../utils/jsonDatabase'
-import { checkDashboardAccess, validateCompanyAccess } from '../../utils/companyAccess'
+import { validateCompanyAccess } from '../../utils/companyAccess'
+import { checkDashboardAccess } from '../../../shared/utils/dashboardAccess'
 import {
   createEmbedToken,
   resolveEmbedSecret,
