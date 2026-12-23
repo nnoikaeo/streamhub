@@ -74,7 +74,7 @@ function outDir() {
   return d
 }
 
-function runHarness(caseName: string, opts: { timeoutMs?: number, signal?: NodeJS.Signals, out?: string } = {}): Promise<Run> {
+function runHarness(caseName: string, opts: { timeoutMs?: number, signal?: NodeJS.Signals, out?: string, fault?: string } = {}): Promise<Run> {
   const out = opts.out ?? join(outDir(), 'report.json')
   return new Promise((done) => {
     const child = spawn(process.execPath, ['--import', 'tsx', HARNESS], {
@@ -92,6 +92,7 @@ function runHarness(caseName: string, opts: { timeoutMs?: number, signal?: NodeJ
         HARNESS_OUT: out,
         HARNESS_TOKEN: TOKEN,
         ...(opts.timeoutMs ? { HARNESS_TIMEOUT_MS: String(opts.timeoutMs) } : {}),
+        ...(opts.fault ? { HARNESS_FAULT: opts.fault } : {}),
       },
     })
     let stdout = ''
@@ -220,6 +221,46 @@ describe.concurrent('production audit transport, offline (real modules, local TL
       const rep = report(r.out)
       expect(rep).toMatchObject({ status: 'failed', stage: 'FIRESTORE_READ', code: 'GRPC_PERMISSION_DENIED' })
       expect(r.result!.rpcs.every(c => c.collection === 'users')).toBe(true)
+    })
+  })
+
+  describe('report write failure after all four reads (F30)', () => {
+    it.each(['write', 'fsync', 'link'])('%s fails: REPORT_WRITE_FAILED at stage WRITE, no claim of a record, no re-query, nothing overwritten', async (fault) => {
+      const r = await runHarness('ok', { fault })
+      expectIsolated(r)
+      expect(r.code).toBe(1)
+      expect(r.result!.exitFrom).toBe('return')
+      // All four collections read exactly once — no query repeated
+      expect(r.result!.rpcs.map(c => c.collection)).toEqual(['users', 'groups', 'folders', 'dashboards'])
+      expect(r.stderr).toContain('[REPORT_WRITE_FAILED, stage WRITE]')
+      expect(r.stderr).toContain('NO report or failure record could be written')
+      expect(r.stderr).not.toContain('failure recorded in the report')
+      // Neither the path nor the raw error is shown
+      expect(r.stderr).not.toContain(r.out)
+      expect(r.stderr).not.toMatch(/EIO|EEXIST|harness fault/)
+      expect(existsSync(r.out)).toBe(false)
+      expect(existsSync(`${r.out}.partial`)).toBe(true)
+      // The leftover .partial refuses the next run
+      expect(() => prepareReportFile(r.out, ROOT)).toThrow(expect.objectContaining({ code: 'OUT_PARTIAL_EXISTS' }))
+    })
+  })
+
+  describe('SDK shutdown stays under the deadline (F31)', () => {
+    it('a terminate() that never resolves ends at the timeout, recorded as a failure', async () => {
+      const r = await runHarness('ok', { fault: 'terminate-hang', timeoutMs: 3000 })
+      expectIsolated(r)
+      expect(r.code).toBe(1)
+      expect(r.result!.exitFrom).toBe('handler')
+      expect(r.result!.rpcs).toHaveLength(4)
+      expect(report(r.out)).toMatchObject({ status: 'failed', stage: 'FIRESTORE_SHUTDOWN', code: 'TIMEOUT' })
+      expect(existsSync(`${r.out}.partial`)).toBe(false)
+    })
+
+    it('a terminate() that rejects fails closed: SHUTDOWN_FAILED, no complete report', async () => {
+      const r = await runHarness('ok', { fault: 'terminate-reject' })
+      expectIsolated(r)
+      expect(r.code).toBe(1)
+      expect(report(r.out)).toMatchObject({ status: 'failed', stage: 'FIRESTORE_SHUTDOWN', code: 'SHUTDOWN_FAILED' })
     })
   })
 

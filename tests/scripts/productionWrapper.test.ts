@@ -1,35 +1,58 @@
 /**
  * scripts/run-production-audit.sh — the owner's wrapper (P0-1 PR-0c.1, review
- * F13, F22, F27), run for real with a fake `gcloud` first on PATH. The audit
- * it calls is the real CLI, which refuses every production run in this PR
- * (AUDIT_IDENTITY_NOT_PINNED) — so these cases check the wrapper's own job:
- * its private gcloud directory, the token pipe, and a cleanup that is always
- * attempted and always reported apart from the audit result.
+ * F13, F22, F27, F28, F29, F32). Never calls the real gcloud: a fake one is
+ * first on PATH and records every call.
+ *
+ * Two setups:
+ * - The REAL repository's wrapper. Production is closed (identity not
+ *   pinned), so it must refuse before any directory or gcloud call (F28).
+ * - A FIXTURE: a temporary root holding a copy of the wrapper and a fake
+ *   `node_modules/.bin/tsx` that stands in for the identity check and the
+ *   audit CLI. That reaches the paths the closed production cannot — audit
+ *   success with a failed revoke (exit 70), interruptions, a directory swapped
+ *   under the wrapper — without any bypass in the real code (F32). The copy is
+ *   checked byte for byte against the real script.
  */
 
-import { spawn } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { spawn, spawnSync } from 'node:child_process'
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 const ROOT = resolve(import.meta.dirname, '../..')
-const WRAPPER = resolve(ROOT, 'scripts/run-production-audit.sh')
+const REAL_WRAPPER = resolve(ROOT, 'scripts/run-production-audit.sh')
 const SA = 'streamhub-audit-ro@streamhub-1c27a.iam.gserviceaccount.com'
 
 const FAKE_GCLOUD = `#!/usr/bin/env bash
-echo "$CLOUDSDK_CONFIG|$*" >> "$FAKE_LOG"
+echo "gcloud|$CLOUDSDK_CONFIG|$*" >> "$FAKE_LOG"
 case "$1 $2" in
   "auth login")
     [ "\${FAKE_LOGIN:-ok}" = fail ] && exit 1
     touch "$CLOUDSDK_CONFIG/credentials.db"; exit 0 ;;
   "auth print-access-token")
-    echo started > "$FAKE_LOG.token"
-    if [ "\${FAKE_TOKEN:-ok}" = hang ]; then sleep 20; fi
     echo "ya29.WRAPPERSYNTHETIC0123456789abcdef"; exit 0 ;;
   "auth revoke")
     [ "\${FAKE_REVOKE:-ok}" = fail ] && exit 1
     rm -f "$CLOUDSDK_CONFIG/credentials.db"; exit 0 ;;
+esac
+exit 9
+`
+
+// Fixture only: stands in for scripts/audit-identity-check.ts and the audit CLI
+const FAKE_TSX = `#!/usr/bin/env bash
+echo "tsx|$CLOUDSDK_CONFIG|$*" >> "$FAKE_LOG"
+case "$1" in
+  scripts/audit-identity-check.ts) exit "\${FAKE_IDENTITY_EXIT:-0}" ;;
+  scripts/audit-effective-access.ts)
+    token="$(cat)"
+    case "$token" in ya29.*) ;; *) exit 5 ;; esac
+    case "\${FAKE_AUDIT:-ok}" in
+      ok) exit 0 ;;
+      fail) exit 1 ;;
+      hang) echo started > "$FAKE_LOG.audit"; sleep 20; exit 0 ;;
+      swap-dir) rm -rf "$CLOUDSDK_CONFIG"; mkdir -m 700 "$CLOUDSDK_CONFIG"; touch "$CLOUDSDK_CONFIG/credentials.db"; exit 0 ;;
+    esac ;;
 esac
 exit 9
 `
@@ -39,6 +62,7 @@ let bin = ''
 let tmp = ''
 let home = ''
 let log = ''
+let fixtureRoot = ''
 
 beforeEach(() => {
   base = mkdtempSync(join(tmpdir(), 'audit-wrapper-'))
@@ -48,8 +72,15 @@ beforeEach(() => {
   for (const d of [bin, tmp, home]) mkdirSync(d)
   writeFileSync(join(bin, 'gcloud'), FAKE_GCLOUD)
   chmodSync(join(bin, 'gcloud'), 0o755)
-  log = join(base, 'gcloud.log')
+  log = join(base, 'calls.log')
   writeFileSync(log, '')
+
+  fixtureRoot = join(base, 'fixture')
+  mkdirSync(join(fixtureRoot, 'scripts'), { recursive: true })
+  mkdirSync(join(fixtureRoot, 'node_modules/.bin'), { recursive: true })
+  copyFileSync(REAL_WRAPPER, join(fixtureRoot, 'scripts/run-production-audit.sh'))
+  writeFileSync(join(fixtureRoot, 'node_modules/.bin/tsx'), FAKE_TSX)
+  chmodSync(join(fixtureRoot, 'node_modules/.bin/tsx'), 0o755)
 })
 afterEach(() => {
   rmSync(base, { recursive: true, force: true })
@@ -59,13 +90,12 @@ interface Result {
   code: number | null
   stdout: string
   stderr: string
-  calls: Array<{ config: string, args: string }>
+  calls: Array<{ tool: string, config: string, args: string }>
 }
 
-function runWrapper(args: string[], fake: Record<string, string> = {}, signal?: NodeJS.Signals): Promise<Result> {
+function run(wrapper: string, args: string[], fake: Record<string, string> = {}, signal?: NodeJS.Signals): Promise<Result> {
   return new Promise((done) => {
-    const child = spawn('bash', [WRAPPER, ...args], {
-      cwd: ROOT,
+    const child = spawn('bash', [wrapper, ...args], {
       env: { PATH: `${bin}:${process.env.PATH ?? ''}`, HOME: home, TMPDIR: tmp, FAKE_LOG: log, ...fake },
     })
     let stdout = ''
@@ -78,7 +108,7 @@ function runWrapper(args: string[], fake: Record<string, string> = {}, signal?: 
     })
     if (signal) {
       const poll = setInterval(() => {
-        if (existsSync(`${log}.token`)) {
+        if (existsSync(`${log}.audit`)) {
           clearInterval(poll)
           setTimeout(() => child.kill(signal), 300)
         }
@@ -87,78 +117,147 @@ function runWrapper(args: string[], fake: Record<string, string> = {}, signal?: 
     }
     child.on('close', (code) => {
       const calls = readFileSync(log, 'utf8').split('\n').filter(Boolean).map((l) => {
-        const [config, ...rest] = l.split('|')
-        return { config: config!, args: rest.join('|') }
+        const [tool, config, ...rest] = l.split('|')
+        return { tool: tool!, config: config!, args: rest.join('|') }
       })
       done({ code, stdout, stderr, calls })
     })
   })
 }
 
+const real = (args: string[], fake: Record<string, string> = {}) => run(REAL_WRAPPER, args, fake)
+const fixture = (args: string[], fake: Record<string, string> = {}, signal?: NodeJS.Signals) =>
+  run(join(fixtureRoot, 'scripts/run-production-audit.sh'), args, fake, signal)
 const auditDirs = () => readdirSync(tmp).filter(n => n.startsWith('streamhub-audit.'))
+const gcloudCalls = (r: Result) => r.calls.filter(c => c.tool === 'gcloud').map(c => c.args)
 
-describe('run-production-audit.sh', { timeout: 60_000 }, () => {
-  it.each([['preflight', ['preflight']], ['run', ['run', '/private/audit/r.json']]])('%s: private gcloud dir, 900-s token for the audit SA, audit refused, cleanup reported apart', async (_n, args) => {
-    const r = await runWrapper(args)
+describe('run-production-audit.sh — the real wrapper, production closed (F28)', { timeout: 60_000 }, () => {
+  it.each([['preflight', ['preflight']], ['run', ['run', '/private/audit/never.json']]])('%s: refused with AUDIT_IDENTITY_NOT_PINNED — no directory, no gcloud call, no report', async (_n, args) => {
+    const outDir = join(base, 'out')
+    mkdirSync(outDir, { mode: 0o700 })
+    const r = await real(args[0] === 'run' ? ['run', join(outDir, 'r.json')] : args)
     expect(r.code).toBe(1)
-    expect(r.stdout).toContain('AUDIT_RESULT=failed (audit exit 1)')
-    expect(r.stdout).toContain('CLEANUP_RESULT revoke=ok dir=removed')
     expect(r.stderr).toContain('AUDIT_IDENTITY_NOT_PINNED')
-    expect(r.calls.map(c => c.args)).toEqual([
-      'auth login --quiet',
-      `auth print-access-token --impersonate-service-account=${SA} --lifetime=900`,
-      'auth revoke --all',
-    ])
-    // Every gcloud call used the wrapper's own directory, never the owner's config
-    const dirs = new Set(r.calls.map(c => c.config))
-    expect(dirs.size).toBe(1)
-    expect([...dirs][0]).toMatch(new RegExp(`^${tmp}/streamhub-audit\\.`))
+    expect(r.stdout).toContain('AUDIT_RESULT=not-run (identity not pinned)')
+    expect(gcloudCalls(r)).toEqual([])
+    expect(auditDirs()).toEqual([])
+    expect(readdirSync(outDir)).toEqual([])
+    expect(existsSync(join(home, '.config/gcloud'))).toBe(false)
+  })
+
+  it('refuses a malformed invocation before anything else', async () => {
+    for (const args of [[], ['run'], ['run', 'a', 'b'], ['preflight', 'x'], ['other']]) {
+      const r = await real(args)
+      expect(r.code).toBe(64)
+      expect(r.calls).toEqual([])
+    }
+    expect(auditDirs()).toEqual([])
+  })
+
+  it('the fixture runs the same script, byte for byte', () => {
+    expect(readFileSync(join(fixtureRoot, 'scripts/run-production-audit.sh'))).toEqual(readFileSync(REAL_WRAPPER))
+  })
+})
+
+describe('run-production-audit.sh — fixture with a fake audit CLI (F32)', { timeout: 60_000 }, () => {
+  it('the identity check is what gates everything: non-zero → no directory and no gcloud call', async () => {
+    const r = await fixture(['preflight'], { FAKE_IDENTITY_EXIT: '1' })
+    expect(r.code).toBe(1)
+    expect(gcloudCalls(r)).toEqual([])
+    expect(r.calls.map(c => c.args)).toEqual(['scripts/audit-identity-check.ts'])
+    expect(auditDirs()).toEqual([])
+  })
+
+  it.each([
+    ['preflight', ['preflight'], '--preflight'],
+    ['run', ['run', '/private/audit/r.json'], '--out /private/audit/r.json'],
+  ])('%s, audit ok + revoke ok → exit 0, directory removed; the private config is used for every call', async (_n, args, flag) => {
+    const r = await fixture(args)
+    expect(r.code).toBe(0)
+    expect(r.stdout).toContain('AUDIT_RESULT=ok')
+    expect(r.stdout).toContain('CLEANUP_RESULT revoke=ok dir=removed')
+    expect(gcloudCalls(r)).toEqual(['auth login --quiet', `auth print-access-token --impersonate-service-account=${SA} --lifetime=900`, 'auth revoke --all'])
+    const auditCall = r.calls.find(c => c.args.startsWith('scripts/audit-effective-access.ts'))!
+    expect(auditCall.args).toBe(`scripts/audit-effective-access.ts --target production --project streamhub-1c27a --confirm-production-read --json ${flag}`)
+    const configs = new Set(r.calls.filter(c => c.args !== 'scripts/audit-identity-check.ts').map(c => c.config))
+    expect(configs.size).toBe(1)
+    expect([...configs][0]).toMatch(new RegExp(`^${tmp}/streamhub-audit\\.`))
     expect(existsSync(join(home, '.config/gcloud'))).toBe(false)
     expect(auditDirs()).toEqual([])
     expect(r.stdout + r.stderr).not.toContain('WRAPPERSYNTHETIC')
   })
 
-  it('a failed revoke is reported, never hidden: CLEANUP INCOMPLETE and a non-zero exit', async () => {
-    const r = await runWrapper(['preflight'], { FAKE_REVOKE: 'fail' })
-    expect(r.code).not.toBe(0)
-    expect(r.stdout).toContain('CLEANUP_RESULT revoke=FAILED dir=removed')
-    expect(r.stderr).toContain('CLEANUP INCOMPLETE — tell the owner')
+  it('audit ok + revoke FAILED → exit 70, directory KEPT (700) with a recovery command that works; the next run stops (F29)', async () => {
+    const r = await fixture(['preflight'], { FAKE_REVOKE: 'fail' })
+    expect(r.code).toBe(70)
+    expect(r.stdout).toContain('AUDIT_RESULT=ok')
+    expect(r.stdout).toContain('CLEANUP_RESULT revoke=FAILED dir=KEPT for manual recovery (mode 700)')
+    expect(r.stderr).toContain('CLEANUP INCOMPLETE — tell the owner now. Do not rerun.')
+    const [kept] = auditDirs()
+    expect(kept).toBeDefined()
+    const dir = join(tmp, kept!)
+    expect(statSync(dir).mode & 0o777).toBe(0o700)
+    expect(existsSync(join(dir, 'credentials.db'))).toBe(true)
+    expect(r.stderr).toContain(`CLOUDSDK_CONFIG="${dir}" gcloud auth revoke --all && rm -rf -- "${dir}"`)
+
+    // No rerun: the kept directory stops the next attempt before any gcloud call
+    writeFileSync(log, '')
+    const again = await fixture(['preflight'])
+    expect(again.code).toBe(2)
+    expect(again.stderr).toContain('STOP: an earlier audit directory')
+    expect(gcloudCalls(again)).toEqual([])
+    expect(existsSync(dir)).toBe(true)
+
+    // The printed recovery works against the directory that still exists
+    const line = r.stderr.split('\n').find(l => l.includes('gcloud auth revoke --all &&'))!.trim()
+    const rec = spawnSync('bash', ['-c', line], { env: { PATH: `${bin}:${process.env.PATH ?? ''}`, FAKE_LOG: log }, encoding: 'utf8' })
+    expect(rec.status).toBe(0)
+    expect(existsSync(dir)).toBe(false)
+    expect(readFileSync(log, 'utf8')).toContain(`gcloud|${dir}|auth revoke --all`)
   })
 
-  it('a failed login runs no audit and still cleans up', async () => {
-    const r = await runWrapper(['preflight'], { FAKE_LOGIN: 'fail' })
-    expect(r.code).toBe(1)
-    expect(r.stdout).toContain('AUDIT_RESULT=not-run (gcloud login failed)')
-    expect(r.stdout).toContain('CLEANUP_RESULT revoke=skipped (no login stored) dir=removed')
-    expect(r.calls.map(c => c.args)).toEqual(['auth login --quiet'])
-    expect(auditDirs()).toEqual([])
+  it.each([
+    ['audit failed + revoke ok', { FAKE_AUDIT: 'fail' }, 1, 'AUDIT_RESULT=failed (audit exit 1)', 'revoke=ok dir=removed', false],
+    ['audit failed + revoke FAILED', { FAKE_AUDIT: 'fail', FAKE_REVOKE: 'fail' }, 1, 'AUDIT_RESULT=failed (audit exit 1)', 'revoke=FAILED dir=KEPT', true],
+    ['login failed', { FAKE_LOGIN: 'fail' }, 1, 'AUDIT_RESULT=not-run (gcloud login failed)', 'revoke=skipped (no login stored) dir=removed', false],
+  ] as Array<[string, Record<string, string>, number, string, string, boolean]>)('%s → exit %i', async (_n, fake, code, audit, cleanup, kept) => {
+    const r = await fixture(['preflight'], fake)
+    expect(r.code).toBe(code)
+    expect(r.stdout).toContain(audit)
+    expect(r.stdout).toContain(cleanup)
+    expect(auditDirs()).toHaveLength(kept ? 1 : 0)
+    expect(r.stderr.includes('CLEANUP INCOMPLETE')).toBe(kept)
   })
 
-  it('an earlier audit directory stops the wrapper, which neither deletes it nor calls gcloud', async () => {
+  it.each([
+    ['SIGINT', 130, {}, 'revoke=ok dir=removed', false],
+    ['SIGTERM', 143, {}, 'revoke=ok dir=removed', false],
+    ['SIGTERM', 143, { FAKE_REVOKE: 'fail' }, 'revoke=FAILED dir=KEPT', true],
+  ] as Array<[NodeJS.Signals, number, Record<string, string>, string, boolean]>)('%s during the audit → exit %i, cleanup reported (%s)', async (signal, code, fake, cleanup, kept) => {
+    const r = await fixture(['preflight'], { FAKE_AUDIT: 'hang', ...fake }, signal)
+    expect(r.code).toBe(code)
+    expect(r.stdout).toContain(`AUDIT_RESULT=interrupted (exit ${code})`)
+    expect(r.stdout).toContain(cleanup)
+    expect(auditDirs()).toHaveLength(kept ? 1 : 0)
+    expect(r.stderr.includes('CLEANUP INCOMPLETE')).toBe(kept)
+  })
+
+  it('a directory swapped during the run is not touched: no revoke, no delete, exit 70', async () => {
+    const r = await fixture(['preflight'], { FAKE_AUDIT: 'swap-dir' })
+    expect(r.code).toBe(70)
+    expect(r.stdout).toContain('CLEANUP_RESULT revoke=not attempted (directory is not the one this run created) dir=not touched')
+    expect(r.stderr).toContain('CLEANUP INCOMPLETE')
+    expect(gcloudCalls(r)).not.toContain('auth revoke --all')
+    expect(auditDirs()).toHaveLength(1)
+  })
+
+  it('an earlier directory stops the wrapper, which neither deletes it nor calls gcloud', async () => {
     const old = join(tmp, 'streamhub-audit.OLDRUN01')
     mkdirSync(old, { mode: 0o700 })
     writeFileSync(join(old, 'credentials.db'), 'x')
-    const r = await runWrapper(['preflight'])
+    const r = await fixture(['preflight'])
     expect(r.code).toBe(2)
-    expect(r.stderr).toContain('STOP: an earlier audit directory')
     expect(existsSync(join(old, 'credentials.db'))).toBe(true)
-    expect(r.calls).toEqual([])
-  })
-
-  it.each([['SIGINT', 130], ['SIGTERM', 143]] as const)('%s while the token is being minted: exit %i, cleanup done and reported', async (signal, code) => {
-    const r = await runWrapper(['preflight'], { FAKE_TOKEN: 'hang' }, signal)
-    expect(r.code).toBe(code)
-    expect(r.stdout).toContain(`AUDIT_RESULT=interrupted (exit ${code})`)
-    expect(r.stdout).toContain('CLEANUP_RESULT revoke=ok dir=removed')
-    expect(auditDirs()).toEqual([])
-  })
-
-  it('refuses a malformed invocation before doing anything', async () => {
-    for (const args of [[], ['run'], ['run', 'a', 'b'], ['preflight', 'x'], ['other']]) {
-      const r = await runWrapper(args)
-      expect(r.code).toBe(64)
-      expect(r.calls).toEqual([])
-    }
-    expect(auditDirs()).toEqual([])
+    expect(gcloudCalls(r)).toEqual([])
   })
 })

@@ -4,25 +4,34 @@
 #   bash scripts/run-production-audit.sh preflight
 #   bash scripts/run-production-audit.sh run /absolute/path/outside/repo/effective-access-<date>.json
 #
-# NOT USABLE YET: the audit refuses every production run with
-# AUDIT_IDENTITY_NOT_PINNED until PR-0c.2 pins the service account, and a run
-# needs the owner's approval (D7-A). Runbook: docs/OPERATIONS/effective-access-audit.md
+# NOT USABLE YET: production is closed until PR-0c.2 pins the audit service
+# account, and a run needs the owner's approval (D7-A).
+# Runbook: docs/OPERATIONS/effective-access-audit.md
 #
 # What it does, in order:
-#   1. Stops if an earlier audit directory is still in $TMPDIR — it never
-#      deletes one it did not create (review F22).
-#   2. Creates a fresh, unique gcloud config directory (mktemp -d, mode 700),
+#   1. Identity lock (review F28): asks scripts/audit-identity-check.ts — the
+#      same pinnedIdentity() the CLI uses — and refuses with
+#      AUDIT_IDENTITY_NOT_PINNED before creating any directory or calling
+#      gcloud. No flag or variable changes this.
+#   2. Stops if an earlier audit directory is still in $TMPDIR — it never
+#      deletes one it did not create (F22). A directory kept after a failed
+#      revoke is exactly that: the run stays stopped until the owner recovers.
+#   3. Creates a fresh, unique gcloud config directory (mktemp -d, mode 700),
 #      so the owner's own gcloud login and ADC are never read, overwritten or
 #      revoked (F13).
-#   3. gcloud auth login inside that directory, then pipes a 900-second token
+#   4. gcloud auth login inside that directory, then pipes a 900-second token
 #      for streamhub-audit-ro straight into the audit's stdin. The token is
 #      never in argv, the environment or a file.
-#   4. Cleanup, always (exit, Ctrl-C, SIGTERM): revoke the login it made, then
-#      delete only the directory it made (checked by inode and owner).
+#   5. Cleanup, always (exit, Ctrl-C, SIGTERM), only on the directory it made
+#      (checked by inode and owner) (F29):
+#        - revoke succeeded, or no login was stored  → delete the directory;
+#        - revoke FAILED                             → KEEP the directory
+#          (mode 700) for manual recovery and say how to finish it;
+#        - the directory is not the one it made      → touch nothing.
 #
-# The audit result and the cleanup result are reported apart (F27). A failed
-# revoke is never hidden: the summary says CLEANUP INCOMPLETE and the exit code
-# is non-zero even when the audit itself succeeded. Nothing here retries.
+# The audit result and the cleanup result are reported apart (F27). An
+# incomplete cleanup is never hidden: CLEANUP INCOMPLETE, and a non-zero exit
+# even when the audit itself succeeded (70). Nothing here retries.
 
 set -uo pipefail
 umask 077
@@ -34,6 +43,7 @@ readonly EXIT_CLEANUP_INCOMPLETE=70
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT" || exit 1
+readonly TSX="./node_modules/.bin/tsx"
 
 usage() {
   echo "usage: bash scripts/run-production-audit.sh preflight | run <absolute .json path outside the repository>" >&2
@@ -47,16 +57,25 @@ case "$MODE" in
   *) usage ;;
 esac
 
+# 1. Identity lock — before any directory, before any gcloud call
+if ! "$TSX" scripts/audit-identity-check.ts; then
+  echo "AUDIT_RESULT=not-run (identity not pinned)"
+  echo "CLEANUP_RESULT nothing to clean (no directory created, gcloud not called)"
+  exit 1
+fi
+
+# 2. An earlier directory means an earlier run did not finish cleanly
 BASE="${TMPDIR:-/tmp}"
 BASE="${BASE%/}"
 for old in "$BASE"/streamhub-audit.*; do
   if [ -e "$old" ] || [ -L "$old" ]; then
     echo "STOP: an earlier audit directory is still in \$TMPDIR. It is not deleted automatically." >&2
-    echo "      Report it to the owner; see the runbook (cleanup after an interrupted run)." >&2
+    echo "      Report it to the owner; recover it as the runbook says (§ Cleanup incomplete)." >&2
     exit 2
   fi
 done
 
+# 3. A private directory for this run only
 AUDIT_DIR="$(mktemp -d "$BASE/streamhub-audit.XXXXXXXX")" || { echo "Could not create the audit directory" >&2; exit 1; }
 inode_of() { ls -di "$1" 2>/dev/null | awk '{print $1}'; }
 owner_of() { ls -dn "$1" 2>/dev/null | awk '{print $3}'; }
@@ -66,46 +85,65 @@ AUDIT_UID="$(id -u)"
 AUDIT_STATUS='not-run'
 PIPE_PID=''
 CLEANED=0
+CLEANUP_CODE=0
 
 cleanup() {
-  [ "$CLEANED" = 1 ] && return
+  [ "$CLEANED" = 1 ] && return "$CLEANUP_CODE"
   CLEANED=1
+  CLEANUP_CODE=0
   if [ -n "$PIPE_PID" ] && kill -0 "$PIPE_PID" 2>/dev/null; then
     pkill -TERM -P "$PIPE_PID" 2>/dev/null
     wait "$PIPE_PID" 2>/dev/null
   fi
 
-  local revoke='skipped (no login stored)' dir='left in place'
-  local ok=1
+  local revoke dir
   if [ ! -d "$AUDIT_DIR" ] || [ -L "$AUDIT_DIR" ] \
     || [ "$(inode_of "$AUDIT_DIR")" != "$AUDIT_INODE" ] || [ "$(owner_of "$AUDIT_DIR")" != "$AUDIT_UID" ]; then
     revoke='not attempted (directory is not the one this run created)'
     dir='not touched'
-    ok=0
-  else
-    if [ -e "$AUDIT_DIR/credentials.db" ]; then
-      if CLOUDSDK_CONFIG="$AUDIT_DIR" gcloud auth revoke --all >/dev/null 2>&1; then
-        revoke='ok'
-      else
-        revoke='FAILED'
-        ok=0
-      fi
+    CLEANUP_CODE=1
+  elif [ -e "$AUDIT_DIR/credentials.db" ]; then
+    if CLOUDSDK_CONFIG="$AUDIT_DIR" gcloud auth revoke --all >/dev/null 2>&1; then
+      revoke='ok'
+    else
+      revoke='FAILED'
+      CLEANUP_CODE=1
     fi
+  else
+    revoke='skipped (no login stored)'
+  fi
+
+  if [ "$CLEANUP_CODE" = 0 ]; then
     if rm -rf -- "$AUDIT_DIR" && [ ! -e "$AUDIT_DIR" ]; then
       dir='removed'
     else
       dir='FAILED to remove'
-      ok=0
+      CLEANUP_CODE=1
     fi
+  elif [ "$revoke" = 'FAILED' ]; then
+    # Keep it: the stored login can only be revoked from here
+    chmod 700 "$AUDIT_DIR" 2>/dev/null
+    dir='KEPT for manual recovery (mode 700)'
   fi
 
   echo "AUDIT_RESULT=$AUDIT_STATUS"
   echo "CLEANUP_RESULT revoke=$revoke dir=$dir"
-  if [ "$ok" != 1 ]; then
-    echo "CLEANUP INCOMPLETE — tell the owner. Do not rerun. Revoke the login by hand (gcloud auth revoke with CLOUDSDK_CONFIG pointing at the directory) and remove it." >&2
-    return 1
+  if [ "$CLEANUP_CODE" != 0 ]; then
+    {
+      echo "CLEANUP INCOMPLETE — tell the owner now. Do not rerun."
+      if [ "$revoke" = 'FAILED' ]; then
+        echo "  The gcloud login of this run is still stored in: $AUDIT_DIR"
+        echo "  Recover it (runbook § Cleanup incomplete):"
+        echo "    CLOUDSDK_CONFIG=\"$AUDIT_DIR\" gcloud auth revoke --all && rm -rf -- \"$AUDIT_DIR\""
+        echo "  If revoke keeps failing, remove the access in Google Account → Security → Third-party connections (Google Cloud SDK), then delete the directory."
+      elif [ "$dir" = 'not touched' ]; then
+        echo "  The directory changed during the run, so nothing was revoked or deleted. Inspect $AUDIT_DIR by hand."
+      else
+        echo "  The directory could not be removed: $AUDIT_DIR"
+      fi
+    } >&2
   fi
-  return 0
+  return "$CLEANUP_CODE"
 }
 
 on_signal() {
@@ -129,6 +167,7 @@ finish() {
 
 export CLOUDSDK_CONFIG="$AUDIT_DIR"
 
+# 4. Login, token, audit
 if ! gcloud auth login --quiet; then
   AUDIT_STATUS='not-run (gcloud login failed)'
   finish 1
@@ -137,7 +176,7 @@ fi
 STATUS_FILE="$AUDIT_DIR/pipe-status"
 (
   gcloud auth print-access-token --impersonate-service-account="$SA" --lifetime="$LIFETIME" \
-    | ./node_modules/.bin/tsx scripts/audit-effective-access.ts --target production --project "$PROJECT" \
+    | "$TSX" scripts/audit-effective-access.ts --target production --project "$PROJECT" \
         --confirm-production-read --json "${AUDIT_ARGS[@]}"
   echo "${PIPESTATUS[0]} ${PIPESTATUS[1]}" > "$STATUS_FILE"
 ) &

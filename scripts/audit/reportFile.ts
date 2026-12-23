@@ -24,10 +24,16 @@ import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path
 import { AuditError } from './cliError'
 
 export interface ReportWriter {
-  /** Write the final JSON and publish it under the requested name. Once only. */
+  /**
+   * Write the final JSON and publish it under the requested name. Once only.
+   * Throws AuditError REPORT_WRITE_FAILED (fixed text, no path, no raw error)
+   * when a write, fsync or link fails; the writer is then spent.
+   */
   finish(report: unknown): void
-  /** True once finish() has run (either outcome) */
+  /** True once finish() has been called, whatever the outcome */
   readonly finished: boolean
+  /** True only when the report is on disk under its final name */
+  readonly published: boolean
 }
 
 function refuse(code: string, message: string): never {
@@ -78,22 +84,42 @@ export function prepareReportFile(outPath: string, repoRoot: string): ReportWrit
     return refuse('OUT_CREATE_FAILED', 'The report file could not be created (details withheld)')
   }
 
-  let finished = false
+  // open → published, or open → write-failed. Either way it is final: nothing
+  // is written twice, and a failed write never claims a record exists.
+  let state: 'open' | 'published' | 'write-failed' = 'open'
   return {
     get finished() {
-      return finished
+      return state !== 'open'
+    },
+    get published() {
+      return state === 'published'
     },
     finish(report: unknown) {
-      if (finished) return
-      finished = true
-      const data = Buffer.from(`${JSON.stringify(report, null, 2)}\n`)
-      let off = 0
-      while (off < data.length) off += writeSync(fd, data, off)
-      fsyncSync(fd)
-      closeSync(fd)
-      // link() refuses an existing name: the final report is never replaced
-      linkSync(partialPath, finalPath)
-      unlinkSync(partialPath)
+      if (state !== 'open') return
+      try {
+        const data = Buffer.from(`${JSON.stringify(report, null, 2)}\n`)
+        let off = 0
+        while (off < data.length) off += writeSync(fd, data, off)
+        fsyncSync(fd)
+        closeSync(fd)
+        // link() refuses an existing name: the final report is never replaced
+        linkSync(partialPath, finalPath)
+      } catch {
+        state = 'write-failed'
+        try {
+          closeSync(fd)
+        } catch {
+          // already closed, or the descriptor is gone — nothing more to do
+        }
+        // The .partial stays: it is the sign of an incomplete run. No path or raw error is shown.
+        throw new AuditError('The report could not be written — no report and no failure record exist; the .partial file marks the run as incomplete', 'REPORT_WRITE_FAILED')
+      }
+      state = 'published'
+      try {
+        unlinkSync(partialPath)
+      } catch {
+        // The report is published; a leftover .partial only makes the next run refuse to start
+      }
     },
   }
 }

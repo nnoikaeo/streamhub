@@ -15,6 +15,14 @@
  * - Timeout, SIGINT and SIGTERM write the failure record synchronously, then
  *   exit 1 / 130 / 143 (F27). A kill that cannot be caught leaves the
  *   `.partial` file: an incomplete run, never rerun without a new approval.
+ * - The deadline covers everything asynchronous, the Firestore client's
+ *   shutdown included (F31): the client is terminated before the report is
+ *   written, so a hang there ends as TIMEOUT. Synchronous steps (git, the
+ *   analysis, the report write and fsync) cannot be interrupted by a timer;
+ *   git is bounded by its own timeout, the rest is local work.
+ * - A report write that fails (write, fsync or link) ends with
+ *   REPORT_WRITE_FAILED at stage WRITE. Nothing claims a record exists when
+ *   none could be written (F30).
  * - Everything printed is fixed text or a fixed code.
  */
 
@@ -56,7 +64,7 @@ export interface ProductionDeps {
   onSignal: (signal: 'SIGINT' | 'SIGTERM', handler: () => void) => () => void
 }
 
-type Stage = 'IDENTITY' | 'TOOL_REVISION' | 'REPORT_FILE' | 'STDIN' | 'TOKENINFO' | 'IAM' | 'FIRESTORE_READ' | 'RUNTIME_BINDING' | 'ANALYZE' | 'WRITE'
+type Stage = 'IDENTITY' | 'TOOL_REVISION' | 'REPORT_FILE' | 'STDIN' | 'TOKENINFO' | 'IAM' | 'FIRESTORE_READ' | 'FIRESTORE_SHUTDOWN' | 'RUNTIME_BINDING' | 'ANALYZE' | 'WRITE'
 
 const SDK_RETRY_NOTE = 'One CLI invocation; no application retry. Inside one query the Firestore SDK may resend the request (google-gax retry-request: up to 2 more attempts on an error before any response; RunQuery retry codes). Billing counts documents actually returned.'
 const COST_NOTE = 'Estimate only. Firestore bills about one read per document returned, and at least one per query; the free quota is shared with production traffic and is not guaranteed to cover this run.'
@@ -82,9 +90,14 @@ export async function runProductionAudit(options: ProductionOptions, deps: Produ
 
   const target = { projectId: deps.identity?.projectId ?? null, databaseId: deps.identity?.databaseId ?? null }
 
-  /** Synchronous: safe from a timer or signal handler. Records once. */
-  const recordFailure = (code: string) => {
-    if (!writer || writer.finished) return
+  /**
+   * Synchronous: safe from a timer or signal handler. Writes the failure
+   * record once and says whether it is really on disk — a write that fails is
+   * never reported as recorded (F30).
+   */
+  const recordFailure = (code: string): 'recorded' | 'not-written' | 'no-file' => {
+    if (!writer) return 'no-file'
+    if (writer.finished) return writer.published ? 'recorded' : 'not-written'
     try {
       writer.finish({
         schema: REPORT_SCHEMA,
@@ -98,19 +111,30 @@ export async function runProductionAudit(options: ProductionOptions, deps: Produ
         failedAt: new Date(now()).toISOString(),
         rerun: 'Not without a new owner approval (D7-A)',
       })
+      return 'recorded'
     } catch {
-      deps.err('❌ The failure record could not be written either — treat the run as incomplete')
+      return 'not-written'
     }
   }
 
+  const report = (code: string, message: string, written: 'recorded' | 'not-written' | 'no-file') => {
+    const where = written === 'recorded'
+      ? 'failure recorded in the report'
+      : written === 'not-written'
+        ? 'NO report or failure record could be written (a .partial file may remain) — the run is incomplete'
+        : 'no report file was created'
+    deps.err(`❌ ${message} [${code}, stage ${stage}] — ${where}. Do not rerun without a new approval.`)
+  }
+
+  // The deadline stays armed until the very end, SDK shutdown included (F31).
+  // A timer cannot fire inside synchronous work (git, analysis, the report
+  // write and its fsync); those are bounded on their own or documented.
   const abort = (code: string, exitCode: number, message: string) => {
     if (ended) return
     ended = true
-    recordFailure(code)
-    deps.err(`❌ ${message} [${code}] — ${writer ? 'failure recorded in the report; ' : ''}do not rerun without a new approval`)
+    report(code, message, recordFailure(code))
     deps.exit(exitCode)
   }
-
   const timer = setTimeout(() => abort('TIMEOUT', 1, `The run did not finish within ${Math.round(deps.timeoutMs / 1000)} s`), deps.timeoutMs)
   const offInt = deps.onSignal('SIGINT', () => abort('INTERRUPTED', 130, 'Interrupted (SIGINT)'))
   const offTerm = deps.onSignal('SIGTERM', () => abort('INTERRUPTED', 143, 'Terminated (SIGTERM)'))
@@ -166,19 +190,31 @@ export async function runProductionAudit(options: ProductionOptions, deps: Produ
     }
     const finishedAt = new Date(now()).toISOString()
 
+    // 2. Shut the client down before writing anything, still under the
+    // deadline: a hang ends as TIMEOUT, a rejection as SHUTDOWN_FAILED, both
+    // recorded as failures — fail closed, the data read is not published.
+    stage = 'FIRESTORE_SHUTDOWN'
+    const closing = db
+    db = null
+    try {
+      await closing.terminate()
+    } catch {
+      throw new AuditError('The Firestore client did not shut down cleanly', 'SHUTDOWN_FAILED')
+    }
+
     stage = 'RUNTIME_BINDING'
     const binding = bound.evidence()
     if (binding.denied.length > 0) throw new AuditError('The SDK reached for a credential the audit does not offer', 'RUNTIME_BINDING_DENIED')
     if (binding.headerCalls < 1) throw new AuditError('Firestore answered without asking for the validated token', 'RUNTIME_BINDING_UNUSED')
 
     stage = 'ANALYZE'
-    const report = analyzeEffectiveAccess(snapshot, { showIds: false })
+    const result = analyzeEffectiveAccess(snapshot, { showIds: false })
 
     stage = 'WRITE'
     if (ended) return 1
-    ended = true
-    settle()
-    writer!.finish({
+    if (!writer) throw new AuditError('Internal: no report file', 'OUT_MISSING')
+    // Synchronous from here to the return: the timer cannot interleave
+    writer.finish({
       schema: REPORT_SCHEMA,
       status: 'complete',
       tool,
@@ -195,23 +231,22 @@ export async function runProductionAudit(options: ProductionOptions, deps: Produ
       reads: source.stats,
       cost: { estimatedBilledReads: source.stats.estimatedBilledReads, note: COST_NOTE },
       retry: SDK_RETRY_NOTE,
-      report,
+      sdkShutdown: 'clean',
+      report: result,
     })
+    ended = true
+    settle()
     deps.out('✅ Report written (status: complete). Do not rerun.')
     return 0
   } catch (e) {
     if (ended) return 1
     ended = true
     settle()
+    // Leave the SDK to the process exit that follows; awaiting it could hang past the deadline
+    if (db) void db.terminate().catch(() => undefined)
     const code = failureCode(e)
-    recordFailure(code)
     const message = e instanceof AuditError ? e.message : formatCliError(e)
-    deps.err(`❌ ${message} [${code}]${writer ? ' — failure recorded in the report' : ''}. Do not rerun without a new approval.`)
+    report(code, message, recordFailure(code))
     return 1
-  } finally {
-    if (db) {
-      const closing = db
-      await closing.terminate().catch(() => undefined)
-    }
   }
 }

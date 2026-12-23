@@ -1,7 +1,9 @@
 /**
  * Which code produced a production report (P0-1 PR-0c.1, review F16): the
  * commit, and a refusal when the working tree differs from it — a report must
- * be traceable to reviewed code. Local git only; no network.
+ * be traceable to reviewed code. Local git only; no network. Each git call
+ * has its own 10 s timeout: it runs synchronously, where the run's deadline
+ * timer cannot fire.
  */
 
 import { execFileSync } from 'node:child_process'
@@ -16,7 +18,7 @@ export interface ToolRevision {
 export type GitRunner = (args: string[]) => string
 
 export const realGit = (repoRoot: string): GitRunner => args =>
-  execFileSync('git', args, { cwd: repoRoot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
+  execFileSync('git', args, { cwd: repoRoot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 10_000 })
 
 export function toolRevision(git: GitRunner): ToolRevision {
   let sha: string

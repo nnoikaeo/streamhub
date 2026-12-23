@@ -29,7 +29,7 @@ import fs from 'node:fs'
 import http from 'node:http'
 import https from 'node:https'
 import net from 'node:net'
-import { createRequire } from 'node:module'
+import { createRequire, syncBuiltinESMExports } from 'node:module'
 import { randomBytes } from 'node:crypto'
 import { Readable } from 'node:stream'
 import { resolve } from 'node:path'
@@ -144,6 +144,37 @@ fs.createReadStream = watch('createReadStream', fs.createReadStream)
 fs.promises.readFile = watch('promises.readFile', fs.promises.readFile)
 fs.promises.open = watch('promises.open', fs.promises.open)
 
+// ---- report-write and SDK-shutdown faults (F30, F31) -------------------------
+// Only the report's own .partial descriptor is affected; ESM named imports of
+// node:fs see the patched functions after syncBuiltinESMExports().
+const FAULT = env.HARNESS_FAULT ?? ''
+const reportFds = new Set<number>()
+{
+  const origOpenSync = fs.openSync
+  fs.openSync = function (this: unknown, ...a: Parameters<typeof fs.openSync>) {
+    const fd = origOpenSync.apply(this, a)
+    if (String(a[0]).endsWith('.json.partial')) reportFds.add(fd)
+    return fd
+  } as typeof fs.openSync
+  const ioError = (code: string) => Object.assign(new Error(`harness fault ${code}`), { code })
+  const origWriteSync = fs.writeSync
+  fs.writeSync = function (this: unknown, fd: number, ...rest: unknown[]) {
+    if (FAULT === 'write' && reportFds.has(fd)) throw ioError('EIO')
+    return (origWriteSync as (...x: unknown[]) => number).call(this, fd, ...rest)
+  } as typeof fs.writeSync
+  const origFsyncSync = fs.fsyncSync
+  fs.fsyncSync = function (this: unknown, fd: number) {
+    if (FAULT === 'fsync' && reportFds.has(fd)) throw ioError('EIO')
+    return origFsyncSync.call(this, fd)
+  } as typeof fs.fsyncSync
+  const origLinkSync = fs.linkSync
+  fs.linkSync = function (this: unknown, from: fs.PathLike, to: fs.PathLike) {
+    if (FAULT === 'link' && String(from).endsWith('.json.partial')) throw ioError('EEXIST')
+    return origLinkSync.call(this, from, to)
+  } as typeof fs.linkSync
+  syncBuiltinESMExports()
+}
+
 // ---- the synthetic world -----------------------------------------------------
 const identity = {
   projectId: 'synthetic-audit-proof',
@@ -248,6 +279,12 @@ async function main() {
   const { createBoundAuth } = await import('../../../scripts/audit/productionAuth')
   const { openProductionFirestore } = await import('../../../scripts/audit/productionFirestore')
   const { firestoreSource } = await import('../../../scripts/audit/readOnlySource')
+  if (FAULT === 'terminate-hang' || FAULT === 'terminate-reject') {
+    const { Firestore } = await import('firebase-admin/firestore')
+    Firestore.prototype.terminate = FAULT === 'terminate-hang'
+      ? () => new Promise<void>(() => undefined)
+      : () => Promise.reject(new Error('harness terminate failure'))
+  }
 
   const behaviour = CASE.startsWith('hang') ? 'hang' : CASE.startsWith('permanent') ? 'permanent' : 'ok'
   const endpoint = await startEndpoint(behaviour)
