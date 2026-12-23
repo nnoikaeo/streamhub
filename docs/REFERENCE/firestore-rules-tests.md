@@ -20,6 +20,12 @@ emulator cannot reach a real project. [harness.ts](../../tests/rules/harness.ts)
 test it wipes the emulator and writes the fixture set ([fixtures.ts](../../tests/rules/fixtures.ts))
 with the rules switched off.
 
+[harness.ts](../../tests/rules/harness.ts) gets its target from
+[emulatorTarget.ts](../../tests/rules/emulatorTarget.ts). That guard refuses a missing variable, a host
+that is not loopback, a port outside 1–65535 and a project that is not `demo-*`. Its refusals are unit
+tested in `npm test` ([rulesEmulatorGuard.test.ts](../../tests/config/rulesEmulatorGuard.test.ts)),
+because the emulator run itself never exercises them.
+
 [workflows.test.ts](../../tests/config/workflows.test.ts) keeps the CI exception narrow:
 
 - Only `rules-emulator.yml` may install `firebase-tools`, and only with an exact version.
@@ -27,6 +33,17 @@ with the rules switched off.
 - Every npm script a pull request workflow runs either leaves Firebase alone, or is
   `firebase emulators:exec … --project demo-*` with no `deploy`, `hosting:`, `functions:`, `--token` or
   `login`.
+
+**What those workflow tests are, and are not.** They are regression guardrails over the workflow
+*text*. They catch a change that adds `secrets.`, a deploy or a Firebase CLI call to a pull request
+workflow. They cannot see repository settings, and they are not what keeps production safe. That rests
+on GitHub itself:
+
+- the `production` environment only deploys from `main`
+- the deploy credentials live in that environment, not in repository secrets
+- `pull_request` workflows get no secrets
+
+If those settings change, these tests stay green.
 
 ## Principals
 
@@ -52,15 +69,15 @@ particular payload. The expected values live in [matrix.ts](../../tests/rules/ma
 known-risk code in its test name, and each cell that P0-1 plans to change for another reason carries a
 change code. The R1 pull request flips those expectations, so its diff shows exactly which cells moved.
 
-| Code | Known risk in R0 |
-| --- | --- |
-| KR-1 | Reads need only a signed-in account. No profile, a deleted profile or a disabled one still reads `folders`, `dashboards`, `companies`, `regions`, `groups` and `tags` |
-| KR-2 | `isAdmin()` / `isModerator()` / `isAdminOrMod()` read `role` only. A disabled admin or moderator keeps its writes and its privileged reads |
-| KR-3 | Dashboard docs carry `lookerEmbedUrl` / `sheetEmbedUrl`, so every reader gets every embed URL |
-| KR-4 | A moderator creates a dashboard in any folder, and a sub-folder under any parent |
-| KR-5 | Every moderator reads every user profile (emails) across companies |
-| KR-6 | `isManagedFolder` stops at the grandparent, while the server's `managesFolder` walks the whole chain |
-| KR-7 | A moderator moves what it manages out of its scope, changes who moderates a folder, or makes a dashboard public |
+| Code | Known risk in R0 | Closed by |
+| --- | --- | --- |
+| KR-1 | Reads need only a signed-in account. No profile, a deleted profile or a disabled one still reads `folders`, `dashboards`, `companies`, `regions`, `groups` and `tags` | R1. `users/{self}` stays readable for any signed-in account, because sign-in and invitation acceptance depend on it |
+| KR-2 | `isAdmin()` / `isModerator()` / `isAdminOrMod()` read `role` only. A disabled admin or moderator keeps its writes and its privileged reads | R1 for Firestore, and PR-1a for server routes that check role only (`/api/audit*`, `/api/health`) |
+| KR-3 | Dashboard docs carry `lookerEmbedUrl` / `sheetEmbedUrl`, so every reader gets every embed URL | **The migration**: the fields leave the docs. R1 only stops accounts without an active profile from reading them |
+| KR-4 | A moderator creates a dashboard in any folder, and a sub-folder under any parent | R1, which denies client writes, together with the server write routes, which check scope |
+| KR-5 | Every moderator reads every user profile (emails) across companies. Pinned with a second, made-up company `XCO` | **B**: a scoped users API, then R2. R1 closes only the disabled-moderator part (KR-2) |
+| KR-6 | `isManagedFolder` stops at the grandparent, while the server's `managesFolder` walks the whole chain | R1 and the server routes: moderator writes leave the rules. Depth is D7 |
+| KR-7 | A moderator moves what it manages out of its scope, changes who moderates a folder, or makes a dashboard public | R1 and the server field whitelist: grants are admin-only (D4), and moderators cannot move folders or edit inheritance and restrictions (D5) |
 
 | Code | Planned change |
 | --- | --- |
@@ -81,3 +98,10 @@ two lines of `firestore.rules` were changed locally and never committed:
 
 The run failed 21 tests: 19 dashboard reads and 2 disabled-admin user updates. That matches the
 change exactly. The file was then restored.
+
+The second, made-up company was added afterwards to pin KR-5 directly. This time the `users` read rule
+was changed locally from `isAdminOrMod()` to `isAdmin()`. Exactly 9 tests failed: the 6 moderator
+`get`/`list` matrix cells and the 3 cross-company moderator scenarios. The file was then restored.
+
+Counts: 502 emulator cases (450 matrix cells and 52 scenarios) in `npm run test:rules`, plus 32 guard
+unit tests in `npm test`.

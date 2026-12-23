@@ -6,9 +6,10 @@
  * `allow write: if isAdmin()`, which reads only `role` — a disabled admin, or
  * any admin from the browser console, could write a row the server never saw.
  *
- * This reads the rules file as text. It is not an emulator run: it pins what
- * the file says, and `npm run rules:verify` tells whether that is what Google
- * enforces (rules deploy by hand — see CLAUDE.md § Deploy).
+ * This reads the rules file as text: it pins what the file says. The emulator
+ * run of the same rules is tests/rules/ (`npm run test:rules`), and
+ * `npm run rules:verify` tells whether that is what Google enforces (rules
+ * deploy by hand — see CLAUDE.md § Deploy).
  */
 
 import { describe, it, expect } from 'vitest'

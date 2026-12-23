@@ -8,9 +8,11 @@
  * 2026-12-10, while main never moved. These pin the split: PR workflows read
  * no secrets and deploy nothing; deploy.yml deploys from main only.
  *
- * Text checks on the workflow files, like the rules tests. Whether the deploy
- * credentials are actually scoped to the `production` environment is a
- * repository setting this cannot see.
+ * Text checks on the workflow files: regression guardrails, not the control
+ * itself. What keeps production safe is GitHub's own configuration — the
+ * `production` environment deploying from main only, the deploy credentials
+ * living in that environment, and no secrets for pull_request runs. Those are
+ * repository settings this cannot see; if they change, these tests stay green.
  */
 
 import { describe, it, expect } from 'vitest'

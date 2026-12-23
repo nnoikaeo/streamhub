@@ -16,7 +16,7 @@ import { assertFails, assertSucceeds, type RulesTestEnvironment } from '@firebas
 // The contexts hand out compat Firestore instances; FieldValue lives there
 import firebase from 'firebase/compat/app'
 import 'firebase/compat/firestore'
-import { PRINCIPALS, principalById, type PrincipalId } from './fixtures'
+import { PRINCIPALS, principalById, OTHER_COMPANY, type PrincipalId } from './fixtures'
 import { startRulesEnv, reseed, contextFor } from './harness'
 
 let env: RulesTestEnvironment
@@ -67,6 +67,45 @@ describe('users — own profile and the isActive guard', () => {
     await assertFails(db('admin_disabled').doc('users/u_target').update({ firstName: 'x' }))
     await assertSucceeds(db('admin_disabled').collection('users').get())
   })
+})
+
+describe('users — profiles across companies [KR-5]', () => {
+  // The moderators are STTH; u_other_co is XCO. R1 does not change this — it
+  // closes only the disabled accounts (KR-2). A moderator reading other
+  // companies' profiles ends with B (scoped user API + R2).
+  it('the fixture really spans two companies', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const fs = ctx.firestore()
+      expect((await fs.doc('users/mod_in').get()).get('company')).toBe('STTH')
+      expect((await fs.doc('users/u_other_co').get()).get('company')).toBe(OTHER_COMPANY)
+    })
+  })
+
+  it.each<[PrincipalId, string]>([
+    ['mod_in', 'KR-5'],
+    ['mod_out', 'KR-5'],
+    ['mod_disabled', 'KR-2, KR-5'],
+    ['admin_disabled', 'KR-2'],
+    ['admin', 'intended: admins manage every account'],
+  ])('%s gets and lists a profile from another company [%s]', async (id) => {
+    const got = await assertSucceeds(db(id).doc('users/u_other_co').get())
+    expect(got.get('company')).toBe(OTHER_COMPANY)
+    expect(got.get('email')).toBe('other-co@example.com')
+
+    const listed = await assertSucceeds(db(id).collection('users').get())
+    const other = listed.docs.find(d => d.id === 'u_other_co')
+    expect(other?.get('company')).toBe(OTHER_COMPANY)
+    // …and every company's profiles come back in the one list
+    expect(new Set(listed.docs.map(d => d.get('company')))).toEqual(new Set(['STTH', OTHER_COMPANY]))
+  })
+
+  it.each<PrincipalId>(['user', 'user_disabled', 'no_profile', 'deleted', 'anon'])(
+    '%s can neither get nor list a profile from another company',
+    async (id) => {
+      await assertFails(db(id).doc('users/u_other_co').get())
+      await assertFails(db(id).collection('users').get())
+    },
+  )
 })
 
 describe('dashboards — embed URLs reach every reader [KR-1, KR-3]', () => {

@@ -8,12 +8,19 @@
  * `managesFolder` keeps walking.
  *
  *   f_root (no moderator)
- *   ├── f_mod     ← assigned: mod_in, mod_disabled, u_deleted (a stale uid)
+ *   ├── f_mod     ← assigned: mod_in, mod_disabled, deleted (a uid with no profile)
  *   │   └── f_c1  ← created by mod_in
  *   │       └── f_c2
  *   │           └── f_c3   (great-grandchild: outside isManagedFolder)
  *   └── f_other   ← assigned: mod_out
+ *
+ * Companies: every principal with a profile belongs to STTH. `u_target` (STTH)
+ * and `u_other_co` (XCO, a made-up company) are other people's profiles, so a
+ * read of `u_other_co` by an STTH moderator is a read across companies.
  */
+
+/** The made-up second company — nobody in the principal list belongs to it */
+export const OTHER_COMPANY = 'XCO'
 
 export type PrincipalId =
   | 'anon'
@@ -105,6 +112,8 @@ export function seedDocs(): Record<string, Record<string, unknown>> {
   }
   // Somebody else's profile — the target of the users matrix
   docs['users/u_target'] = profile('user', true, { email: 'target@example.com' })
+  // Somebody in another company
+  docs['users/u_other_co'] = profile('user', true, { email: 'other-co@example.com', company: OTHER_COMPANY })
 
   docs['folders/f_root'] = folder(null)
   docs['folders/f_mod'] = folder('f_root', { assignedModerators: ['mod_in', 'mod_disabled', 'deleted'] })
@@ -119,6 +128,7 @@ export function seedDocs(): Record<string, Record<string, unknown>> {
   docs['dashboards/d_other'] = dashboard('f_other')
 
   docs['companies/STTH'] = { code: 'STTH', name: 'Company', isActive: true }
+  docs[`companies/${OTHER_COMPANY}`] = { code: OTHER_COMPANY, name: 'Other company (fixture)', isActive: true }
   docs['regions/NORTH'] = { code: 'NORTH', name: 'Region', isActive: true }
   docs['groups/g_sales'] = { name: 'Sales', members: ['user', 'deleted'], isActive: true }
   docs['tags/t_1'] = { name: 'Tag', isActive: true }

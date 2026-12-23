@@ -3,8 +3,9 @@
  *
  * This is a baseline, not an endorsement. Every cell that is wider than it
  * should be carries a known-risk code; every cell that P0-1 plans to change for
- * another reason carries a change code. When R1 lands, its PR flips the
- * expected values here, so the review shows exactly which cells moved.
+ * another reason carries a change code. Each PR that closes a risk flips the
+ * expected values here, so its review shows exactly which cells moved — R1 for
+ * most, the migration for KR-3 and B / R2 for KR-5 (see CLOSED_BY).
  *
  * The codes are explained in KNOWN_RISKS / PLANNED_CHANGES below and in
  * docs/REFERENCE/firestore-rules-tests.md.
@@ -24,6 +25,21 @@ export const KNOWN_RISKS = {
   'KR-6': 'isManagedFolder stops at the grandparent; the server\'s managesFolder walks the whole chain',
   'KR-7': 'A moderator can move what it manages out of its scope, or change who moderates a folder',
 } as const
+
+/**
+ * Where each risk is closed. R1 alone does not close all of them: KR-3 needs
+ * the migration (the fields leave the docs), and KR-5 needs B (reads through
+ * the server, then R2). Until then the matching cells stay as they are in R1.
+ */
+export const CLOSED_BY: Record<keyof typeof KNOWN_RISKS, string> = {
+  'KR-1': 'R1 — reads require an active profile (users/{self} stays readable for sign-in and invitation acceptance)',
+  'KR-2': 'R1 for Firestore; PR-1a for the server routes that check role only (/api/audit*, /api/health)',
+  'KR-3': 'Migration — the URL fields leave dashboards docs. R1 only stops accounts without an active profile from reading them',
+  'KR-4': 'R1 (client writes denied) + the server write routes, which check scope',
+  'KR-5': 'B — a scoped users API, then R2. R1 closes only the disabled-moderator part (KR-2)',
+  'KR-6': 'R1 + server routes — moderator writes leave the rules; managesFolder is the only walk (depth: D7)',
+  'KR-7': 'R1 + server field whitelist — grants admin-only (D4), no moderator folder moves or inheritance/restriction edits (D5)',
+}
 
 export const PLANNED_CHANGES = {
   'CH-1': 'Client writes to dashboards and folders move to server routes (D1); R1 denies them for everyone',
@@ -96,8 +112,8 @@ export const MATRIX: CollectionSpec[] = [
       delete: ['admin'],
     },
     notes: {
-      get: notesFor([DISABLED_PRIVILEGED, ['KR-2']], [['mod_in', 'mod_out'], ['KR-5']]),
-      list: notesFor([DISABLED_PRIVILEGED, ['KR-2']], [['mod_in', 'mod_out'], ['KR-5']]),
+      get: notesFor([DISABLED_PRIVILEGED, ['KR-2']], [['mod_in', 'mod_out', 'mod_disabled'], ['KR-5']]),
+      list: notesFor([DISABLED_PRIVILEGED, ['KR-2']], [['mod_in', 'mod_out', 'mod_disabled'], ['KR-5']]),
       delete: notesFor([['admin'], ['CH-2']]),
     },
   },
