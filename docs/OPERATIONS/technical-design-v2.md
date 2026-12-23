@@ -60,7 +60,11 @@ Claude รับผิดชอบการพัฒนาและส่ง Dra
 - Guard: ต้องระบุ target ทุกครั้ง Production ต้องมี `--project` และ `--confirm-production-read` และจะปฏิเสธเมื่อรันภายใต้ CI หรือ Vitest หรือเมื่อมีตัวแปร Emulator
 - ความเสี่ยงที่ยังเปิด
   - Service Account ของ Production เขียนได้ ความ read-only มาจากโค้ด ไม่ได้มาจาก IAM
-  - อ่าน 4 collection แยก query กัน ไม่ใช่ snapshot เดียว รายงานบอกเวลาเริ่มและสิ้นสุดไว้ ข้อเสนอเรื่อง read-only transaction อยู่ในคู่มือ (F8)
+  - อ่าน 4 collection แยก query กัน ไม่ใช่ snapshot เดียว รายงานบอกเวลาเริ่มและสิ้นสุดไว้ ข้อเสนอเรื่อง read-only transaction อยู่ในคู่มือ (F8 ยอมรับแนวทางนี้แล้วในรอบ 2)
+- แก้ตามรีวิวรอบ 2
+  - F9: ตัวเลขที่นับเฉพาะผู้ใช้ `isActive === true` เปลี่ยนชื่อเป็น *strict* และรายงานบัญชีที่ `isActive` เป็นค่า truthy ผิดชนิดแยกไว้ ซึ่ง Server อนุญาตจริง แบ่งตาม role ทั้งใน summary และ highlight
+  - F10: ความลึกของโฟลเดอร์คิดตามโครงสร้าง `parentId` ที่ผิดชนิด (`false`, `0` หรือชนิดอื่น) ทำให้โฟลเดอร์นั้นและลูกหลานมีความลึกเป็น undetermined ส่วน access decision ยังใช้ walk ของ Server ตามเดิม
+  - F11: CLI ไม่ echo input ที่ไม่รู้จัก และแสดงเฉพาะ error name และ code ที่อยู่ใน allowlist
 
 ### มติที่ใช้แทนข้อเสนอเดิม
 

@@ -45,8 +45,12 @@ adapter against it (`npm run test:emulator`).
     ids instead, but never a user id.
   - A failure prints a message only if the audit wrote it. Any other error is
     cut to its name and code, because a Firestore message or a JSON parse
-    message can quote data
+    message can quote data. Only names and codes on an allowlist are shown;
+    any other value is replaced by `Error` or `code withheld`
     ([cliError.ts](../../scripts/audit/cliError.ts)).
+  - A refusal never repeats what was typed or set. That covers an unknown
+    argument or target, a project id and an emulator host. The message names
+    the rule instead.
 
 ## Guards
 
@@ -77,8 +81,9 @@ on one is counted in the dashboard's *on malformed data* column. That lets a
 reader tell a server quirk from the intended policy. A check that throws is
 **undetermined**, never allowed or denied.
 
-- **Viewers** are users with `isActive === true` whom the view decision
-  allows. Each user is decided once per dashboard, so a user reached through
+- **Strict viewers** are users with `isActive === true` whom the view
+  decision allows. That is who can open a dashboard by policy. It is not
+  everyone the server lets in today (see the next point). Each user is decided once per dashboard, so a user reached through
   several grants counts once. The code shown (`ADMIN`, `MODERATOR_SCOPE`,
   `DASHBOARD_GRANT`, `FOLDER_GRANT`) is the first rule that matched.
 - **Users who are not active** are counted apart, by status:
@@ -87,10 +92,15 @@ reader tell a server quirk from the intended policy. A check that throws is
   - *malformed truthy* (for example `'yes'`);
   - *malformed falsy* (for example `0`).
 
-  Each status shows allowed, denied and undetermined. The route refuses on
-  `!user.isActive`, so a **malformed truthy status gets in today** even though
-  it is not a viewer by policy. Its *allowed* count is the server's real
-  answer for it.
+  Each status shows allowed, denied and undetermined. The route refuses only
+  on `!user.isActive`, so a **malformed truthy status gets in today**, even
+  though it is not a strict viewer. Its access is reported beside the strict
+  counts, never folded into them:
+  - per dashboard: *malformed-status allowed*, by role;
+  - in the summary: how many such accounts there are, the non-archived cells
+    they can open, and the dashboards they reach;
+  - in the highlights: dashboards with **no strict viewer** (non-admin, or
+    role user) that a malformed-status account of that kind can still open.
 - **Every user lands in exactly one bucket per dashboard**: viewer, denied,
   undetermined, or one of the not-active buckets. Tests check that the buckets
   add up for every dashboard.
@@ -101,8 +111,8 @@ reader tell a server quirk from the intended policy. A check that throws is
   the embed route does not read `isArchived` yet (C3, fixed in PR-1a). They
   are left out of the per-user counts, the highlights and the client
   comparison.
-- **Viewer status per dashboard** is shown for non-admins and for the `user`
-  role. It is `HAS_VIEWERS` when anyone is allowed. Otherwise it is
+- **Strict viewer status per dashboard** is shown for non-admins and for the
+  `user` role. It is `HAS_VIEWERS` when anyone is allowed. Otherwise it is
   `UNDETERMINED` if any relevant cell is undetermined, and `NO_VIEWERS` only
   when every relevant cell was decided. The *no viewer* lists hold only
   confirmed cases; undetermined ones are listed beside them.
@@ -130,9 +140,16 @@ reader tell a server quirk from the intended policy. A check that throws is
     Any other malformed shape is `UNDETERMINED` rather than a guess.
 - **Folder integrity** reports:
   - self-parents, folders on a cycle and folders below one, and missing
-    parents (a parent id of the wrong type counts as missing);
-  - depth. A folder whose chain does not reach a root has no depth and is
-    counted as undetermined. No maximum depth is enforced (D7);
+    parents. A parent link of the wrong type (`false`, `0`, a number, an
+    object) names no folder, so it counts as missing;
+  - depth, read by **structure**, not by the server's walk. Only an empty
+    link (`null`, no field, `''`) is a root. A folder whose chain does not
+    reach a root has no depth and is counted as undetermined, and so are all
+    its descendants. Example: the server walks `parentId || null`, so it
+    treats `false` as a root for access. The integrity report shows the same
+    folder as a missing parent with an unknown depth, and its dashboards as
+    `malformed-ancestor`. Known depths, undetermined depths and subtree sizes
+    always add up to the folder count. No maximum depth is enforced (D7);
   - the height, folder count and dashboard count of each root's subtree;
   - dashboards with no folder, or with a folder that does not exist;
   - moderator assignments to missing users, to non-moderators or to inactive
