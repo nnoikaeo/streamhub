@@ -18,6 +18,7 @@ import {
   folders,
   principals,
 } from '../fixtures/accessMatrix'
+import { clientViewModel } from '../../scripts/audit/clientModel'
 
 interface FakeRef { path: string }
 
@@ -67,7 +68,18 @@ beforeAll(() => {
   for (const { id, expected: _expected, covers: _covers, changedFrom: _changed, ...rest } of dashboards) {
     docs.set(`dashboards/${id}`, rest)
   }
+  for (const f of extraFolders) docs.set(`folders/${f.id}`, { ...f, isActive: true })
+  docs.set(`dashboards/${extraDashboard.id}`, extraDashboard)
 })
+
+// A cycle with mod_in assigned inside it: the client meets the assignment
+// before it repeats a folder, so it answers true rather than hanging — the
+// server refuses with FOLDER_CYCLE. Only used by the model check below.
+const extraFolders = [
+  { id: 'f_cyc_m1', name: 'Cycle M1', parentId: 'f_cyc_m2', assignedModerators: ['mod_in'] },
+  { id: 'f_cyc_m2', name: 'Cycle M2', parentId: 'f_cyc_m1' },
+]
+const extraDashboard = { id: 'd_cyc_mod', folderId: 'f_cyc_m1', access: { direct: { users: [], groups: [] }, company: [] } }
 
 const cells = dashboards.flatMap(d => PRINCIPAL_IDS.map(p => ({ d, p, want: d.expected.client[p] })))
 
@@ -85,4 +97,29 @@ describe('access matrix — client canAccessDashboard (unchanged in PR-0b)', () 
   // finds a folder cycle in real data.
   // Expected then: d_cycle × mod_in / mod_out → false (FOLDER_CYCLE).
   it.skip.each(cells.filter(c => c.want === 'hangs'))('$d.id × $p → hangs — KNOWN ISSUE, run for real in PR-3b (client walk loops on a cycle)', () => {})
+})
+
+// The audit (scripts/audit/clientModel.ts) predicts the client without
+// running it. Every cell the client answers must match that prediction, and
+// every cell it hangs on must be predicted as HANG — so the audit's
+// client/server comparison reports the real client, not a guess.
+describe('the audit\'s client model matches the real client', () => {
+  const service = new FirestoreService()
+  const allFolders = [...folders, ...extraFolders]
+
+  it.each(cells.filter(c => c.want !== 'hangs'))('$d.id × $p', async ({ d, p }) => {
+    const real = await service.canAccessDashboard(d.id, p)
+    expect(clientViewModel(d, principals[p], allFolders)).toBe(real ? 'ALLOW' : 'DENY')
+  })
+
+  it.each(cells.filter(c => c.want === 'hangs'))('$d.id × $p is predicted as HANG (not run)', ({ d, p }) => {
+    expect(clientViewModel(d, principals[p], allFolders)).toBe('HANG')
+  })
+
+  it('a cycle with the moderator assigned inside it: the client allows, no hang', async () => {
+    expect(await service.canAccessDashboard('d_cyc_mod', 'mod_in')).toBe(true)
+    expect(clientViewModel(extraDashboard, principals.mod_in, allFolders)).toBe('ALLOW')
+    // mod_out is not on that cycle: the real client would loop
+    expect(clientViewModel(extraDashboard, principals.mod_out, allFolders)).toBe('HANG')
+  })
 })
