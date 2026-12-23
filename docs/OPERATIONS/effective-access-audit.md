@@ -386,6 +386,13 @@ pipeline's result comes back as an exit code, not a file.
 - **Directory swapped while revoke ran:** the wrapper does not delete or
   change it (`dir=not touched (it changed during revoke)`). Inspect it by
   hand.
+- **When the identity check failed, it comes first.** The wrapper then never
+  prints a revoke or `rm` command for that path, even if revoke also failed.
+  It reports both states. If this run's login was not revoked, or the revoke
+  failed, the wrapper says that where the login is now cannot be confirmed.
+  Remove *Google Cloud SDK* under Google Account → Security → Third-party
+  connections, and inspect the path by hand. The recovery command above is
+  printed only when the directory is still verified as this run's own.
 - **Directory could not be removed** after a successful revoke: delete it by
   hand.
 

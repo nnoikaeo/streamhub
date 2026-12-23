@@ -147,6 +147,7 @@ Claude รับผิดชอบการพัฒนาและส่ง Dra
 | F32 Wrapper exit 70 | `productionWrapper.test.ts` (fixture matrix) |
 | F33 Directory ที่ถูกสลับไม่ถูกแก้ | `productionWrapper.test.ts` (เทียบเนื้อหาก่อนและหลัง 4 แบบ + สลับระหว่าง revoke + ไม่เขียนลง directory หลังสร้าง marker) |
 | F34 ลบ `.partial` ไม่ได้ | `productionTransport.test.ts` (fault ที่ unlink ทั้ง report ที่ complete และ failure record) |
+| F35 คำสั่งกู้คืนเมื่อ identity ไม่ตรง | `productionWrapper.test.ts` (สลับระหว่าง revoke × revoke สำเร็จ/ล้ม × audit สำเร็จ/ล้ม, สลับก่อน revoke) |
 | F14 IAM Conditions | Runbook ใน [effective-access-audit.md](effective-access-audit.md#before-the-run-owner-under-d7-a) (IAM จริง พิสูจน์ด้วย test ไม่ได้) |
 | F15 CLI guards | `auditTarget.test.ts`, `auditCliOutput.test.ts` (CLI จริงถูกปฏิเสธด้วย `AUDIT_IDENTITY_NOT_PINNED` และไม่สร้างไฟล์), `productionRun.test.ts` |
 | F16 Output/evidence | `reportFile.test.ts`, `productionRun.test.ts`, transport test `ok` |
@@ -199,6 +200,17 @@ Claude รับผิดชอบการพัฒนาและส่ง Dra
   - writer รายงานสถานะ `partialLeft` และ `onDisk()` อ่านสถานะจริงจาก writer ทุกครั้ง ไม่เดาเอง
   - กรณีลบ `.partial` ของ failure record ไม่ได้ ข้อความจะบอกว่า record ถูกบันทึกแล้ว และ `.partial` ยังค้างอยู่
   - transport harness ทำให้ `unlinkSync` ล้มหลังอ่านครบ 4 collection
+
+แก้ตามรีวิว PR รอบ 3 (Request Changes บน head `46bc886`; F34 ปิดแล้ว, F33 ผ่าน, ยอมรับ TOCTOU)
+
+- **F35 (High):** cleanup ตัดสินจาก state ไม่ใช่ข้อความที่แสดง
+  - state ที่ใช้: `identity` = `ours` / `changed-before-revoke` / `changed-during-revoke`; `revoke` = `ok` / `failed` / `skipped` / `not-attempted`; `dir` = `removed` / `remove-failed` / `kept` / `not-touched`
+  - identity ที่ไม่ตรงมี priority สูงกว่า revoke failure เสมอ แสดงทั้งสองสถานะ และไม่พิมพ์คำสั่ง `revoke` หรือ `rm` ที่ชี้ไปยัง path นั้น
+  - แจ้งว่ายืนยันตำแหน่งของ login ไม่ได้ และต้องตรวจด้วยมือ
+  - คำสั่งกู้คืนยังแสดงตามเดิมเมื่อ revoke ล้มแต่ identity ยังตรง
+  - exit 70 เมื่อ audit สำเร็จ และคง exit code ของ audit เมื่อ audit ล้ม
+  - regression test `FAKE_REVOKE=swap-fail` ทั้งกรณี audit สำเร็จและ audit ล้ม ตรวจว่าไม่มีคำสั่งที่ไม่ปลอดภัย และ sentinel กับเนื้อหา directory ก่อนและหลังคงเดิม
+  - test ใหม่ล้ม 4 จาก 24 ข้อเมื่อรันกับ wrapper เวอร์ชันก่อนแก้ ทำซ้ำโดยตรงแล้วพบว่า wrapper เก่าพิมพ์ `gcloud auth revoke --all && rm -rf` ชี้ไปยัง directory ที่ถูกสลับ
 
 Residual risks ที่ Emulator และข้อมูลสังเคราะห์พิสูจน์ไม่ได้
 
