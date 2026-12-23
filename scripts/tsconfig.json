@@ -28,7 +28,13 @@
     "esModuleInterop": true,
     "allowSyntheticDefaultImports": true,
     "resolveJsonModule": true,
-    "forceConsistentCasingInFileNames": true
+    "forceConsistentCasingInFileNames": true,
+    // shared/utils/* is imported by the effective-access audit and names its
+    // types as `~/types/…`, as Nuxt resolves them (app/). Type-only imports, so
+    // tsx erases them at runtime; this mapping is for the typecheck alone.
+    "paths": {
+      "~/*": ["../app/*"]
+    }
   },
   // .ts only. The .mjs scripts are plain Node with no annotations; checking them
   // would report missing types for every parameter rather than real defects.

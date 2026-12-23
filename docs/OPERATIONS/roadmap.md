@@ -401,14 +401,25 @@ Progress:
 
 - [x] **PR-0a** (#556, `73e2836`) — rules emulator infrastructure and the **R0 baseline** (`npm run test:rules`, [firestore-rules-tests.md](../REFERENCE/firestore-rules-tests.md)). It covers 502 cases: 450 matrix cells (every collection × operation × ten principals) and 52 scenarios. Those include moderators reading profiles from a second, made-up company (KR-5). Each over-wide cell is tagged KR-1…KR-7, with the stage that closes it. The emulator safety guard is unit tested in `npm test`. CI runs it as `rules-emulator.yml`, and `firestore.rules` itself is unchanged
 - [ ] **A2 — close user delete temporarily**, in the UI and the rules, as its own PR before R1, with regression tests. #540 itself stays paused
-- [ ] **PR-0b** (Draft) — shared authorization module [shared/utils/dashboardAccess.ts](../../shared/utils/dashboardAccess.ts): typed decision codes, five actions kept apart (A7), a folder walk that ends on a cycle, and the access-matrix fixture with server and client expectations kept apart (A10). The server uses it, and the client is unchanged. Details: [Technical Design v2 § PR-0b](technical-design-v2.md#pr-0b-as-built)
-- [ ] PR-0c onward, each waiting on review
+- [x] **PR-0b** (#558, `a0d64d5`) — shared authorization module [shared/utils/dashboardAccess.ts](../../shared/utils/dashboardAccess.ts): typed decision codes, five actions kept apart (A7), a folder walk that ends on a cycle, and the access-matrix fixture with server and client expectations kept apart (A10). The server uses it, and the client is unchanged. Details: [Technical Design v2 § PR-0b](technical-design-v2.md#pr-0b-as-built)
+- [ ] **PR-0c** (Draft) — read-only effective-access and folder-integrity audit, [effective-access-audit.md](effective-access-audit.md). It uses the shared view decision for each dashboard and user and never the admin listing. Archived dashboards and disabled or status-less accounts are counted apart. The client is compared with the server through a model pinned to the real client. Developed and tested on the emulator only. **A production run needs its own approval (D7)**
+- [ ] PR-1a onward, each waiting on review
 
 Scope and timeline (2026-12-23):
 
 - **Full scope**, with D3/D4/D5 as amended: grants stay admin-only, moderator folder moves are paused, and archive is the main operation at first
 - D6: PR-1b proposes the list of routes that use `checkRevoked`
 - No timeline is locked. Actual effort, review wait and revision rounds are recorded from PR-0a on, and the timeline is re-estimated after the first five PRs
+
+Actual timeline (ICT, 2026-12-23), from reflog, commits and GitHub events. Lead time runs from the branch's creation to the merge. Work done before the branch existed (reading, design) has no timestamp and is not counted. Review waiting is known only as an upper bound, because the time feedback arrived was not recorded.
+
+| PR | Estimate | Branch | First commit | Draft opened | Revision commit | All CI green | Merged | Lead time | Branch → Draft | Review rounds |
+|---|---|---|---|---|---|---|---|---|---|---|
+| PR-0a #556 | 3 days | 21:47:46 | 21:55:22 | 21:55:47 | 22:09:50 | — | 22:18:35 | 30 min 49 s | 8 min 01 s | 1 revision |
+| PR-0b #558 | 2 days | 22:31:20 | 22:33:24 | 22:38:09 | 23:04:19 | 23:07:26 | 23:31:33 | 60 min 13 s | 6 min 49 s | 1 revision + final approval |
+| PR-0c #559 | 1.5 days | 23:43:23 | 23:54:08 (`b7ffe02`) | 23:54:31 | see PR | 23:57:06 (round 0) | — | — | 11 min 08 s | review round 1: request changes (F1–F8) |
+
+PR-0b detail: round-1 feedback arrived between 22:38:09 and 23:01:45, and the final approval between 23:07:26 and 23:31:14. The PR-0a CI time is not recorded here. For PR-0b, #557 (the shared design docs) was opened 22:30:51 and merged 23:02:08 as `b9c1f1f`.
 
 ## Remaining Backlog (non-blocking)
 

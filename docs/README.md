@@ -72,6 +72,7 @@ its row.
 |---|---|
 | [Technical Design v2](OPERATIONS/technical-design-v2.md) | Shared Phase 12 design for Claude and Codex |
 | [roadmap.md](OPERATIONS/roadmap.md) | ⭐ Phases, progress, what shipped in which PR |
+| [effective-access-audit.md](OPERATIONS/effective-access-audit.md) | Read-only audit of who can open each dashboard, folder integrity, client vs server (P0-1 PR-0c) |
 | [deployment.md](OPERATIONS/deployment.md) | Deploy procedures, CI/CD, rollback |
 | [manual-test-plan.md](OPERATIONS/manual-test-plan.md) | Manual QA cases by role, and the BUG-0xx register |
 | [invite-csv-template.md](OPERATIONS/invite-csv-template.md) | Inviting users from a CSV file — the columns, the Google Sheets template in use (its dropdowns and link), and how a company fills it |
