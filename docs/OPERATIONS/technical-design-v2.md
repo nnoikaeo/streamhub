@@ -15,6 +15,31 @@ Claude รับผิดชอบการพัฒนาและส่ง Dra
 - ป้องกันวงจรและการวนไม่สิ้นสุดเมื่อข้อมูลโฟลเดอร์ผิดปกติ ระบุผลเมื่อ parent หายและทุกกรณีที่พฤติกรรมเปลี่ยน รอผล PR-0c ก่อนกำหนดเพดานความลึก
 - PR-0b ไม่เปลี่ยน `firestore.rules` หรือข้อมูลจริง ไม่รัน PR-0c บน production ใช้ข้อมูลจำลองและ Emulator สำหรับการทดสอบ
 
+### PR-0b as built
+
+- สถานะ: รอรีวิว · โมดูล [shared/utils/dashboardAccess.ts](../../shared/utils/dashboardAccess.ts) แทนส่วนตัดสินสิทธิ์ใน `server/utils/companyAccess.ts` ซึ่งเหลือเพียง `validateCompanyAccess` Server ใช้โมดูลนี้แล้วที่ `POST /api/embed/request` และ route JSON (`/api/mock/*`) ส่วน Client ยังใช้ `checkAccess` เดิม
+- ทุกผลตัดสินมี `code` แบบ typed (A7) และเก็บ `reason` เป็นข้อความเดิมทุกตัวอักษร ข้อความ 403 จึงไม่เปลี่ยน
+  - อนุญาต: `ADMIN`, `MODERATOR_SCOPE`, `DASHBOARD_GRANT`, `FOLDER_GRANT`
+  - ปฏิเสธ: `ADMIN_REVOKED`, `REVOKED`, `EXPIRED`, `FOLDER_RESTRICTED`, `NO_GRANT`, `FOLDER_CYCLE`, `NOT_IN_SCOPE`, `ADMIN_ONLY`, `ROLE_NOT_ALLOWED`
+- `decideDashboardAction` แยก 5 action ตาม A7 มีเพียง `view` ที่มีผู้เรียก ส่วนอีก 4 action รอ PR-2b ขึ้นไป
+  - `view` เท่ากับ `checkDashboardAccess`
+  - `source` ให้ Admin ใช้ผลเดียวกับ view (ยังเคารพ revoke) ส่วน Moderator ได้เฉพาะผล `MODERATOR_SCOPE` (ตรวจ restrictions ก่อนตาม §4.6) หาก Moderator เห็นได้ผ่าน grant อื่นจะได้ `NOT_IN_SCOPE`
+  - `manage` ให้ Admin ผ่านเสมอ (revoke จำกัดการดู ไม่จำกัดการดูแล) ส่วน Moderator ใช้เงื่อนไขเดียวกับ `source`
+  - `permissions` และ `delete` ให้เฉพาะ Admin ส่วน Moderator ได้ `ADMIN_ONLY` (D3, D4, D5)
+  - Role `user` ได้ `ROLE_NOT_ALLOWED` ในทุก action ยกเว้น view
+- การไล่โฟลเดอร์ (`walkFolderChain`) ผ่านแต่ละโฟลเดอร์ไม่เกินหนึ่งครั้ง และบอกว่าการไล่จบแบบ `root`, `missing` หรือ `cycle` ยังไม่กำหนดเพดานความลึกตาม D7
+  - parent หาย: หยุดที่จุดนั้น และใช้โฟลเดอร์ที่พบแล้ว เหมือนเดิม
+  - วงจร: เดิม request ค้างจน function timeout ตอนนี้ปฏิเสธ non-admin ด้วย `FOLDER_CYCLE` และ `managesFolder` ตอบ `false` ส่วน Admin ไม่ไล่โฟลเดอร์ จึงได้ผลเหมือนเดิม นี่เป็นพฤติกรรมเดียวที่เปลี่ยน
+- Fixture [accessMatrix.ts](../../tests/fixtures/accessMatrix.ts) มี 17 แดชบอร์ดและ 6 principal พร้อมผลที่คาดหวังแยกตามชั้นตาม A10
+  - `server` เก็บ code ของ view decision
+  - `client` เก็บผลของ `canAccessDashboard` วันนี้ ซึ่งบันทึกช่องว่าง C2 ไว้ครบ (inheritance, folder restrictions, admin ข้าม revoke และการวนไม่จบ 2 ช่อง)
+  - ชั้น Rules เข้ามาพร้อม R1 (PR-4) เพราะใน R0 ทุกบัญชีอ่านเอกสาร dashboards ได้หมด
+- หลักฐานก่อนและหลังย้ายโค้ด: commit แรกของ PR รันคอลัมน์ server กับ `companyAccess.ts` เดิม (96 ช่อง ไม่รวมเคสวงจรซึ่งค้าง) commit ถัดมาย้ายโค้ด แล้วชุดคาดหวังเดิมยังผ่าน พร้อมตรวจ `code`
+- คำถามที่ขอให้รีวิวตัดสิน
+  1. การปฏิเสธเมื่อเกิดวงจร (fail-closed) เหมาะสมหรือไม่
+  2. Admin `manage` ควรข้าม revoke หรือไม่
+  3. `delete` ของ Moderator ควรเป็น `ADMIN_ONLY` ตั้งแต่ตอนนี้หรือไม่ ปัจจุบัน Client ยังให้ Moderator ลบได้จนถึง PR-2c
+
 ### มติที่ใช้แทนข้อเสนอเดิม
 
 | หัวข้อเดิม | ข้อกำหนดที่ใช้ |

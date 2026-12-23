@@ -40,7 +40,9 @@ Visibility is default-private plus an `access.public` flag, resolved against the
 own grants and inherited from its folder chain. The rules are in
 [roles-and-permissions.md](../GUIDES/roles-and-permissions.md); the same logic exists
 server-side as `checkDashboardAccess` / `filterAccessibleDashboards` in
-`server/utils/companyAccess.ts`, and the two must agree.
+`shared/utils/dashboardAccess.ts`. The client's own `checkAccess` still differs from it
+(no folder inheritance or folder restrictions) until PR-3b moves the client onto the shared
+module; [accessMatrix.ts](../../tests/fixtures/accessMatrix.ts) records both answers.
 
 `access.restrictions.expiry` is a Firestore `Timestamp` in production and an ISO string in the
 JSON store. Read it with `toDate` / `isExpired` from `shared/utils/dates.ts` — `new Date(value)`

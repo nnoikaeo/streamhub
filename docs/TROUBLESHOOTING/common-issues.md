@@ -579,13 +579,13 @@ if (new Date() > new Date(expiryDate as any)) return false
 | `useFirestoreService.checkAccess` | เปิดแดชบอร์ดไม่ได้ ("คุณไม่มีสิทธิ์เข้าถึงรายงานนี้") |
 | Discover (`getDashboards` + `checkAccess`) | แดชบอร์ดหายจากลิสต์ |
 | `PermissionsPage.effectiveAccess` | "ผลลัพธ์รวม: 0 คน" ทั้งที่ direct grant ยังอยู่ |
-| `server/utils/companyAccess.isRestricted` (`/api/embed/request`) | HTTP **403** `Access revoked or expired` |
+| `shared/utils/dashboardAccess.restrictionOn` (`/api/embed/request`; `server/utils/companyAccess.isRestricted` before PR-0b) | HTTP **403** `Access revoked or expired` |
 
 แก้วันหมดอายุเป็นอนาคตแล้วยิงซ้ำ → **404** `No embed URL configured` = ผ่านด่านสิทธิ์ พิสูจน์ว่าไม่ใช่ปฏิเสธทุกกรณี
 
 > ℹ️ **ตั้งวันหมดอายุผ่าน UI** ได้ที่หน้าจัดการสิทธิ์ → แท็บ "ข้อจำกัด" → หมดอายุ (Quick Share ถูกลบทั้งชุดแล้ว 2026-08-18) ค่าที่เขียนเป็น `Timestamp` ของ **23:59:59.999 ตามเวลาผู้ตั้ง** = วันที่เลือกคือวันสุดท้ายที่เข้าถึงได้ (BUG-018)
 
-**จุดอ่านทั้งหมดใช้ `isExpired` แล้ว** — `checkAccess`, `resolveEffectiveUsers`, `PermissionsPage.effectiveAccess` ([PermissionsPage.vue:389](../../app/components/features/PermissionsPage.vue#L389), ย้ายใน PR #374) และ `server/utils/companyAccess.isRestricted`
+**จุดอ่านทั้งหมดใช้ `isExpired` แล้ว** — `checkAccess`, `resolveEffectiveUsers`, `PermissionsPage.effectiveAccess` ([PermissionsPage.vue:389](../../app/components/features/PermissionsPage.vue#L389), ย้ายใน PR #374) และ `shared/utils/dashboardAccess.restrictionOn` (เดิม `server/utils/companyAccess.isRestricted`)
 
 ---
 

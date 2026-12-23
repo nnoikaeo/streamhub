@@ -87,7 +87,7 @@ the Firebase CLI executes plugins during deploy analysis with no env vars presen
 ## Security layers, in the order they actually stop something
 
 1. **Firestore rules** — the real boundary for client reads and writes ([firestore.rules](../../firestore.rules))
-2. **Server-side checks** — `/api/**` runs as admin, so each route re-checks the caller (`server/utils/companyAccess.ts`)
+2. **Server-side checks** — `/api/**` runs as admin, so each route re-checks the caller (`server/utils/companyAccess.ts`, and `shared/utils/dashboardAccess.ts` for a dashboard)
 3. **Embed token** — encrypted, browser-bound via the `__session` cookie, 5-minute TTL
 4. **Response headers** — CSP restricting `frame-src` to Looker, plus `X-Frame-Options`, `Referrer-Policy`, `nosniff`
 5. **Route middleware** — hides what a user may not use; assume it can be bypassed
