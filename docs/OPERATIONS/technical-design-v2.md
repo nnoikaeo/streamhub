@@ -169,7 +169,7 @@ Claude รับผิดชอบการพัฒนาและส่ง Dra
 - **F29 (High):** cleanup ทำ revoke ก่อน แล้วจึงลบ directory
   - revoke สำเร็จหรือไม่มี login ที่เก็บไว้ → ลบ directory
   - revoke ล้ม → **เก็บ** directory ไว้ (mode 700) พร้อมแสดงคำสั่งกู้คืนที่ใช้ได้จริง test รันคำสั่งที่พิมพ์ออกมาแล้วผ่าน
-  - directory ไม่ตรงกับที่สร้าง (inode หรือ owner) → ไม่แตะเลย
+  - directory ไม่ตรงกับที่สร้าง (inode, owner หรือ marker สุ่มที่เขียนไว้ตอนสร้าง) → ไม่แตะเลย ต้องมี marker เพราะบน Linux directory ที่ลบแล้วสร้างใหม่อาจได้ inode เดิม ซึ่ง CI จับได้
   - cleanup ไม่ครบต้อง exit ไม่เป็น 0 และ directory ที่เก็บไว้จะทำให้รันครั้งถัดไปหยุดเอง
 - **F30 (Medium):** ถ้า write, fsync หรือ link ของไฟล์รายงานล้ม → `REPORT_WRITE_FAILED` ที่ stage `WRITE`
   - writer เข้าสถานะ write-failed และไม่อ้างว่ามี failure record

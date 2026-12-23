@@ -23,7 +23,7 @@
 #      for streamhub-audit-ro straight into the audit's stdin. The token is
 #      never in argv, the environment or a file.
 #   5. Cleanup, always (exit, Ctrl-C, SIGTERM), only on the directory it made
-#      (checked by inode and owner) (F29):
+#      (checked by inode, owner and a random marker file) (F29):
 #        - revoke succeeded, or no login was stored  → delete the directory;
 #        - revoke FAILED                             → KEEP the directory
 #          (mode 700) for manual recovery and say how to finish it;
@@ -81,6 +81,15 @@ inode_of() { ls -di "$1" 2>/dev/null | awk '{print $1}'; }
 owner_of() { ls -dn "$1" 2>/dev/null | awk '{print $3}'; }
 AUDIT_INODE="$(inode_of "$AUDIT_DIR")"
 AUDIT_UID="$(id -u)"
+# A random marker inside the directory: inode and owner alone do not prove it
+# is the same directory — a filesystem may hand a recreated one the old inode.
+MARKER_FILE="$AUDIT_DIR/.streamhub-audit-marker"
+AUDIT_MARKER="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+if [ -z "$AUDIT_MARKER" ] || ! printf '%s' "$AUDIT_MARKER" > "$MARKER_FILE"; then
+  echo "Could not mark the audit directory" >&2
+  rm -rf -- "$AUDIT_DIR"
+  exit 1
+fi
 
 AUDIT_STATUS='not-run'
 PIPE_PID=''
@@ -98,7 +107,8 @@ cleanup() {
 
   local revoke dir
   if [ ! -d "$AUDIT_DIR" ] || [ -L "$AUDIT_DIR" ] \
-    || [ "$(inode_of "$AUDIT_DIR")" != "$AUDIT_INODE" ] || [ "$(owner_of "$AUDIT_DIR")" != "$AUDIT_UID" ]; then
+    || [ "$(inode_of "$AUDIT_DIR")" != "$AUDIT_INODE" ] || [ "$(owner_of "$AUDIT_DIR")" != "$AUDIT_UID" ] \
+    || [ ! -f "$MARKER_FILE" ] || [ -L "$MARKER_FILE" ] || [ "$(cat "$MARKER_FILE" 2>/dev/null)" != "$AUDIT_MARKER" ]; then
     revoke='not attempted (directory is not the one this run created)'
     dir='not touched'
     CLEANUP_CODE=1

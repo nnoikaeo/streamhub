@@ -52,6 +52,7 @@ case "$1" in
       fail) exit 1 ;;
       hang) echo started > "$FAKE_LOG.audit"; sleep 20; exit 0 ;;
       swap-dir) rm -rf "$CLOUDSDK_CONFIG"; mkdir -m 700 "$CLOUDSDK_CONFIG"; touch "$CLOUDSDK_CONFIG/credentials.db"; exit 0 ;;
+      same-inode) for f in "$CLOUDSDK_CONFIG"/.[!.]* "$CLOUDSDK_CONFIG"/*; do rm -f "$f"; done; touch "$CLOUDSDK_CONFIG/credentials.db"; exit 0 ;;
     esac ;;
 esac
 exit 9
@@ -220,7 +221,7 @@ describe('run-production-audit.sh — fixture with a fake audit CLI (F32)', { ti
     ['audit failed + revoke ok', { FAKE_AUDIT: 'fail' }, 1, 'AUDIT_RESULT=failed (audit exit 1)', 'revoke=ok dir=removed', false],
     ['audit failed + revoke FAILED', { FAKE_AUDIT: 'fail', FAKE_REVOKE: 'fail' }, 1, 'AUDIT_RESULT=failed (audit exit 1)', 'revoke=FAILED dir=KEPT', true],
     ['login failed', { FAKE_LOGIN: 'fail' }, 1, 'AUDIT_RESULT=not-run (gcloud login failed)', 'revoke=skipped (no login stored) dir=removed', false],
-  ] as Array<[string, Record<string, string>, number, string, string, boolean]>)('%s → exit %i', async (_n, fake, code, audit, cleanup, kept) => {
+  ] as Array<[string, Record<string, string>, number, string, string, boolean]>)('%s', async (_n, fake, code, audit, cleanup, kept) => {
     const r = await fixture(['preflight'], fake)
     expect(r.code).toBe(code)
     expect(r.stdout).toContain(audit)
@@ -233,7 +234,7 @@ describe('run-production-audit.sh — fixture with a fake audit CLI (F32)', { ti
     ['SIGINT', 130, {}, 'revoke=ok dir=removed', false],
     ['SIGTERM', 143, {}, 'revoke=ok dir=removed', false],
     ['SIGTERM', 143, { FAKE_REVOKE: 'fail' }, 'revoke=FAILED dir=KEPT', true],
-  ] as Array<[NodeJS.Signals, number, Record<string, string>, string, boolean]>)('%s during the audit → exit %i, cleanup reported (%s)', async (signal, code, fake, cleanup, kept) => {
+  ] as Array<[NodeJS.Signals, number, Record<string, string>, string, boolean]>)('%s during the audit → exit %i, cleanup reported', async (signal, code, fake, cleanup, kept) => {
     const r = await fixture(['preflight'], { FAKE_AUDIT: 'hang', ...fake }, signal)
     expect(r.code).toBe(code)
     expect(r.stdout).toContain(`AUDIT_RESULT=interrupted (exit ${code})`)
@@ -242,8 +243,10 @@ describe('run-production-audit.sh — fixture with a fake audit CLI (F32)', { ti
     expect(r.stderr.includes('CLEANUP INCOMPLETE')).toBe(kept)
   })
 
-  it('a directory swapped during the run is not touched: no revoke, no delete, exit 70', async () => {
-    const r = await fixture(['preflight'], { FAKE_AUDIT: 'swap-dir' })
+  // swap-dir: removed and recreated (Linux often gives it the old inode back);
+  // same-inode: emptied in place — inode and owner unchanged, only the marker is gone
+  it.each(['swap-dir', 'same-inode'])('a directory replaced during the run (%s) is not touched: no revoke, no delete, exit 70', async (how) => {
+    const r = await fixture(['preflight'], { FAKE_AUDIT: how })
     expect(r.code).toBe(70)
     expect(r.stdout).toContain('CLEANUP_RESULT revoke=not attempted (directory is not the one this run created) dir=not touched')
     expect(r.stderr).toContain('CLEANUP INCOMPLETE')

@@ -370,7 +370,9 @@ was revoked, or when no login was stored at all.
   directory. Until the directory is gone, the next wrapper run stops at the
   earlier-directory check, so a rerun cannot happen by accident. A rerun
   still needs a new approval.
-- **Directory swapped during the run** (a different inode or owner): the
+- **Directory swapped during the run** (a different inode, owner or random
+  marker file — the marker matters because a recreated directory can get the
+  old inode back): the
   wrapper revokes nothing and deletes nothing. Inspect it by hand.
 - **Directory could not be removed** after a successful revoke: delete it by
   hand.
