@@ -232,9 +232,14 @@ evidence are in [Technical Design v2 § PR-0c.1](technical-design-v2.md#pr-0c1-a
   `(default)` database and on a time window. The owner gets
   `roles/iam.serviceAccountTokenCreator` on that one account, for the same
   window. There is **no key**.
-- [run-production-audit.sh](../../scripts/run-production-audit.sh) logs in to
-  gcloud inside a fresh `mktemp -d` directory (mode 700). That keeps the
-  owner's own gcloud login and ADC untouched. It then pipes
+- [run-production-audit.sh](../../scripts/run-production-audit.sh) first
+  asks [audit-identity-check.ts](../../scripts/audit-identity-check.ts),
+  which reads the same `pinnedIdentity()` as the CLI. While no identity is
+  pinned, the wrapper refuses with `AUDIT_IDENTITY_NOT_PINNED` before it
+  creates any directory or calls gcloud. No flag or variable changes this.
+  Otherwise it logs in to gcloud inside a fresh `mktemp -d` directory
+  (mode 700). That keeps the owner's own gcloud login and ADC untouched. It
+  then pipes
   `gcloud auth print-access-token --impersonate-service-account=… --lifetime=900`
   into the audit. The token is never in argv, the environment or a file.
 - The audit proves the token before using it
@@ -273,8 +278,10 @@ Each step runs only if all before it passed:
 5. tokeninfo;
 6. testIamPermissions;
 7. Firestore reads;
-8. the runtime-binding check: the SDK touched nothing but the bound
-   credential, and asked for headers.
+8. the Firestore client shut down, still under the deadline;
+9. the runtime-binding check: the SDK touched nothing but the bound
+   credential, and asked for headers;
+10. the report written.
 
 `--preflight` stops after step 6, before any Firestore read, and writes no
 file.
@@ -288,6 +295,12 @@ file.
   an existing file is never replaced.
 - An existing `<out>` or `<out>.partial` refuses the run.
 - The status is `complete`, or `failed` with its `stage` and a fixed `code`.
+- If the report itself cannot be written, the run ends with
+  `REPORT_WRITE_FAILED` at stage `WRITE`. That covers a failed write, fsync
+  or link. There is then **no report and no failure record**, and the
+  message says so. The `.partial` stays behind as the sign of an incomplete
+  run. No path and no raw error is shown, nothing is queried again, and
+  nothing is overwritten.
 - The `identity` block keeps three things apart:
   - `expectedPrincipal`: the pinned account;
   - `validatedPrincipal`: what tokeninfo confirmed;
@@ -309,9 +322,20 @@ file.
     server's trailer.
   - The cause is google-gax's `retry-request` (`noResponseRetries: 2`), which
     ignores the status code. It is not RunQuery's retry codes.
-- The whole invocation ends at **120 s**, whatever the SDK is doing. A
-  timeout, Ctrl-C (SIGINT) or SIGTERM writes the failure record before exit:
-  `TIMEOUT` / `INTERRUPTED`, exit 1 / 130 / 143.
+- The **120 s** deadline covers every asynchronous step, the Firestore
+  client's shutdown included. The client is shut down *before* the report is
+  written:
+  - a shutdown that hangs ends as `TIMEOUT` at stage `FIRESTORE_SHUTDOWN`;
+  - one that fails ends as `SHUTDOWN_FAILED`.
+
+  Both are recorded as failures, and the data is not published (fail
+  closed).
+- A timeout, Ctrl-C (SIGINT) or SIGTERM writes the failure record before
+  exit: `TIMEOUT` / `INTERRUPTED`, exit 1 / 130 / 143.
+- **Limit:** a timer cannot interrupt synchronous work. Each git call has
+  its own 10 s timeout. The analysis and the report write with its fsync are
+  local and short, but a stuck disk could hold an fsync past the deadline;
+  the deadline does not cover that.
 
 ### Stop rules
 
@@ -323,11 +347,33 @@ file.
   - `status` is not `complete`.
 - A guard refusal means stop. Do not change the environment to get past it.
 - The wrapper reports `AUDIT_RESULT` and `CLEANUP_RESULT` apart.
-  `CLEANUP INCOMPLETE`, such as a failed revoke, is never hidden. It exits
-  non-zero even when the audit succeeded. The owner then revokes and removes
-  the directory by hand.
+  `CLEANUP INCOMPLETE` is never hidden. It exits non-zero even when the
+  audit succeeded: 70 in that case, otherwise the audit's own code. See
+  [§ Cleanup incomplete](#cleanup-incomplete).
 - If an earlier `streamhub-audit.*` directory is found in `$TMPDIR`, the
   wrapper stops and deletes nothing.
+
+### Cleanup incomplete
+
+The wrapper deletes its gcloud directory only after the login stored there
+was revoked, or when no login was stored at all.
+
+- **Revoke failed:** the directory is **kept**, mode 700, because the login
+  can only be revoked from it. The wrapper prints its path and this command:
+
+  ```bash
+  CLOUDSDK_CONFIG="<kept directory>" gcloud auth revoke --all && rm -rf -- "<kept directory>"
+  ```
+
+  Run it as printed. If revoke keeps failing, remove *Google Cloud SDK* under
+  Google Account → Security → Third-party connections, then delete the
+  directory. Until the directory is gone, the next wrapper run stops at the
+  earlier-directory check, so a rerun cannot happen by accident. A rerun
+  still needs a new approval.
+- **Directory swapped during the run** (a different inode or owner): the
+  wrapper revokes nothing and deletes nothing. Inspect it by hand.
+- **Directory could not be removed** after a successful revoke: delete it by
+  hand.
 
 ### Before the run (owner, under D7-A)
 

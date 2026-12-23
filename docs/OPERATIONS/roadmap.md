@@ -420,7 +420,7 @@ Actual timeline (ICT, 2026-12-23 to 24), from reflog, commits and GitHub events.
 | PR-0a #556 | 3 days | 21:47:46 | 21:55:22 | 21:55:47 | 22:09:50 | — | 22:18:35 | 30 min 49 s | 8 min 01 s | 1 revision |
 | PR-0b #558 | 2 days | 22:31:20 | 22:33:24 | 22:38:09 | 23:04:19 | 23:07:26 | 23:31:33 | 60 min 13 s | 6 min 49 s | 1 revision + final approval |
 | PR-0c #559 | 1.5 days | 23:43:23 | 23:54:08 (`b7ffe02`) | 23:54:31 | 00:15:09 (`455618b`), 00:33:01 (`f527efe`) | 00:34:58 | 00:40:17 (24th) | 56 min 54 s | 11 min 08 s | 2 revisions (F1–F8, F9–F11) + approval |
-| PR-0c.1 | — | 01:19:20 (24th) | see PR | see PR | — | — | — | — | — | design rounds before the branch: F12–F16, F17–F22, F23–F27 (not timed) |
+| PR-0c.1 #560 | — | 01:19:20 (24th) | 01:41:10 (`e6379d2`) | 01:41:43 | see PR | 01:44:39 (round 0) | — | — | 22 min 23 s | design rounds before the branch: F12–F16, F17–F22, F23–F27 (not timed); PR review round 1: request changes (F28–F32) |
 
 PR-0c detail: CI went green for round 0 at 23:57:06 and for round 1 at 00:17:30. The three PR-0c.1 design rounds happened in chat before the branch existed, so they are not in its lead time.
 

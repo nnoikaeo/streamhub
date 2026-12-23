@@ -140,6 +140,11 @@ Claude รับผิดชอบการพัฒนาและส่ง Dra
 |---|---|
 | F12 Credential binding | `productionAuth.test.ts`; transport test ใช้ decoy ADC ทั้ง 3 ที่ (`decoyReads` ต้องว่าง) |
 | F13 ADC isolation | `productionWrapper.test.ts`: gcloud ทุกครั้งใช้ directory ของ wrapper และ `~/.config/gcloud` ไม่ถูกสร้าง |
+| F28 Wrapper identity lock | `productionWrapper.test.ts` (wrapper จริง: gcloud 0 ครั้ง, directory 0, ไม่มีไฟล์รายงาน; fixture: identity check คุมทุกอย่าง) |
+| F29 Revoke recovery | `productionWrapper.test.ts` (เก็บ directory ไว้ 700, คำสั่งกู้คืนใช้ได้จริง, รันครั้งถัดไปหยุด, directory ถูกสลับ → ไม่แตะ) |
+| F30 Report write failure | `productionTransport.test.ts` (write, fsync, link ล้มหลังอ่านครบ 4 collection) |
+| F31 Overall timeout | `productionTransport.test.ts` (terminate ค้าง → TIMEOUT, terminate reject → SHUTDOWN_FAILED) |
+| F32 Wrapper exit 70 | `productionWrapper.test.ts` (fixture matrix) |
 | F14 IAM Conditions | Runbook ใน [effective-access-audit.md](effective-access-audit.md#before-the-run-owner-under-d7-a) (IAM จริง พิสูจน์ด้วย test ไม่ได้) |
 | F15 CLI guards | `auditTarget.test.ts`, `auditCliOutput.test.ts` (CLI จริงถูกปฏิเสธด้วย `AUDIT_IDENTITY_NOT_PINNED` และไม่สร้างไฟล์), `productionRun.test.ts` |
 | F16 Output/evidence | `reportFile.test.ts`, `productionRun.test.ts`, transport test `ok` |
@@ -155,13 +160,39 @@ Claude รับผิดชอบการพัฒนาและส่ง Dra
 | F26 Duplicate JSON | `strictJson.test.ts`, `tokenCheck.test.ts` |
 | F27 Cleanup/timeout evidence | wrapper (revoke ล้ม → `CLEANUP INCOMPLETE`), SIGINT/SIGTERM/timeout ทั้งใน process จริงและ in-process |
 
+แก้ตามรีวิว PR รอบ 1 (Request Changes บน head `d3eb4a7`)
+
+- **F28 (High):** wrapper ตรวจ identity ก่อนทำอย่างอื่น
+  - ถามจาก [audit-identity-check.ts](../../scripts/audit-identity-check.ts) ซึ่งอ่าน `pinnedIdentity()` ตัวเดียวกับ CLI ไม่มี flag หรือ env สำหรับ bypass
+  - ถ้า identity ไม่ได้ pin จะปฏิเสธก่อนสร้าง directory และก่อนเรียก gcloud ทุกชนิด
+  - test ยืนยันว่า gcloud calls = 0, audit directories = 0 และไม่มีไฟล์รายงาน ทั้งโหมด preflight และ run
+- **F29 (High):** cleanup ทำ revoke ก่อน แล้วจึงลบ directory
+  - revoke สำเร็จหรือไม่มี login ที่เก็บไว้ → ลบ directory
+  - revoke ล้ม → **เก็บ** directory ไว้ (mode 700) พร้อมแสดงคำสั่งกู้คืนที่ใช้ได้จริง test รันคำสั่งที่พิมพ์ออกมาแล้วผ่าน
+  - directory ไม่ตรงกับที่สร้าง (inode หรือ owner) → ไม่แตะเลย
+  - cleanup ไม่ครบต้อง exit ไม่เป็น 0 และ directory ที่เก็บไว้จะทำให้รันครั้งถัดไปหยุดเอง
+- **F30 (Medium):** ถ้า write, fsync หรือ link ของไฟล์รายงานล้ม → `REPORT_WRITE_FAILED` ที่ stage `WRITE`
+  - writer เข้าสถานะ write-failed และไม่อ้างว่ามี failure record
+  - `.partial` คงอยู่เป็นหลักฐาน ไม่แสดง path หรือ raw error
+  - transport test ยืนยันว่าอ่าน 4 collection ครั้งเดียว ไม่ query ซ้ำ และไม่ overwrite
+- **F31 (Medium):** deadline ครอบทุกอย่างจนจบ
+  - เรียก `terminate()` ของ Firestore client ก่อนเขียนรายงาน
+  - terminate ค้าง → `TIMEOUT` ที่ `FIRESTORE_SHUTDOWN`; terminate reject → `SHUTDOWN_FAILED` (fail closed)
+  - git แต่ละครั้งมี timeout 10 s
+  - งาน synchronous (analysis, write และ fsync) timer ขัดจังหวะไม่ได้ ระบุข้อจำกัดนี้ไว้ใน runbook
+- **F32:** wrapper fixture
+  - สำเนา script จริงแบบ byte ต่อ byte คู่กับ fake tsx และ fake gcloud โดยไม่มี bypass ใน code จริง
+  - matrix: สำเร็จ, ล้ม, ถูก interrupt × revoke สำเร็จหรือล้ม, directory ถูกสลับ และ login ล้ม
+  - กรณี audit สำเร็จแต่ revoke ล้ม → exit 70
+
 Residual risks ที่ Emulator และข้อมูลสังเคราะห์พิสูจน์ไม่ได้
 
 - ยังไม่รู้ว่า gcloud จะให้ scope `userinfo.email` กับ `--impersonate-service-account --lifetime=900` จริงหรือไม่ เพราะ reference ของ `print-access-token` ไม่ได้ระบุ scope ถ้าไม่ได้ preflight จะหยุด และทางสำรองคือ IAM `generateAccessToken` ซึ่งยังไม่อนุมัติ
 - field จริงของ tokeninfo สำหรับ token ของ SA ที่ได้จาก impersonation เช่น การมี `aud`/`sub`
 - IAM condition ระดับ database และเวลาหมดอายุ ตรวจได้ด้วย Policy Troubleshooter บน IAM จริงเท่านั้น และ `testIamPermissions` ระดับ project มองไม่เห็น grant ระดับ database
 - บน production ดัก metadata จริงไม่ได้ หลักฐานส่วนนี้คือ transport test ใน CI และ invariant ที่มี token เพียงตัวเดียวใน process
-- ผลของ wrapper กรณี audit สำเร็จแต่ cleanup ล้ม (exit 70) ทดสอบไม่ได้ เพราะ production ยังปิดอยู่
+- wrapper ทดสอบกับ gcloud และ audit CLI ปลอม (fixture) ส่วนพฤติกรรมจริงของ `gcloud auth revoke` เมื่อล้มยังไม่ได้วัด
+- fsync ที่ค้างบนดิสก์มีปัญหาอยู่นอก deadline 120 s
 - retry ภายใน SDK ควบคุมได้แค่ด้วย overall timeout ถ้าอัปเกรด SDK ต้องตรวจจำนวนที่ test pin ไว้ (3) ใหม่
 - เครื่องของเจ้าของถูกเจาะในช่วงที่ login ของ gcloud อยู่ใน directory ชั่วคราว
 
