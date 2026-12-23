@@ -70,7 +70,16 @@ beforeAll(() => {
   }
   for (const f of extraFolders) docs.set(`folders/${f.id}`, { ...f, isActive: true })
   docs.set(`dashboards/${extraDashboard.id}`, extraDashboard)
+  for (const d of malformedDashboards) docs.set(`dashboards/${d.id}`, d)
 })
+
+// Malformed access fields (review F2). The client never asks Array.isArray:
+// a string company is matched with String.includes. Only used by the model
+// check below.
+const malformedDashboards = [
+  { id: 'd_str_company', folderId: 'f_other', access: { direct: { users: [], groups: [] }, company: 'STTH' } },
+  { id: 'd_str_users', folderId: 'f_other', access: { direct: { users: 'user_oray', groups: [] }, company: [] } },
+]
 
 // A cycle with mod_in assigned inside it: the client meets the assignment
 // before it repeats a folder, so it answers true rather than hanging — the
@@ -121,5 +130,34 @@ describe('the audit\'s client model matches the real client', () => {
     expect(clientViewModel(extraDashboard, principals.mod_in, allFolders)).toBe('ALLOW')
     // mod_out is not on that cycle: the real client would loop
     expect(clientViewModel(extraDashboard, principals.mod_out, allFolders)).toBe('HANG')
+  })
+})
+
+describe('the client model on malformed access fields (review F2)', () => {
+  const service = new FirestoreService()
+  const allFolders = [...folders, ...extraFolders]
+  const strCompany = malformedDashboards[0]! as unknown as Parameters<typeof clientViewModel>[0]
+  const strUsers = malformedDashboards[1]! as unknown as Parameters<typeof clientViewModel>[0]
+
+  it('a string company: the real client allows a matching company by substring, and the model says so', async () => {
+    expect(await service.canAccessDashboard('d_str_company', 'user_stth')).toBe(true)
+    expect(clientViewModel(strCompany, principals.user_stth, allFolders)).toBe('ALLOW')
+  })
+
+  it('a string company: another company is denied by both', async () => {
+    expect(await service.canAccessDashboard('d_str_company', 'user_oray')).toBe(false)
+    expect(clientViewModel(strCompany, principals.user_oray, allFolders)).toBe('DENY')
+  })
+
+  it('a string company: a moderator in scope still allowed first, admin always', async () => {
+    expect(await service.canAccessDashboard('d_str_company', 'mod_out')).toBe(true)
+    expect(clientViewModel(strCompany, principals.mod_out, allFolders)).toBe('ALLOW')
+    expect(clientViewModel(strCompany, principals.admin, allFolders)).toBe('ALLOW')
+  })
+
+  it('a shape the model is not pinned against is UNDETERMINED, whatever the client happens to answer', async () => {
+    // The real client matches 'user_oray'.includes('user_oray'): true. The model does not guess.
+    expect(await service.canAccessDashboard('d_str_users', 'user_oray')).toBe(true)
+    expect(clientViewModel(strUsers, principals.user_oray, allFolders)).toBe('UNDETERMINED')
   })
 })

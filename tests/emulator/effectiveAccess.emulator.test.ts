@@ -5,7 +5,7 @@
  * The unit tests run the adapter on a fake. This checks what only real
  * Firestore can: that `select()` really drops the fields it does not name
  * (embed URLs, emails, names), that `select()` with no field still lists a
- * collection, that `reads` matches the documents returned, and that the report
+ * collection, that the read stats match the documents returned, and that the report
  * built from emulator reads equals the one built in memory from the same data.
  *
  * Run: `npm run emulators` in one terminal, then `npm run test:emulator`.
@@ -88,10 +88,14 @@ describe('effective-access audit on the Firestore emulator', () => {
     expect(gs).toEqual([{ id: 'g_fin', data: {} }])
   })
 
-  it('reads counts one per document returned', async () => {
+  it('read stats count the documents returned and one estimated read per empty query', async () => {
     const source = firestoreSource(db)
     for (const name of ['users', 'groups', 'folders', 'dashboards'] as const) await source.readCollection(name)
-    expect(source.reads).toBe(PRINCIPAL_IDS.length + 1 + folders.length + dashboards.length)
+    const docs = PRINCIPAL_IDS.length + 1 + folders.length + dashboards.length
+    expect(source.stats).toMatchObject({ queries: 4, documentsReturned: docs, estimatedBilledReads: docs })
+    const empty = firestoreSource(getFirestore(app, `${databaseId}-empty`))
+    await empty.readCollection('groups')
+    expect(empty.stats).toMatchObject({ queries: 1, documentsReturned: 0, estimatedBilledReads: 1 })
   })
 
   it('the report from emulator reads equals the one built in memory from the same data', async () => {

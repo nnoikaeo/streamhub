@@ -3,25 +3,30 @@
  * (P0-1 PR-0c, Technical Design v2 § 7.1).
  *
  * Input: the four collections as read by readOnlySource.ts (projected fields
- * only). Output: a report of counts. No email, uid, name or URL is in it; a
- * dashboard or folder is a label (D01, F01) unless the caller asks for ids.
+ * only). Output: a report of counts. No email, uid, name, URL or free-text
+ * field value is in it; a dashboard or folder is a label (D01, F01) unless
+ * the caller asks for ids, and a dashboard type outside the known list is
+ * reported as `unknown`.
  *
- * Every access answer comes from `checkDashboardAccess` in
- * shared/utils/dashboardAccess.ts — the server's view decision — per dashboard
- * and per user. The admin management listing (`filterAccessibleDashboards`) is
- * never used to count: it lists dashboards a revoked admin cannot open.
+ * **Decisions are the server's, on the data as stored.** Each record goes to
+ * `checkDashboardAccess` (shared/utils/dashboardAccess.ts) exactly as
+ * POST /api/embed/request hands it over — the raw Firestore fields, nothing
+ * normalised — so a malformed field gives the answer the server would give
+ * (a string `assignedModerators` matches by substring, a truthy
+ * `inheritPermissions` inherits). Such records are listed under
+ * `malformed`, and the cells decided on them are counted, so a reader can
+ * tell the server's quirk from the intended policy. A check that throws is
+ * UNDETERMINED: never allow, never deny.
  *
- * Who counts as able to open a dashboard today mirrors POST /api/embed/request:
- * the profile exists, `isActive === true`, and the view decision allows. That
- * route does not read `isArchived` (C3, fixed in PR-1a), so archived
- * dashboards are reported on their own rather than dropped. Users whose
- * status is false or missing are counted apart: they hold a grant the server
- * does not honour today.
+ * Viewers are the server's view decision for users whose `isActive === true`.
+ * The route itself refuses on `!user.isActive`, so a non-boolean truthy value
+ * also gets in today: those users are counted apart, as the server's answer
+ * for a status that is malformed. Disabled and status-less users are counted
+ * apart too. Every user lands in exactly one bucket per dashboard.
  *
- * Where the data cannot be decided — a role that is not admin/moderator/user,
- * a malformed field that makes the check throw — the cell is UNDETERMINED and
- * counted as an anomaly, never as allow or deny. A folder cycle is a decision
- * (FOLDER_CYCLE, approved 2026-12-23) but is also reported as bad data.
+ * The admin management listing (`filterAccessibleDashboards`) is never used
+ * to count. Archived dashboards are reported, not dropped: the route does not
+ * read `isArchived` yet (C3, PR-1a).
  *
  * StreamHub policy only: who can reach a Looker report or a Google Sheet by
  * its own URL is set on Google's side and is not measured here.
@@ -29,19 +34,21 @@
 
 import {
   checkDashboardAccess,
+  getInheritingAncestors,
   walkFolderChain,
+  type AccessAllowCode,
+  type AccessDashboard,
   type AccessDecision,
   type AccessDenyCode,
-  type AccessAllowCode,
   type AccessFolder,
   type AccessUser,
 } from '../../shared/utils/dashboardAccess'
-import { isExpired } from '../../shared/utils/dates'
+import { isExpired, toDate } from '../../shared/utils/dates'
 import { clientViewModel, type ClientAnswer } from './clientModel'
 import type { RawDoc } from './readOnlySource'
-import type { AccessControl, AccessRestrictions, User } from '../../app/types/dashboard'
+import type { DashboardType, User } from '../../app/types/dashboard'
 
-// ─── Input normalisation ─────────────────────────────────────────────────
+// ─── Shapes ──────────────────────────────────────────────────────────────
 
 export interface AuditSnapshot {
   users: RawDoc[]
@@ -52,97 +59,81 @@ export interface AuditSnapshot {
 
 type Role = User['role']
 const ROLES: readonly Role[] = ['admin', 'moderator', 'user']
-type Status = 'active' | 'disabled' | 'unknown'
+/** The roles a report row can carry; `otherRole` = stored role is none of the three (the server treats it as a user) */
+export type RoleBucket = Role | 'otherRole'
+const ROLE_BUCKETS: readonly RoleBucket[] = ['admin', 'moderator', 'user', 'otherRole']
 
-interface AuditUser {
-  access: AccessUser
-  role: Role | null
-  status: Status
-  /** Why the access check cannot be run for this user, if it cannot */
-  invalid: string | null
-}
+const DASHBOARD_TYPES: readonly DashboardType[] = ['looker', 'sheet']
 
-interface AuditDashboard {
-  id: string
-  label: string
-  type: string
-  archived: boolean
-  folderId: string
-  access?: AccessControl
-  restrictions?: AccessRestrictions
-  /** folderId missing or not a string */
-  noFolderField: boolean
-}
-
-interface AuditFolder extends AccessFolder {
-  label: string
-  isActive: unknown
-}
+/**
+ * `active` (=== true) · `disabled` (=== false) · `missing` (no field) ·
+ * `malformedTruthy` / `malformedFalsy` — any other value, split by what the
+ * route's `!user.isActive` does with it.
+ */
+export type StatusBucket = 'active' | 'disabled' | 'missing' | 'malformedTruthy' | 'malformedFalsy'
+type InactiveBucket = Exclude<StatusBucket, 'active'>
 
 const isStringArray = (v: unknown): v is string[] => Array.isArray(v) && v.every(x => typeof x === 'string')
 const asObject = (v: unknown): Record<string, unknown> | undefined =>
   typeof v === 'object' && v !== null && !Array.isArray(v) ? v as Record<string, unknown> : undefined
 
-function toUser(doc: RawDoc): AuditUser {
-  const d = doc.data
-  const role = ROLES.includes(d.role as Role) ? d.role as Role : null
-  const status: Status = d.isActive === true ? 'active' : d.isActive === false ? 'disabled' : 'unknown'
-  let invalid: string | null = null
-  if (!role) invalid = 'role'
-  else if (d.groups !== undefined && !isStringArray(d.groups)) invalid = 'groups'
-  else if (d.company !== undefined && typeof d.company !== 'string') invalid = 'company'
-  return {
-    access: {
-      uid: doc.id,
-      role: role ?? 'user',
-      company: typeof d.company === 'string' ? d.company : '',
-      groups: isStringArray(d.groups) ? d.groups : [],
-    },
-    role,
-    status,
-    invalid,
-  }
+interface AuditUser {
+  /** What the server passes to the check: the stored fields plus uid */
+  raw: AccessUser
+  role: RoleBucket
+  status: StatusBucket
+  malformed: boolean
 }
 
-const pad = (n: number, width: number) => String(n).padStart(width, '0')
+interface AuditDashboard {
+  id: string
+  label: string
+  raw: AccessDashboard & Record<string, unknown>
+  type: DashboardType | 'unknown'
+  /** Truthy isArchived, as the client's lists read it */
+  archived: boolean
+  malformed: boolean
+}
 
-function labelled<T extends { id: string }>(docs: T[], prefix: string): Array<T & { label: string }> {
-  const width = Math.max(2, String(docs.length).length)
-  return [...docs].sort((a, b) => a.id.localeCompare(b.id)).map((d, i) => ({ ...d, label: `${prefix}${pad(i + 1, width)}` }))
+interface AuditFolder {
+  id: string
+  label: string
+  raw: AccessFolder & Record<string, unknown>
+  malformed: boolean
 }
 
 // ─── Report shape ────────────────────────────────────────────────────────
 
-type StatusCounts = Record<Status, number>
-type ViewCode = AccessAllowCode | AccessDenyCode
+export interface Outcome { allowed: number, denied: number, undetermined: number }
+export type ViewerStatus = 'HAS_VIEWERS' | 'NO_VIEWERS' | 'UNDETERMINED'
 
 export interface DashboardAccessRow {
   label: string
   id?: string
-  type: string
+  type: DashboardType | 'unknown'
   archived: boolean
-  /** Active users the view decision allows — who can open it today */
-  viewers: { admin: number, moderator: number, user: number, total: number }
-  /** The same active viewers by the code that let them in (each user once) */
+  /** Active (=== true) users the view decision allows — who can open it today */
+  viewers: Record<RoleBucket, number> & { total: number }
+  /** The same viewers by the code that let them in (each user once) */
   viewersBy: Partial<Record<AccessAllowCode, number>>
   /** Active users refused, by code */
   deniedBy: Partial<Record<AccessDenyCode, number>>
-  /** Allowed by the view decision but not active — not honoured by the server today */
-  grantedButDisabled: number
-  grantedButStatusUnknown: number
+  /** Active users whose check threw — neither allowed nor denied */
   undetermined: number
+  /** Users that are not active, by status, with what the view decision says */
+  notActive: Record<InactiveBucket, Outcome>
+  /** Active-user cells decided on a record listed under `malformed` */
+  decidedOnMalformedData: number
+  viewerStatus: { nonAdmin: ViewerStatus, roleUser: ViewerStatus }
   grants: {
-    public: boolean
-    directUsers: number
-    directGroups: number
-    companies: number
-    /** Inheriting ancestor folders (inheritPermissions + access) above it */
+    /** null: the dashboard's access field is malformed, so its own grants cannot be counted */
+    own: { public: boolean, directUsers: number, directGroups: number, companies: number } | null
+    /** Ancestor folders the server inherits from (inheritPermissions truthy + access) */
     inheritingFolders: number
   }
   restrictions: {
     revoked: number
-    expiryPast: number
-    expiryFuture: number
+    expiry: { past: number, future: number, invalid: number }
     /** Inheriting ancestors that carry a revoke or an expiry */
     restrictingFolders: number
   }
@@ -158,7 +149,7 @@ export interface FolderIntegrity {
   selfParent: string[]
   onCycle: string[]
   /** Folders whose walk up meets a cycle without being on it */
-  aboveCycle: number
+  belowCycle: number
   missingParent: string[]
   depth: { max: number | null, histogram: Record<string, number>, undetermined: number }
   subtrees: Array<{ root: string, folders: number, dashboards: number, height: number }>
@@ -167,28 +158,39 @@ export interface FolderIntegrity {
   moderators: {
     assignments: number
     missingUser: number
-    notModeratorRole: Partial<Record<Role | 'invalid', number>>
+    notModeratorRole: Partial<Record<RoleBucket, number>>
     notActive: number
-    /** Also assigned on an ancestor — harmless, but a sign of drift */
+    /** Also assigned on a real ancestor — harmless, but a sign of drift */
     redundant: number
+    /** On a cycle: there is no ancestor chain to compare against */
+    redundancyUndetermined: number
+    /** Folders whose assignedModerators is not a list: assignments not counted */
+    unreadableFolders: number
   }
 }
 
-export type CompareCell = 'ALLOW/ALLOW' | 'DENY/DENY' | 'ALLOW/DENY' | 'DENY/ALLOW' | 'HANG'
+export type CompareCell = 'ALLOW/ALLOW' | 'DENY/DENY' | 'ALLOW/DENY' | 'DENY/ALLOW' | 'HANG' | 'UNDETERMINED'
 
 export interface AccessReport {
   inventory: {
-    dashboards: { total: number, active: number, archived: number, byType: Record<string, number> }
+    dashboards: { total: number, active: number, archived: number, byType: Partial<Record<DashboardType | 'unknown', number>> }
     folders: number
     groups: number
-    users: Record<Role | 'invalidRole', StatusCounts>
+    users: Record<RoleBucket, Record<StatusBucket, number>>
   }
   dashboards: DashboardAccessRow[]
-  perUser: Record<Role, Distribution>
+  /**
+   * Non-archived dashboards each active user can open. A user with any
+   * undetermined cell is left out of the distribution and counted as
+   * `incomplete` — never as a user who can open nothing.
+   */
+  perUser: Record<RoleBucket, Distribution & { incomplete: number }>
   highlights: {
     effectiveWithoutOwnGrant: Array<{ label: string, via: Partial<Record<AccessAllowCode, number>> }>
-    noRoleUserViewer: string[]
     noNonAdminViewer: string[]
+    nonAdminViewerUndetermined: string[]
+    noRoleUserViewer: string[]
+    roleUserViewerUndetermined: string[]
     revokedAdminCells: number
     folderCycleCells: number
   }
@@ -196,41 +198,80 @@ export interface AccessReport {
   /** Client first, server second: "ALLOW/DENY" = the client allows, the server denies */
   clientVsServer: {
     scope: string
+    /** active users × non-archived dashboards — the cells below always sum to this */
+    expectedCells: number
     cells: Record<CompareCell, number>
-    mismatchByServerCode: Partial<Record<`${'ALLOW/DENY' | 'DENY/ALLOW'}:${ViewCode}`, number>>
+    mismatchByServerCode: Partial<Record<`${'ALLOW/DENY' | 'DENY/ALLOW'}:${AccessAllowCode | AccessDenyCode}`, number>>
   }
   anomalies: {
-    usersUndecidable: Partial<Record<string, number>>
+    /** Records with a field of the wrong type, by collection and field */
+    malformed: {
+      users: Partial<Record<'role' | 'groups' | 'company' | 'isActive', number>>
+      dashboards: Partial<Record<'type' | 'folderId' | 'isArchived' | 'access' | 'restrictions' | 'expiry', number>>
+      folders: Partial<Record<'parentId' | 'assignedModerators' | 'inheritPermissions' | 'isActive' | 'access' | 'restrictions' | 'expiry', number>>
+    }
+    /** Cells (any user status) where the server check threw */
     decisionThrew: number
-    /**
-     * Dashboards or folders whose grant or restriction lists are not lists of
-     * strings. The server reads them as they are — a string `users` field
-     * matches by substring — so their counts above are what the server does,
-     * not what was meant.
-     */
-    malformedAccessFields: { dashboards: number, folders: number }
     grantsToMissingUsers: number
     grantsToMissingGroups: number
     userGroupsMissing: number
   }
 }
 
-// ─── Analysis ────────────────────────────────────────────────────────────
+// ─── Field checks ────────────────────────────────────────────────────────
 
-/** Whether every grant and restriction list that is present is a string list. */
-function wellFormed(access: unknown, restrictions: unknown): boolean {
+const count = <K extends string>(rec: Partial<Record<K, number>>, k: K, n = 1) => { rec[k] = (rec[k] ?? 0) + n }
+
+/** Whether present grant and restriction lists are string lists (expiry checked apart). */
+function accessWellFormed(access: unknown): boolean {
+  if (access === undefined || access === null) return true
   const a = asObject(access)
-  const r = asObject(restrictions)
-  const direct = asObject(a?.direct)
-  if (access !== undefined && !a) return false
-  if (restrictions !== undefined && !r) return false
-  if (a?.direct !== undefined && !direct) return false
-  const lists = [direct?.users, direct?.groups, a?.company, r?.revoke]
-  if (lists.some(l => l !== undefined && !isStringArray(l))) return false
-  return r?.expiry === undefined || asObject(r.expiry) !== undefined
+  if (!a) return false
+  if (a.public !== undefined && typeof a.public !== 'boolean') return false
+  if (a.direct !== undefined) {
+    const d = asObject(a.direct)
+    if (!d) return false
+    if (d.users !== undefined && !isStringArray(d.users)) return false
+    if (d.groups !== undefined && !isStringArray(d.groups)) return false
+  }
+  return a.company === undefined || isStringArray(a.company)
 }
 
-const count = <K extends string>(rec: Partial<Record<K, number>>, k: K) => { rec[k] = (rec[k] ?? 0) + 1 }
+function restrictionsWellFormed(restrictions: unknown): boolean {
+  if (restrictions === undefined || restrictions === null) return true
+  const r = asObject(restrictions)
+  if (!r) return false
+  if (r.revoke !== undefined && !isStringArray(r.revoke)) return false
+  return r.expiry === undefined || asObject(r.expiry) !== undefined
+}
+
+/** Classify each expiry value: no value, unreadable, past, still to come. */
+function expiryCounts(restrictions: unknown): { past: number, future: number, invalid: number } {
+  const out = { past: 0, future: 0, invalid: 0 }
+  const expiry = asObject(asObject(restrictions)?.expiry)
+  for (const v of Object.values(expiry ?? {})) {
+    if (v === undefined || v === null) continue
+    if (!toDate(v)) out.invalid++
+    else if (isExpired(v)) out.past++
+    else out.future++
+  }
+  return out
+}
+
+function statusOf(value: unknown): StatusBucket {
+  if (value === true) return 'active'
+  if (value === false) return 'disabled'
+  if (value === undefined || value === null) return 'missing'
+  return value ? 'malformedTruthy' : 'malformedFalsy'
+}
+
+// ─── Analysis ────────────────────────────────────────────────────────────
+
+const pad = (n: number, width: number) => String(n).padStart(width, '0')
+function labelled(docs: RawDoc[], prefix: string): Array<RawDoc & { label: string }> {
+  const width = Math.max(2, String(docs.length).length)
+  return [...docs].sort((a, b) => a.id.localeCompare(b.id)).map((d, i) => ({ ...d, label: `${prefix}${pad(i + 1, width)}` }))
+}
 
 function distribution(values: number[]): Distribution {
   if (!values.length) return { users: 0, zero: 0, min: 0, median: 0, max: 0 }
@@ -240,168 +281,233 @@ function distribution(values: number[]): Distribution {
   return { users: s.length, zero: s.filter(v => v === 0).length, min: s[0]!, median, max: s[s.length - 1]! }
 }
 
-function decide(d: AuditDashboard, u: AuditUser, folders: readonly AuditFolder[]): AccessDecision | 'THREW' {
+function decide(d: AuditDashboard, u: AuditUser, folders: readonly AccessFolder[]): AccessDecision | 'THREW' {
   try {
-    return checkDashboardAccess(d, u.access, folders)
+    return checkDashboardAccess(d.raw, u.raw, folders)
   } catch {
     return 'THREW'
   }
 }
 
 export function analyzeEffectiveAccess(snapshot: AuditSnapshot, opts: { showIds?: boolean } = {}): AccessReport {
-  const users = snapshot.users.map(toUser)
+  const malformed: AccessReport['anomalies']['malformed'] = { users: {}, dashboards: {}, folders: {} }
+  const anomalies: AccessReport['anomalies'] = { malformed, decisionThrew: 0, grantsToMissingUsers: 0, grantsToMissingGroups: 0, userGroupsMissing: 0 }
   const groupIds = new Set(snapshot.groups.map(g => g.id))
   const userIds = new Set(snapshot.users.map(u => u.id))
-  const byUid = new Map(users.map(u => [u.access.uid, u]))
 
-const anomalies: AccessReport['anomalies'] = { usersUndecidable: {}, decisionThrew: 0, malformedAccessFields: { dashboards: 0, folders: 0 }, grantsToMissingUsers: 0, grantsToMissingGroups: 0, userGroupsMissing: 0 }
-  const folders: AuditFolder[] = labelled(snapshot.folders, 'F').map(f => ({
-    id: f.id,
-    label: f.label,
-    parentId: typeof f.data.parentId === 'string' && f.data.parentId ? f.data.parentId : null,
-    assignedModerators: isStringArray(f.data.assignedModerators) ? f.data.assignedModerators : undefined,
-    inheritPermissions: f.data.inheritPermissions === true,
-    access: asObject(f.data.access) as AccessControl | undefined,
-    restrictions: asObject(f.data.restrictions) as AccessRestrictions | undefined,
-    isActive: f.data.isActive,
-  }))
+  // Users — passed to the check as stored, flagged where a field is malformed
+  const users: AuditUser[] = snapshot.users.map(doc => {
+    const d = doc.data
+    const bad: Array<keyof typeof malformed.users> = []
+    if (!ROLES.includes(d.role as Role)) bad.push('role')
+    if (d.groups !== undefined && !isStringArray(d.groups)) bad.push('groups')
+    if (d.company !== undefined && typeof d.company !== 'string') bad.push('company')
+    const status = statusOf(d.isActive)
+    if (status === 'malformedTruthy' || status === 'malformedFalsy') bad.push('isActive')
+    for (const f of bad) count(malformed.users, f)
+    if (isStringArray(d.groups)) for (const g of d.groups) if (!groupIds.has(g)) anomalies.userGroupsMissing++
+    return {
+      raw: { ...d, uid: doc.id } as unknown as AccessUser,
+      role: ROLES.includes(d.role as Role) ? d.role as Role : 'otherRole',
+      status,
+      malformed: bad.length > 0,
+    }
+  })
+  const byUid = new Map(snapshot.users.map((doc, i) => [doc.id, users[i]!]))
+
+  // Folders — same: raw to the check, flagged where malformed
+  const folders: AuditFolder[] = labelled(snapshot.folders, 'F').map(doc => {
+    const d = doc.data
+    const bad: Array<keyof typeof malformed.folders> = []
+    if (d.parentId !== undefined && d.parentId !== null && typeof d.parentId !== 'string') bad.push('parentId')
+    if (d.assignedModerators !== undefined && !isStringArray(d.assignedModerators)) bad.push('assignedModerators')
+    if (d.inheritPermissions !== undefined && typeof d.inheritPermissions !== 'boolean') bad.push('inheritPermissions')
+    if (d.isActive !== undefined && typeof d.isActive !== 'boolean') bad.push('isActive')
+    if (!accessWellFormed(d.access)) bad.push('access')
+    if (!restrictionsWellFormed(d.restrictions)) bad.push('restrictions')
+    if (expiryCounts(d.restrictions).invalid) bad.push('expiry')
+    for (const f of bad) count(malformed.folders, f)
+    return { id: doc.id, label: doc.label, raw: { ...d, id: doc.id } as AccessFolder & Record<string, unknown>, malformed: bad.length > 0 }
+  })
+  const rawFolders = folders.map(f => f.raw)
   const folderById = new Map(folders.map(f => [f.id, f]))
-  for (const f of snapshot.folders) if (!wellFormed(f.data.access, f.data.restrictions)) anomalies.malformedAccessFields.folders++
-  const name = (f: { id: string, label: string }) => opts.showIds ? f.id : f.label
+  const name = (x: { id: string, label: string }) => opts.showIds ? x.id : x.label
 
-  for (const d of snapshot.dashboards) if (!wellFormed(d.data.access, d.data.restrictions)) anomalies.malformedAccessFields.dashboards++
-  const dashboards: AuditDashboard[] = labelled(snapshot.dashboards, 'D').map(d => ({
-    id: d.id,
-    label: d.label,
-    type: typeof d.data.type === 'string' ? d.data.type : '(none)',
-    archived: d.data.isArchived === true,
-    folderId: typeof d.data.folderId === 'string' ? d.data.folderId : '',
-    access: asObject(d.data.access) as AccessControl | undefined,
-    restrictions: asObject(d.data.restrictions) as AccessRestrictions | undefined,
-    noFolderField: typeof d.data.folderId !== 'string' || !d.data.folderId,
-  }))
+  // Dashboards
+  const dashboards: AuditDashboard[] = labelled(snapshot.dashboards, 'D').map(doc => {
+    const d = doc.data
+    const bad: Array<keyof typeof malformed.dashboards> = []
+    const type = DASHBOARD_TYPES.includes(d.type as DashboardType) ? d.type as DashboardType : 'unknown'
+    if (type === 'unknown') bad.push('type')
+    if (typeof d.folderId !== 'string' || !d.folderId) bad.push('folderId')
+    if (d.isArchived !== undefined && typeof d.isArchived !== 'boolean') bad.push('isArchived')
+    if (!accessWellFormed(d.access)) bad.push('access')
+    if (!restrictionsWellFormed(d.restrictions)) bad.push('restrictions')
+    if (expiryCounts(d.restrictions).invalid) bad.push('expiry')
+    for (const f of bad) count(malformed.dashboards, f)
+    return {
+      id: doc.id,
+      label: doc.label,
+      raw: { ...d, id: doc.id } as unknown as AccessDashboard & Record<string, unknown>,
+      type,
+      archived: Boolean(d.isArchived),
+      malformed: bad.length > 0,
+    }
+  })
 
   // Inventory
-  const emptyStatus = (): StatusCounts => ({ active: 0, disabled: 0, unknown: 0 })
-  const usersInv: AccessReport['inventory']['users'] = { admin: emptyStatus(), moderator: emptyStatus(), user: emptyStatus(), invalidRole: emptyStatus() }
-  for (const u of users) usersInv[u.role ?? 'invalidRole'][u.status]++
-  const byType: Record<string, number> = {}
-  for (const d of dashboards) byType[d.type] = (byType[d.type] ?? 0) + 1
+  const statusCounts = (): Record<StatusBucket, number> => ({ active: 0, disabled: 0, missing: 0, malformedTruthy: 0, malformedFalsy: 0 })
+  const usersInv = Object.fromEntries(ROLE_BUCKETS.map(r => [r, statusCounts()])) as AccessReport['inventory']['users']
+  for (const u of users) usersInv[u.role][u.status]++
+  const byType: AccessReport['inventory']['dashboards']['byType'] = {}
+  for (const d of dashboards) count(byType, d.type)
 
-    for (const u of users) {
-    if (u.invalid) count(anomalies.usersUndecidable, u.invalid)
-    for (const g of u.access.groups) if (!groupIds.has(g)) anomalies.userGroupsMissing++
-  }
-  const decidable = users.filter(u => !u.invalid)
-
-  // Per dashboard
-  const perUserCount = new Map<AuditUser, number>()
-  for (const u of decidable) if (u.status === 'active') perUserCount.set(u, 0)
-  const compare: Record<CompareCell, number> = { 'ALLOW/ALLOW': 0, 'DENY/DENY': 0, 'ALLOW/DENY': 0, 'DENY/ALLOW': 0, 'HANG': 0 }
+  const active = users.filter(u => u.status === 'active')
+  const nonArchived = dashboards.filter(d => !d.archived)
+  const perUserCount = new Map<AuditUser, number>(active.map(u => [u, 0]))
+  const incompleteUsers = new Set<AuditUser>()
+  const compare: Record<CompareCell, number> = { 'ALLOW/ALLOW': 0, 'DENY/DENY': 0, 'ALLOW/DENY': 0, 'DENY/ALLOW': 0, 'HANG': 0, 'UNDETERMINED': 0 }
   const mismatch: AccessReport['clientVsServer']['mismatchByServerCode'] = {}
-  const highlights: AccessReport['highlights'] = { effectiveWithoutOwnGrant: [], noRoleUserViewer: [], noNonAdminViewer: [], revokedAdminCells: 0, folderCycleCells: 0 }
+  const highlights: AccessReport['highlights'] = {
+    effectiveWithoutOwnGrant: [], noNonAdminViewer: [], nonAdminViewerUndetermined: [],
+    noRoleUserViewer: [], roleUserViewerUndetermined: [], revokedAdminCells: 0, folderCycleCells: 0,
+  }
 
   const rows: DashboardAccessRow[] = dashboards.map(d => {
-    const walk = walkFolderChain(d.folderId, folders)
-    const ancestors = walk.chain.filter(f => f.inheritPermissions && f.access)
-    const folderState: DashboardAccessRow['folder'] = d.noFolderField
-      ? 'none'
-      : !folderById.has(d.folderId) ? 'missing'
+    const folderId = typeof d.raw.folderId === 'string' ? d.raw.folderId : ''
+    const walk = walkFolderChain(folderId, rawFolders)
+    const ancestors = getInheritingAncestors(folderId, rawFolders)
+    const folderState: DashboardAccessRow['folder'] = !folderId ? 'none'
+      : !folderById.has(folderId) ? 'missing'
       : walk.end === 'cycle' ? 'cycle'
       : walk.end === 'missing' ? 'missing-ancestor'
       : 'ok'
+    const chainMalformed = walk.chain.some(f => folderById.get(f.id)?.malformed)
 
-    const own = d.access
-    const directUsers = isStringArray(own?.direct?.users) ? own.direct.users : []
-    const directGroups = isStringArray(own?.direct?.groups) ? own.direct.groups : []
-    const companies = isStringArray(own?.company) ? own.company : []
-    for (const uid of directUsers) if (!userIds.has(uid)) anomalies.grantsToMissingUsers++
-    for (const g of directGroups) if (!groupIds.has(g)) anomalies.grantsToMissingGroups++
-    const expiry = asObject(d.restrictions?.expiry) ?? {}
-    const expiryValues = Object.values(expiry)
+    // Own grants, counted only when the field is well formed
+    let own: DashboardAccessRow['grants']['own'] = null
+    if (accessWellFormed(d.raw.access)) {
+      const a = asObject(d.raw.access)
+      const dir = asObject(a?.direct)
+      const usersList = (dir?.users as string[] | undefined) ?? []
+      const groupsList = (dir?.groups as string[] | undefined) ?? []
+      own = { public: a?.public === true, directUsers: usersList.length, directGroups: groupsList.length, companies: ((a?.company as string[] | undefined) ?? []).length }
+      for (const uid of usersList) if (!userIds.has(uid)) anomalies.grantsToMissingUsers++
+      for (const g of groupsList) if (!groupIds.has(g)) anomalies.grantsToMissingGroups++
+    }
+    const revoke = asObject(d.raw.restrictions)?.revoke
 
+    const outcome = (): Outcome => ({ allowed: 0, denied: 0, undetermined: 0 })
     const row: DashboardAccessRow = {
       label: d.label,
       ...(opts.showIds ? { id: d.id } : {}),
       type: d.type,
       archived: d.archived,
-      viewers: { admin: 0, moderator: 0, user: 0, total: 0 },
+      viewers: { admin: 0, moderator: 0, user: 0, otherRole: 0, total: 0 },
       viewersBy: {},
       deniedBy: {},
-      grantedButDisabled: 0,
-      grantedButStatusUnknown: 0,
       undetermined: 0,
-      grants: {
-        public: own?.public === true,
-        directUsers: directUsers.length,
-        directGroups: directGroups.length,
-        companies: companies.length,
-        inheritingFolders: ancestors.length,
-      },
+      notActive: { disabled: outcome(), missing: outcome(), malformedTruthy: outcome(), malformedFalsy: outcome() },
+      decidedOnMalformedData: 0,
+      viewerStatus: { nonAdmin: 'NO_VIEWERS', roleUser: 'NO_VIEWERS' },
+      grants: { own, inheritingFolders: ancestors.length },
       restrictions: {
-        revoked: isStringArray(d.restrictions?.revoke) ? d.restrictions.revoke.length : 0,
-        expiryPast: expiryValues.filter(v => isExpired(v)).length,
-        expiryFuture: expiryValues.filter(v => !isExpired(v) && v !== null && v !== undefined).length,
-        restrictingFolders: ancestors.filter(f => (f.restrictions?.revoke?.length ?? 0) > 0 || Object.keys(asObject(f.restrictions?.expiry) ?? {}).length > 0).length,
+        revoked: isStringArray(revoke) ? revoke.length : 0,
+        expiry: expiryCounts(d.raw.restrictions),
+        restrictingFolders: ancestors.filter(f => {
+          const r = asObject(f.restrictions)
+          return (Array.isArray(r?.revoke) && r.revoke.length > 0) || Object.keys(asObject(r?.expiry) ?? {}).length > 0
+        }).length,
       },
       folder: folderState,
     }
+    const undeterminedRoles = new Set<RoleBucket>()
 
     for (const u of users) {
-      if (u.invalid) { row.undetermined++; continue }
-      const decision = decide(d, u, folders)
-      if (decision === 'THREW') { row.undetermined++; anomalies.decisionThrew++; continue }
+      const decision = decide(d, u, rawFolders)
+      if (decision === 'THREW') anomalies.decisionThrew++
 
-      if (decision.allowed) {
-        if (u.status === 'disabled') { row.grantedButDisabled++; continue }
-        if (u.status === 'unknown') { row.grantedButStatusUnknown++; continue }
-        row.viewers[u.role!]++
-        row.viewers.total++
-        count(row.viewersBy, decision.code)
-        if (!d.archived) perUserCount.set(u, (perUserCount.get(u) ?? 0) + 1)
-      } else if (u.status === 'active') {
-        count(row.deniedBy, decision.code)
-        if (decision.code === 'ADMIN_REVOKED') highlights.revokedAdminCells++
-        if (decision.code === 'FOLDER_CYCLE') highlights.folderCycleCells++
+      if (u.status !== 'active') {
+        const o = row.notActive[u.status]
+        if (decision === 'THREW') o.undetermined++
+        else if (decision.allowed) o.allowed++
+        else o.denied++
+        continue
       }
 
-      // Client vs server, active users on dashboards the client lists
-      if (u.status === 'active' && !d.archived) {
+      // Active user
+      if (decision === 'THREW') {
+        row.undetermined++
+        undeterminedRoles.add(u.role)
+        if (!d.archived) incompleteUsers.add(u)
+      } else {
+        if (u.malformed || d.malformed || chainMalformed) row.decidedOnMalformedData++
+        if (decision.allowed) {
+          row.viewers[u.role]++
+          row.viewers.total++
+          count(row.viewersBy, decision.code)
+          if (!d.archived) perUserCount.set(u, (perUserCount.get(u) ?? 0) + 1)
+        } else {
+          count(row.deniedBy, decision.code)
+          if (decision.code === 'ADMIN_REVOKED') highlights.revokedAdminCells++
+          if (decision.code === 'FOLDER_CYCLE') highlights.folderCycleCells++
+        }
+      }
+
+      // Client vs server: every active user × non-archived dashboard lands in one cell
+      if (!d.archived) {
         let client: ClientAnswer
         try {
-          client = clientViewModel(d, u.access, folders)
+          client = clientViewModel(d.raw, u.raw, rawFolders)
         } catch {
-          continue
+          client = 'UNDETERMINED'
         }
-        const server = decision.allowed ? 'ALLOW' : 'DENY'
-        const cell: CompareCell = client === 'HANG' ? 'HANG' : `${client}/${server}`
-        compare[cell]++
-        if (cell === 'ALLOW/DENY' || cell === 'DENY/ALLOW') count(mismatch, `${cell}:${decision.code}` as const)
+        if (decision === 'THREW' || client === 'UNDETERMINED') {
+          compare.UNDETERMINED++
+        } else if (client === 'HANG') {
+          compare.HANG++
+        } else {
+          const cell = `${client}/${decision.allowed ? 'ALLOW' : 'DENY'}` as const
+          compare[cell]++
+          if (cell === 'ALLOW/DENY' || cell === 'DENY/ALLOW') count(mismatch, `${cell}:${decision.code}` as const)
+        }
       }
     }
 
-    const hasOwnGrant = row.grants.public || row.grants.directUsers + row.grants.directGroups + row.grants.companies > 0
-    const nonAdmin = row.viewers.moderator + row.viewers.user
+    // Viewer status: "none" only when every relevant active cell was decided
+    const nonAdminViewers = row.viewers.moderator + row.viewers.user + row.viewers.otherRole
+    row.viewerStatus = {
+      nonAdmin: nonAdminViewers > 0 ? 'HAS_VIEWERS'
+        : [...undeterminedRoles].some(r => r !== 'admin') ? 'UNDETERMINED' : 'NO_VIEWERS',
+      roleUser: row.viewers.user > 0 ? 'HAS_VIEWERS'
+        : undeterminedRoles.has('user') ? 'UNDETERMINED' : 'NO_VIEWERS',
+    }
+
     if (!d.archived) {
-      if (!hasOwnGrant && nonAdmin > 0) {
+      const hasOwnGrant = own !== null && (own.public || own.directUsers + own.directGroups + own.companies > 0)
+      if (own !== null && !hasOwnGrant && nonAdminViewers > 0) {
         const via: Partial<Record<AccessAllowCode, number>> = {}
         for (const [k, v] of Object.entries(row.viewersBy) as Array<[AccessAllowCode, number]>) if (k !== 'ADMIN') via[k] = v
         highlights.effectiveWithoutOwnGrant.push({ label: name(d), via })
       }
-      if (row.viewers.user === 0) highlights.noRoleUserViewer.push(name(d))
-      if (nonAdmin === 0) highlights.noNonAdminViewer.push(name(d))
+      if (row.viewerStatus.nonAdmin === 'NO_VIEWERS') highlights.noNonAdminViewer.push(name(d))
+      if (row.viewerStatus.nonAdmin === 'UNDETERMINED') highlights.nonAdminViewerUndetermined.push(name(d))
+      if (row.viewerStatus.roleUser === 'NO_VIEWERS') highlights.noRoleUserViewer.push(name(d))
+      if (row.viewerStatus.roleUser === 'UNDETERMINED') highlights.roleUserViewerUndetermined.push(name(d))
     }
     return row
   })
 
-  const perUser = {} as Record<Role, Distribution>
-  for (const role of ROLES) {
-    perUser[role] = distribution([...perUserCount].filter(([u]) => u.role === role).map(([, n]) => n))
+  const perUser = {} as AccessReport['perUser']
+  for (const role of ROLE_BUCKETS) {
+    const ofRole = active.filter(u => u.role === role)
+    const complete = ofRole.filter(u => !incompleteUsers.has(u))
+    perUser[role] = { ...distribution(complete.map(u => perUserCount.get(u) ?? 0)), incomplete: ofRole.length - complete.length }
   }
 
   return {
     inventory: {
-      dashboards: { total: dashboards.length, active: dashboards.filter(d => !d.archived).length, archived: dashboards.filter(d => d.archived).length, byType },
+      dashboards: { total: dashboards.length, active: nonArchived.length, archived: dashboards.length - nonArchived.length, byType },
       folders: folders.length,
       groups: snapshot.groups.length,
       users: usersInv,
@@ -412,6 +518,7 @@ const anomalies: AccessReport['anomalies'] = { usersUndecidable: {}, decisionThr
     folders: folderIntegrity(folders, dashboards, byUid, name),
     clientVsServer: {
       scope: 'active users × non-archived dashboards; client = model of FirestoreService.canAccessDashboard',
+      expectedCells: active.length * nonArchived.length,
       cells: compare,
       mismatchByServerCode: mismatch,
     },
@@ -427,17 +534,24 @@ function folderIntegrity(
   byUid: Map<string, AuditUser>,
   name: (f: { id: string, label: string }) => string,
 ): FolderIntegrity {
+  const raw = folders.map(f => f.raw)
   const byId = new Map(folders.map(f => [f.id, f]))
-  const selfParent = folders.filter(f => f.parentId === f.id)
-  const missingParent = folders.filter(f => f.parentId && !byId.has(f.parentId))
+  const parentOf = (f: AuditFolder) => typeof f.raw.parentId === 'string' && f.raw.parentId ? f.raw.parentId : null
+  const selfParent = folders.filter(f => parentOf(f) === f.id)
+  const missingParent = folders.filter(f => {
+    const p = f.raw.parentId
+    // A parent id of the wrong type names no folder either
+    if (p !== undefined && p !== null && p !== '' && typeof p !== 'string') return true
+    return !!p && !byId.has(p as string)
+  })
 
-  const onCycle: AuditFolder[] = []
-  let aboveCycle = 0
+  const onCycleIds = new Set<string>()
+  let belowCycle = 0
   const histogram: Record<string, number> = {}
   let undetermined = 0
   let maxDepth: number | null = null
   for (const f of folders) {
-    const walk = walkFolderChain(f.id, folders)
+    const walk = walkFolderChain(f.id, raw)
     if (walk.end === 'root') {
       const depth = walk.chain.length
       histogram[depth] = (histogram[depth] ?? 0) + 1
@@ -448,24 +562,24 @@ function folderIntegrity(
     }
     if (walk.end === 'cycle') {
       // On the cycle if walking up from its parent comes back to it
-      const fromParent = walkFolderChain(f.parentId, folders)
-      if (fromParent.chain.some(x => x.id === f.id)) onCycle.push(f)
-      else aboveCycle++
+      if (walkFolderChain(parentOf(f), raw).chain.some(x => x.id === f.id)) onCycleIds.add(f.id)
+      else belowCycle++
     }
   }
 
-  // Subtrees from each root, guarded against cycles by a visited set
+  // Subtrees from each root, guarded by a visited set
   const children = new Map<string, AuditFolder[]>()
   for (const f of folders) {
-    if (!f.parentId || f.parentId === f.id) continue
-    const list = children.get(f.parentId) ?? []
-    list.push(f)
-    children.set(f.parentId, list)
+    const p = parentOf(f)
+    if (!p || p === f.id) continue
+    children.set(p, [...(children.get(p) ?? []), f])
   }
   const dashCount = new Map<string, number>()
-  for (const d of dashboards) if (d.folderId) dashCount.set(d.folderId, (dashCount.get(d.folderId) ?? 0) + 1)
-
-  const roots = folders.filter(f => !f.parentId)
+  for (const d of dashboards) {
+    const fid = d.raw.folderId
+    if (typeof fid === 'string' && fid) dashCount.set(fid, (dashCount.get(fid) ?? 0) + 1)
+  }
+  const roots = folders.filter(f => f.raw.parentId === undefined || f.raw.parentId === null || f.raw.parentId === '')
   const subtrees = roots.map(root => {
     let size = 0
     let dashes = 0
@@ -485,31 +599,39 @@ function folderIntegrity(
   }).sort((a, b) => b.height - a.height || b.folders - a.folders)
 
   // Moderator assignments
-  const moderators: FolderIntegrity['moderators'] = { assignments: 0, missingUser: 0, notModeratorRole: {}, notActive: 0, redundant: 0 }
+  const moderators: FolderIntegrity['moderators'] = {
+    assignments: 0, missingUser: 0, notModeratorRole: {}, notActive: 0, redundant: 0, redundancyUndetermined: 0, unreadableFolders: 0,
+  }
   for (const f of folders) {
-    const above = walkFolderChain(f.parentId, folders).chain
-    for (const uid of f.assignedModerators ?? []) {
+    const assigned = f.raw.assignedModerators
+    if (assigned === undefined) continue
+    if (!isStringArray(assigned)) { moderators.unreadableFolders++; continue }
+    const onCycle = onCycleIds.has(f.id)
+    // Real ancestors only: a folder is never its own ancestor
+    const above = onCycle ? [] : walkFolderChain(parentOf(f), raw).chain.filter(a => a.id !== f.id)
+    for (const uid of assigned) {
       moderators.assignments++
       const u = byUid.get(uid)
       if (!u) { moderators.missingUser++; continue }
-      if (u.role !== 'moderator') count(moderators.notModeratorRole, u.role ?? 'invalid')
+      if (u.role !== 'moderator') count(moderators.notModeratorRole, u.role)
       if (u.status !== 'active') moderators.notActive++
-      if (above.some(a => a.assignedModerators?.includes(uid))) moderators.redundant++
+      if (onCycle) moderators.redundancyUndetermined++
+      else if (above.some(a => isStringArray(a.assignedModerators) && a.assignedModerators.includes(uid))) moderators.redundant++
     }
   }
 
   return {
     total: folders.length,
-    inactive: folders.filter(f => f.isActive === false).length,
+    inactive: folders.filter(f => f.raw.isActive === false).length,
     roots: roots.length,
     selfParent: selfParent.map(name),
-    onCycle: onCycle.map(name),
-    aboveCycle,
+    onCycle: folders.filter(f => onCycleIds.has(f.id)).map(name),
+    belowCycle,
     missingParent: missingParent.map(name),
     depth: { max: maxDepth, histogram, undetermined },
     subtrees,
-    dashboardsWithoutFolder: dashboards.filter(d => d.noFolderField).length,
-    dashboardsInMissingFolder: dashboards.filter(d => !d.noFolderField && !byId.has(d.folderId)).length,
+    dashboardsWithoutFolder: dashboards.filter(d => typeof d.raw.folderId !== 'string' || !d.raw.folderId).length,
+    dashboardsInMissingFolder: dashboards.filter(d => typeof d.raw.folderId === 'string' && d.raw.folderId && !byId.has(d.raw.folderId)).length,
     moderators,
   }
 }

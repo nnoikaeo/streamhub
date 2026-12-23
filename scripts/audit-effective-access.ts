@@ -29,13 +29,13 @@ import { firestoreSource } from './audit/readOnlySource'
 import { analyzeEffectiveAccess } from './audit/effectiveAccess'
 import { formatReport } from './audit/formatReport'
 import { verifyEmulators } from './emulatorProbe'
-import { getErrorMessage } from '../shared/utils/errors'
+import { AuditError, formatCliError } from './audit/cliError'
 
 async function openApp(options: AuditOptions): Promise<App> {
   const { target } = options
   if (target.kind === 'emulator') {
     const probe = await verifyEmulators(target)
-    if (!probe.ok) throw new Error(`${probe.reason} — start the emulators with: npm run emulators`)
+    if (!probe.ok) throw new AuditError(`${probe.reason} — start the emulators with: npm run emulators`)
     return initializeApp({ projectId: target.projectId }, 'effective-access-audit')
   }
 
@@ -43,10 +43,16 @@ async function openApp(options: AuditOptions): Promise<App> {
   const envPath = resolve(import.meta.dirname, '..', '.env.local')
   const env = existsSync(envPath) ? parseEnv(readFileSync(envPath, 'utf8')) as Record<string, string> : {}
   const raw = env.GOOGLE_SERVICE_ACCOUNT_KEY
-  if (!raw) throw new Error('No GOOGLE_SERVICE_ACCOUNT_KEY in .env.local')
-  const key = JSON.parse(raw) as { project_id?: string }
+  if (!raw) throw new AuditError('No GOOGLE_SERVICE_ACCOUNT_KEY in .env.local')
+  let key: { project_id?: unknown }
+  try {
+    key = JSON.parse(raw) as { project_id?: unknown }
+  } catch {
+    // JSON.parse quotes part of its input in the message — never print it
+    throw new AuditError('GOOGLE_SERVICE_ACCOUNT_KEY in .env.local is not valid JSON')
+  }
   if (key.project_id !== target.projectId) {
-    throw new Error(`The service account is for "${key.project_id}", not --project "${target.projectId}"`)
+    throw new AuditError('The service account in .env.local is for a different project than --project')
   }
   return initializeApp({ credential: cert(key as Parameters<typeof cert>[0]), projectId: target.projectId }, 'effective-access-audit')
 }
@@ -60,6 +66,7 @@ async function main() {
   const { options } = decision
   const app = await openApp(options)
   try {
+    const startedAt = new Date().toISOString()
     const source = firestoreSource(getFirestore(app))
     const snapshot = {
       users: await source.readCollection('users'),
@@ -67,16 +74,22 @@ async function main() {
       folders: await source.readCollection('folders'),
       dashboards: await source.readCollection('dashboards'),
     }
+    const finishedAt = new Date().toISOString()
     const report = analyzeEffectiveAccess(snapshot, { showIds: options.showIds })
-    const target = options.target.kind === 'emulator' ? `emulator ${options.target.projectId}` : `PRODUCTION ${options.target.projectId}`
-    if (options.json) console.log(JSON.stringify({ target, reads: source.reads, report }, null, 2))
-    else console.log(formatReport(report, { target, reads: source.reads }))
+    const meta = {
+      target: options.target.kind === 'emulator' ? `emulator ${options.target.projectId}` : `PRODUCTION ${options.target.projectId}`,
+      startedAt,
+      finishedAt,
+      reads: source.stats,
+    }
+    if (options.json) console.log(JSON.stringify({ ...meta, report }, null, 2))
+    else console.log(formatReport(report, meta))
   } finally {
     await deleteApp(app)
   }
 }
 
 main().catch((e: unknown) => {
-  console.error(`❌ ${getErrorMessage(e)}`)
+  console.error(`❌ ${formatCliError(e)}`)
   process.exit(1)
 })

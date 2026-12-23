@@ -47,15 +47,20 @@ Claude รับผิดชอบการพัฒนาและส่ง Dra
 
 - สถานะ: Draft รอรีวิว พัฒนาและทดสอบบน Emulator เท่านั้น การรันบน Production ยังไม่ได้รับอนุมัติ (D7)
 - Script อ่านอย่างเดียว `scripts/audit-effective-access.ts` พร้อม module ใน `scripts/audit/` คู่มือและข้อจำกัดอยู่ที่ [effective-access-audit.md](effective-access-audit.md)
-- ตัดสินสิทธิ์ด้วย `checkDashboardAccess()` ราย Dashboard และรายผู้ใช้ ไม่สร้าง logic ชุดใหม่ ไม่นับจาก `filterAccessibleDashboards()`
+- ตัดสินสิทธิ์ด้วย `checkDashboardAccess()` ราย Dashboard และรายผู้ใช้ จากข้อมูลดิบแบบเดียวกับที่ Server ส่งเข้าไป ไม่ normalize ก่อน ไม่สร้าง logic ชุดใหม่ และไม่นับจาก `filterAccessibleDashboards()` ถ้าการตรวจ throw จะได้ UNDETERMINED ส่วนข้อมูลผิดรูปจะถูก flag และนับช่องที่ตัดสินบนข้อมูลผิดรูปไว้แยก (แก้ตามรีวิว F1, F3)
 - นับผู้มีสิทธิ์ดูตามเงื่อนไขของ `POST /api/embed/request` คือ `isActive === true` และ view decision อนุญาต
   - Dashboard ที่ archive แล้วแยกรายงาน เพราะ route ยังไม่ตรวจ `isArchived` (C3)
   - บัญชีที่ปิดใช้งานหรือไม่มีสถานะ นับแยก
   - ข้อมูลที่ตัดสินไม่ได้ รายงานเป็น anomaly
 - เทียบ Client กับ Server ผ่าน `clientModel.ts` ซึ่งประกอบจาก shared module และมี test ผูกกับ `FirestoreService.canAccessDashboard` จริงทุกช่อง ไม่เรียก client ตัวจริง จึงไม่ค้างเมื่อเจอวงจร
+  - จำลองกรณี `company` เป็น string ตาม `String.includes` ของ client (F2)
+  - รูปข้อมูลผิดแบบอื่นได้ UNDETERMINED
+  - ทุกช่องรวมกันเท่ากับจำนวน active user × dashboard ที่ไม่ archive
 - อ่านผ่าน `select()` เฉพาะ field ที่ระบุ ไม่ดึง Embed URL, email หรือชื่อออกจาก Firestore และไม่เขียนทั้ง Firestore และดิสก์
 - Guard: ต้องระบุ target ทุกครั้ง Production ต้องมี `--project` และ `--confirm-production-read` และจะปฏิเสธเมื่อรันภายใต้ CI หรือ Vitest หรือเมื่อมีตัวแปร Emulator
-- ความเสี่ยงที่ยังเปิด: Service Account ของ Production เขียนได้ ความ read-only มาจากโค้ด ไม่ได้มาจาก IAM
+- ความเสี่ยงที่ยังเปิด
+  - Service Account ของ Production เขียนได้ ความ read-only มาจากโค้ด ไม่ได้มาจาก IAM
+  - อ่าน 4 collection แยก query กัน ไม่ใช่ snapshot เดียว รายงานบอกเวลาเริ่มและสิ้นสุดไว้ ข้อเสนอเรื่อง read-only transaction อยู่ในคู่มือ (F8)
 
 ### มติที่ใช้แทนข้อเสนอเดิม
 

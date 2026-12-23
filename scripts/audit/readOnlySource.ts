@@ -9,8 +9,13 @@
  * - Field projection. `select()` returns only the listed fields, so embed URLs,
  *   emails and names never leave Firestore, let alone reach the console. The
  *   field lists below are the whole of what the audit reads.
- * - Cost. Firestore bills one read per document returned, projection or not;
- *   `reads` counts them so the report states what a run cost.
+ * - Cost. `documentsReturned` counts documents; it is not a bill. Firestore
+ *   bills about one read per document returned (projection or not), and a
+ *   query that returns nothing still bills a minimum of one read, so
+ *   `estimatedBilledReads` = Σ max(1, documents) per query. The invoice is the
+ *   authority.
+ * - Timing. Each collection is one query at its own moment (`readAt`); the
+ *   four are not one snapshot. See effective-access-audit.md § Snapshot.
  */
 
 import { EMBED_URL_FIELDS } from '../../shared/utils/embedUrl'
@@ -31,10 +36,31 @@ export interface RawDoc {
   data: Record<string, unknown>
 }
 
+export interface ReadStats {
+  queries: number
+  documentsReturned: number
+  /** Σ max(1, documents) per query — an estimate, not an invoice */
+  estimatedBilledReads: number
+  /** ISO time each collection's query returned */
+  readAt: Partial<Record<AuditCollection, string>>
+}
+
 export interface ReadOnlySource {
   readCollection(name: AuditCollection): Promise<RawDoc[]>
-  /** Documents read so far — one billed read each */
-  readonly reads: number
+  readonly stats: ReadStats
+}
+
+function tracker(now: () => Date) {
+  const stats: ReadStats = { queries: 0, documentsReturned: 0, estimatedBilledReads: 0, readAt: {} }
+  return {
+    stats,
+    record(name: AuditCollection, docs: number) {
+      stats.queries++
+      stats.documentsReturned += docs
+      stats.estimatedBilledReads += Math.max(1, docs)
+      stats.readAt[name] = now().toISOString()
+    },
+  }
 }
 
 // A field list that ever named an embed URL would be a leak path; fail loudly.
@@ -53,26 +79,26 @@ export interface SelectableFirestore {
   }
 }
 
-export function firestoreSource(db: SelectableFirestore): ReadOnlySource {
-  let reads = 0
+export function firestoreSource(db: SelectableFirestore, now: () => Date = () => new Date()): ReadOnlySource {
+  const t = tracker(now)
   return {
-    get reads() { return reads },
+    stats: t.stats,
     async readCollection(name) {
       const snap = await db.collection(name).select(...AUDIT_FIELDS[name]).get()
-      reads += snap.docs.length
+      t.record(name, snap.docs.length)
       return snap.docs.map(d => ({ id: d.id, data: d.data() ?? {} }))
     },
   }
 }
 
 /** An in-memory source over plain records, for tests and synthetic runs. */
-export function memorySource(collections: Record<AuditCollection, RawDoc[]>): ReadOnlySource {
-  let reads = 0
+export function memorySource(collections: Record<AuditCollection, RawDoc[]>, now: () => Date = () => new Date()): ReadOnlySource {
+  const t = tracker(now)
   return {
-    get reads() { return reads },
+    stats: t.stats,
     async readCollection(name) {
       const fields = AUDIT_FIELDS[name] as readonly string[]
-      reads += collections[name].length
+      t.record(name, collections[name].length)
       // Same projection as Firestore's select(): fields not listed are dropped
       return collections[name].map(d => ({
         id: d.id,

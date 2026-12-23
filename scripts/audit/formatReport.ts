@@ -1,55 +1,73 @@
 /**
- * The effective-access report as text. Counts and labels only — the report
- * object holds no email, uid, name or URL, so neither can this.
+ * The effective-access report as text. Counts, fixed codes and labels only —
+ * the report object holds no email, uid, name, URL or free-text field value,
+ * so neither can this.
  */
 
-import type { AccessReport } from './effectiveAccess'
+import type { AccessReport, Outcome } from './effectiveAccess'
+import type { ReadStats } from './readOnlySource'
+
+export interface ReportMeta {
+  target: string
+  startedAt: string
+  finishedAt: string
+  reads: ReadStats
+}
 
 const kv = (rec: Record<string, number | undefined>) =>
   Object.entries(rec).filter(([, v]) => v).map(([k, v]) => `${k} ${v}`).join(', ') || '—'
+const oc = (o: Outcome) => `${o.allowed}/${o.denied}/${o.undetermined}`
 
-export function formatReport(r: AccessReport, meta: { target: string, reads: number }): string {
+export function formatReport(r: AccessReport, meta: ReportMeta): string {
   const out: string[] = []
   const line = (s = '') => out.push(s)
   const inv = r.inventory
 
-  line(`Effective access audit — ${meta.target} — read-only, ${meta.reads} document reads`)
+  line(`Effective access audit — ${meta.target} — read-only`)
+  line(`Read ${meta.startedAt} → ${meta.finishedAt} · ${meta.reads.queries} queries, ${meta.reads.documentsReturned} documents returned, ~${meta.reads.estimatedBilledReads} billed reads (estimate)`)
+  line('The four collections are read one after another, not as one snapshot: a permission changed during the run can show half-applied.')
   line('StreamHub policy only: access to the Looker report or Google Sheet by its own URL is set on Google\'s side and not measured.')
-  line('Viewers = profile isActive === true and the server view decision (checkDashboardAccess) allows, as POST /api/embed/request checks.')
+  line('Decisions = the server\'s view decision (checkDashboardAccess) on the data as stored. Viewers = those allowed whose isActive === true.')
+  line('POST /api/embed/request refuses on !isActive, so a malformed truthy status also gets in today (column "status malformed").')
   line('That route does not read isArchived yet (C3, PR-1a): archived dashboards are listed apart, not dropped.')
   line()
   line('## Inventory')
   line(`Dashboards ${inv.dashboards.total} (active ${inv.dashboards.active}, archived ${inv.dashboards.archived}) · by type: ${kv(inv.dashboards.byType)}`)
   line(`Folders ${inv.folders} · Groups ${inv.groups}`)
-  for (const [role, c] of Object.entries(inv.users)) line(`Users ${role}: active ${c.active}, disabled ${c.disabled}, status missing ${c.unknown}`)
+  for (const [role, c] of Object.entries(inv.users)) {
+    line(`Users ${role}: active ${c.active}, disabled ${c.disabled}, status missing ${c.missing}, status malformed truthy ${c.malformedTruthy} / falsy ${c.malformedFalsy}`)
+  }
   line()
-  line('## Per dashboard')
-  line('label | type | archived | viewers a/m/u = total | by code | denied (active) | granted but disabled / status missing | undetermined | own grants pub/usr/grp/co | inheriting folders | revoke / expired / future | folder')
+  line('## Per dashboard (active users unless stated)')
+  line('label | type | archived | viewers admin/mod/user/other = total | by code | denied | undetermined | not active: disabled · missing · malformed truthy · malformed falsy (allowed/denied/undetermined) | on malformed data | non-admin / role-user viewers | own grants pub/usr/grp/co | inheriting (restricting) | revoke · expiry past/future/invalid | folder')
   for (const d of r.dashboards) {
-    const g = d.grants
+    const g = d.grants.own
     const x = d.restrictions
+    const n = d.notActive
     line([
       d.id ?? d.label, d.type, d.archived ? 'yes' : 'no',
-      `${d.viewers.admin}/${d.viewers.moderator}/${d.viewers.user} = ${d.viewers.total}`,
-      kv(d.viewersBy), kv(d.deniedBy),
-      `${d.grantedButDisabled} / ${d.grantedButStatusUnknown}`, String(d.undetermined),
-      `${g.public ? 'Y' : '-'}/${g.directUsers}/${g.directGroups}/${g.companies}`,
-      `${g.inheritingFolders} (${x.restrictingFolders} restricting)`,
-      `${x.revoked} / ${x.expiryPast} / ${x.expiryFuture}`,
+      `${d.viewers.admin}/${d.viewers.moderator}/${d.viewers.user}/${d.viewers.otherRole} = ${d.viewers.total}`,
+      kv(d.viewersBy), kv(d.deniedBy), String(d.undetermined),
+      `${oc(n.disabled)} · ${oc(n.missing)} · ${oc(n.malformedTruthy)} · ${oc(n.malformedFalsy)}`,
+      String(d.decidedOnMalformedData),
+      `${d.viewerStatus.nonAdmin} / ${d.viewerStatus.roleUser}`,
+      g ? `${g.public ? 'Y' : '-'}/${g.directUsers}/${g.directGroups}/${g.companies}` : 'malformed',
+      `${d.grants.inheritingFolders} (${x.restrictingFolders})`,
+      `${x.revoked} · ${x.expiry.past}/${x.expiry.future}/${x.expiry.invalid}`,
       d.folder,
     ].join(' | '))
   }
   line()
-  line('## Dashboards each active user can open (non-archived)')
+  line('## Dashboards each active user can open (non-archived; users with an undetermined cell left out)')
   for (const [role, s] of Object.entries(r.perUser)) {
-    line(`${role}: ${s.users} users · none ${s.zero} · min ${s.min} · median ${s.median} · max ${s.max}`)
+    line(`${role}: ${s.users} users · none ${s.zero} · min ${s.min} · median ${s.median} · max ${s.max} · incomplete ${s.incomplete}`)
   }
   line()
   line('## Highlights (non-archived)')
   const h = r.highlights
   line(`No grant of its own, yet opened by non-admins: ${h.effectiveWithoutOwnGrant.length}${h.effectiveWithoutOwnGrant.map(e => `\n  ${e.label}: ${kv(e.via)}`).join('')}`)
-  line(`No role-user viewer: ${h.noRoleUserViewer.length} ${h.noRoleUserViewer.join(' ')}`)
-  line(`No non-admin viewer: ${h.noNonAdminViewer.length} ${h.noNonAdminViewer.join(' ')}`)
+  line(`No non-admin viewer: ${h.noNonAdminViewer.length} ${h.noNonAdminViewer.join(' ')} · undetermined: ${h.nonAdminViewerUndetermined.length} ${h.nonAdminViewerUndetermined.join(' ')}`)
+  line(`No role-user viewer: ${h.noRoleUserViewer.length} ${h.noRoleUserViewer.join(' ')} · undetermined: ${h.roleUserViewerUndetermined.length} ${h.roleUserViewerUndetermined.join(' ')}`)
   line(`Admin × dashboard cells denied by an explicit revoke: ${h.revokedAdminCells}`)
   line(`Cells denied by FOLDER_CYCLE (bad folder data): ${h.folderCycleCells}`)
   line()
@@ -57,23 +75,27 @@ export function formatReport(r: AccessReport, meta: { target: string, reads: num
   const f = r.folders
   line(`Folders ${f.total} · inactive ${f.inactive} · roots ${f.roots}`)
   line(`Self-parent: ${f.selfParent.length} ${f.selfParent.join(' ')}`)
-  line(`On a cycle: ${f.onCycle.length} ${f.onCycle.join(' ')} · below a cycle: ${f.aboveCycle}`)
+  line(`On a cycle: ${f.onCycle.length} ${f.onCycle.join(' ')} · below a cycle: ${f.belowCycle}`)
   line(`Missing parent: ${f.missingParent.length} ${f.missingParent.join(' ')}`)
   line(`Depth: max ${f.depth.max ?? '—'} · histogram ${kv(f.depth.histogram)} · undetermined ${f.depth.undetermined}`)
   for (const s of f.subtrees) line(`  subtree ${s.root}: height ${s.height}, folders ${s.folders}, dashboards ${s.dashboards}`)
   line(`Dashboards with no folderId: ${f.dashboardsWithoutFolder} · in a folder that does not exist: ${f.dashboardsInMissingFolder}`)
   const m = f.moderators
-  line(`Moderator assignments ${m.assignments}: user missing ${m.missingUser} · role not moderator ${kv(m.notModeratorRole)} · not active ${m.notActive} · also assigned above ${m.redundant}`)
+  line(`Moderator assignments ${m.assignments}: user missing ${m.missingUser} · role not moderator ${kv(m.notModeratorRole)} · not active ${m.notActive} · also assigned above ${m.redundant} · redundancy undetermined (on a cycle) ${m.redundancyUndetermined} · folders with an unreadable list ${m.unreadableFolders}`)
   line()
   line('## Client (today) vs server view decision')
-  line(r.clientVsServer.scope)
-  line(`client/server: ${kv(r.clientVsServer.cells)}`)
-  line(`mismatches by server code: ${kv(r.clientVsServer.mismatchByServerCode)}`)
+  const c = r.clientVsServer
+  const total = Object.values(c.cells).reduce((a, b) => a + b, 0)
+  line(`${c.scope} — ${total} of ${c.expectedCells} cells`)
+  line(`client/server: ${kv(c.cells)}`)
+  line(`mismatches by server code: ${kv(c.mismatchByServerCode)}`)
   line()
   line('## Anomalies')
   const a = r.anomalies
-  line(`Users that cannot be decided (by field): ${kv(a.usersUndecidable)} · decisions that threw: ${a.decisionThrew}`)
-  line(`Malformed grant/restriction fields (counted as the server reads them): dashboards ${a.malformedAccessFields.dashboards}, folders ${a.malformedAccessFields.folders}`)
+  line(`Malformed users: ${kv(a.malformed.users)}`)
+  line(`Malformed dashboards: ${kv(a.malformed.dashboards)}`)
+  line(`Malformed folders: ${kv(a.malformed.folders)}`)
+  line(`Cells where the server check threw (any status): ${a.decisionThrew}`)
   line(`Dashboard grants naming a missing user: ${a.grantsToMissingUsers} · a missing group: ${a.grantsToMissingGroups} · user group refs to missing groups: ${a.userGroupsMissing}`)
   return out.join('\n')
 }

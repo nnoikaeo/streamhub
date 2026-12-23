@@ -417,7 +417,7 @@ Actual timeline (ICT, 2026-12-23), from reflog, commits and GitHub events. Lead 
 |---|---|---|---|---|---|---|---|---|---|---|
 | PR-0a #556 | 3 days | 21:47:46 | 21:55:22 | 21:55:47 | 22:09:50 | — | 22:18:35 | 30 min 49 s | 8 min 01 s | 1 revision |
 | PR-0b #558 | 2 days | 22:31:20 | 22:33:24 | 22:38:09 | 23:04:19 | 23:07:26 | 23:31:33 | 60 min 13 s | 6 min 49 s | 1 revision + final approval |
-| PR-0c | 1.5 days | 23:43:23 | see PR | see PR | — | — | — | — | — | — |
+| PR-0c #559 | 1.5 days | 23:43:23 | 23:54:08 (`b7ffe02`) | 23:54:31 | see PR | 23:57:06 (round 0) | — | — | 11 min 08 s | review round 1: request changes (F1–F8) |
 
 PR-0b detail: round-1 feedback arrived between 22:38:09 and 23:01:45, and the final approval between 23:07:26 and 23:31:14. The PR-0a CI time is not recorded here. For PR-0b, #557 (the shared design docs) was opened 22:30:51 and merged 23:02:08 as `b9c1f1f`.
 

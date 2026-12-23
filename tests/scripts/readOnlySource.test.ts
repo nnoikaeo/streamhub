@@ -68,7 +68,15 @@ describe('firestoreSource — read-only adapter', () => {
     const source = firestoreSource(db)
     for (const name of Object.keys(AUDIT_FIELDS) as AuditCollection[]) await source.readCollection(name)
     expect(calls.every(c => /^(collection|select|get)\(/.test(c))).toBe(true)
-    expect(source.reads).toBe(4)
+    expect(source.stats).toMatchObject({ queries: 4, documentsReturned: 4, estimatedBilledReads: 4 })
+    expect(Object.keys(source.stats.readAt).sort()).toEqual(['dashboards', 'folders', 'groups', 'users'])
+  })
+
+  it('documents returned is not the bill: an empty query still counts one estimated read', async () => {
+    const { db } = trapFirestore({ ...sample, groups: [] })
+    const source = firestoreSource(db)
+    for (const name of Object.keys(AUDIT_FIELDS) as AuditCollection[]) await source.readCollection(name)
+    expect(source.stats).toMatchObject({ queries: 4, documentsReturned: 3, estimatedBilledReads: 4 })
   })
 
   it('projects fields: no embed URL, email or name reaches the audit', async () => {
