@@ -173,7 +173,7 @@ streamhub/
 │   └── 📁 utils/                    # Server-only helpers (auto-imported by Nitro)
 │       ├── apiResponse.ts           # sendUnauthorized / sendForbidden envelopes
 │       ├── auditLog.ts              # Audit entry write + normalise
-│       ├── companyAccess.ts         # Company-scoped permission checks
+│       ├── companyAccess.ts         # validateCompanyAccess (caller lookup + company match)
 │       ├── firebaseAdmin.ts         # Admin SDK init + token verification
 │       ├── firestoreAdmin.ts        # Firestore Admin read/write helpers
 │       └── jsonDatabase.ts          # .data/*.json CRUD (exports the JsonRecord constraint)
@@ -182,6 +182,7 @@ streamhub/
 │   ├── 📁 types/
 │   │   └── audit.ts                 # AuditEntry + /api/audit response shapes
 │   └── 📁 utils/
+│       ├── dashboardAccess.ts       # checkDashboardAccess + typed decisions (view/source/manage/permissions/delete)
 │       └── errors.ts                # getErrorStatus / getErrorMessage / getErrorCode / toError
 │
 ├── 📁 tests/                        # Vitest suite (see tests/tsconfig.json)

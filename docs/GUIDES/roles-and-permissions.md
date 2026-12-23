@@ -403,21 +403,38 @@ interface AccessRestrictions {
 }
 ```
 
-`checkDashboardAccess` in `server/utils/companyAccess.ts` is the only server-side entry point to access control. It takes named shapes — `AccessDashboard`, `AccessFolder`, `AccessUser` — rather than `Dashboard` / `Folder` / `User`, because handlers pass raw store records whose timestamps are ISO strings or Firestore `Timestamp`s, not the `Date` those types declare. Keep the two checks below in sync; `tests/server/companyAccess.test.ts` covers 14 cases of this one.
+`checkDashboardAccess` in [shared/utils/dashboardAccess.ts](../../shared/utils/dashboardAccess.ts) is the only server-side entry point to access control (moved from `server/utils/companyAccess.ts` in P0-1 PR-0b, so the client can use the same module in PR-3b). It takes named shapes — `AccessDashboard`, `AccessFolder`, `AccessUser` — rather than `Dashboard` / `Folder` / `User`, because handlers pass raw store records whose timestamps are ISO strings or Firestore `Timestamp`s, not the `Date` those types declare.
 
-**Access evaluation (identical in both checks — `useFirestoreService.checkAccess` and `server/utils/companyAccess.ts`):**
+Every decision carries a typed `code` (`ADMIN`, `MODERATOR_SCOPE`, `DASHBOARD_GRANT`, `FOLDER_GRANT`, `REVOKED`, `EXPIRED`, `FOLDER_RESTRICTED`, `NO_GRANT`, `FOLDER_CYCLE`, …). Branch on `code` or `allowed`, never on `reason` — `reason` is display text (amendment A7). `decideDashboardAction` decides `view`, `source`, `manage`, `permissions` and `delete` separately; only `view` has callers so far. The shared fixture [accessMatrix.ts](../../tests/fixtures/accessMatrix.ts) pins every dashboard × principal cell, with the server's and the client's expected answer kept apart.
 
-> Third check retired in PR #372. `useMockData.ts` held one, reached only through `MockDashboardService`, which no branch of `useServiceMode` could select (PR #371). It still carried the pre-DESIGN-001 rule — `access.company.length === 0` meaning "everyone" — so it would have re-opened every private dashboard had anything ever called it. The JSON mock path has no check of its own: it goes through `/api/mock/*`, which uses `companyAccess.ts` like the rest of the server.
+**Server access evaluation (`checkDashboardAccess`):**
 
 ```text
-restrictions revoke/expiry matches   → DENY (overrides everything below)
-user.role === 'admin'                → ALLOW (bypass)
+user.role === 'admin'                → ALLOW, unless named in the dashboard's revoke list
+folder chain loops (bad data)        → DENY FOLDER_CYCLE (the walk used to hang)
+dashboard revoke / expiry            → DENY
+inheriting ancestor revoke / expiry  → DENY
+moderator assigned to the folder or any ancestor → ALLOW
+dashboard grant: public, user, group, company   → ALLOW
+inheriting ancestor's grant (same four)         → ALLOW
+otherwise                            → DENY   (default private)
+```
+
+A missing parent folder ends the walk: what was found below it still counts.
+
+**The client check (`useFirestoreService.checkAccess`) is not the same** — it is unchanged until PR-3b, and the fixture records where it differs (Technical Design v2, C2): it reads no folder inheritance and no folder restrictions, it lets an admin past a revoke, and its moderator walk has no cycle guard. Its evaluation:
+
+> Third check retired in PR #372. `useMockData.ts` held one, reached only through `MockDashboardService`, which no branch of `useServiceMode` could select (PR #371). It still carried the pre-DESIGN-001 rule — `access.company.length === 0` meaning "everyone" — so it would have re-opened every private dashboard had anything ever called it. The JSON mock path has no check of its own: it goes through `/api/mock/*`, which uses the shared `checkDashboardAccess` like the rest of the server.
+
+```text
+user.role === 'admin'                → ALLOW (bypass — a revoke is not read)
+dashboard revoke / expiry            → DENY
+moderator manages the folder (or an ancestor via assignedModerators) → ALLOW
 access.public === true               → ALLOW (every logged-in user)
 user.uid in direct.users             → ALLOW
 any user.groups[] in direct.groups   → ALLOW  (group membership read from user.groups[], NOT group.members[])
 user.company in company[]            → ALLOW
-moderator manages the folder (or an ancestor via assignedModerators) → ALLOW
-otherwise                            → DENY   (default private)
+otherwise                            → DENY   (default private — folder grants are never read)
 ```
 
 > ⚠️ **`expiry` is not a plain `Date` on the wire.** Firestore stores it as a `Timestamp`, the JSON store as an ISO string, and the type declares `Date`. Compare it through `isExpired` (`shared/utils/dates.ts`), never `new Date(value)` — on a `Timestamp` that yields `Invalid Date`, compares `false`, and grants access to someone whose window has closed. This shipped as a live defect until PR #364.

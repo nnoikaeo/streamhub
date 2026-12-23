@@ -113,7 +113,7 @@ User · OAYT
 - **Green, bold** chip = that group is already granted here, so the user has access through it. Granted chips sort first so they are never folded into `+N`
 - Two chips, the rest as `+N` with their names in a `title` tooltip (no tooltip on touch screens)
 
-**Membership source:** both the chips and the member count/names read `users.groups[]` — the field the server enforces (`server/utils/companyAccess.ts`) — never `groups.members[]`. The two lists are meant to mirror each other but can drift (BUG-005; on 2026-09-30 group `admin` listed no members while three users named it). Logic: [groupDisplay.ts](../../../app/utils/groupDisplay.ts)
+**Membership source:** both the chips and the member count/names read `users.groups[]` — the field the server enforces (`shared/utils/dashboardAccess.ts`) — never `groups.members[]`. The two lists are meant to mirror each other but can drift (BUG-005; on 2026-09-30 group `admin` listed no members while three users named it). Logic: [groupDisplay.ts](../../../app/utils/groupDisplay.ts)
 
 Click ✕ to remove any item.
 

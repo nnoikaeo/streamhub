@@ -1,5 +1,5 @@
 import { readJSON, findById } from '../../utils/jsonDatabase'
-import { filterAccessibleDashboards } from '../../utils/companyAccess'
+import { filterAccessibleDashboards } from '../../../shared/utils/dashboardAccess'
 import type { Dashboard, Folder, User } from '~/types/dashboard'
 
 export default defineEventHandler(async (event) => {

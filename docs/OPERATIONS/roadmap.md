@@ -401,7 +401,8 @@ Progress:
 
 - [x] **PR-0a** (#556, `73e2836`) — rules emulator infrastructure and the **R0 baseline** (`npm run test:rules`, [firestore-rules-tests.md](../REFERENCE/firestore-rules-tests.md)). It covers 502 cases: 450 matrix cells (every collection × operation × ten principals) and 52 scenarios. Those include moderators reading profiles from a second, made-up company (KR-5). Each over-wide cell is tagged KR-1…KR-7, with the stage that closes it. The emulator safety guard is unit tested in `npm test`. CI runs it as `rules-emulator.yml`, and `firestore.rules` itself is unchanged
 - [ ] **A2 — close user delete temporarily**, in the UI and the rules, as its own PR before R1, with regression tests. #540 itself stays paused
-- [ ] PR-0b onward, each waiting on review
+- [ ] **PR-0b** (Draft) — shared authorization module [shared/utils/dashboardAccess.ts](../../shared/utils/dashboardAccess.ts): typed decision codes, five actions kept apart (A7), a folder walk that ends on a cycle, and the access-matrix fixture with server and client expectations kept apart (A10). The server uses it, and the client is unchanged. Details: [Technical Design v2 § PR-0b](technical-design-v2.md#pr-0b-as-built)
+- [ ] PR-0c onward, each waiting on review
 
 Scope and timeline (2026-12-23):
 

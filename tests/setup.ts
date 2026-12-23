@@ -7,10 +7,11 @@ import * as roleGroupsUtils from '../shared/utils/roleGroups'
 import * as userNameUtils from '../shared/utils/userName'
 import * as gmailUtils from '../shared/utils/gmail'
 import * as emulatorEnvUtils from '../shared/utils/emulatorEnv'
+import * as dashboardAccessUtils from '../shared/utils/dashboardAccess'
 
 // Provide the shared/utils auto-imports as globals — the real implementations,
 // so tests exercise the same narrowing the app and server run in production.
-Object.assign(globalThis, errorUtils, dateUtils, embedUrlUtils, sheetUrlUtils, roleGroupsUtils, userNameUtils, gmailUtils, emulatorEnvUtils)
+Object.assign(globalThis, errorUtils, dateUtils, embedUrlUtils, sheetUrlUtils, roleGroupsUtils, userNameUtils, gmailUtils, emulatorEnvUtils, dashboardAccessUtils)
 
 // Provide Nitro auto-imports as globals for server handler tests.
 //
