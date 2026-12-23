@@ -45,7 +45,7 @@ Claude รับผิดชอบการพัฒนาและส่ง Dra
 
 ### PR-0c as built
 
-- สถานะ: Draft รอรีวิว พัฒนาและทดสอบบน Emulator เท่านั้น การรันบน Production ยังไม่ได้รับอนุมัติ (D7)
+- สถานะ: Merged #559 เป็น `7c6ba47` เมื่อ 24 ธ.ค. 2569 เวลา 00:40:17 (ICT) tree ตรงกับ head `f527efe` ที่ Codex อนุมัติ Codex รีวิว 2 รอบ (F1–F8, F9–F11) และตรวจหลัง merge ผ่านแล้ว ไม่แตะ app, server, shared หรือ rules ยังไม่เคยรันบน Production ส่วน production path ย้ายไปออกแบบใหม่ใน [PR-0c.1](#pr-0c1-as-built)
 - Script อ่านอย่างเดียว `scripts/audit-effective-access.ts` พร้อม module ใน `scripts/audit/` คู่มือและข้อจำกัดอยู่ที่ [effective-access-audit.md](effective-access-audit.md)
 - ตัดสินสิทธิ์ด้วย `checkDashboardAccess()` ราย Dashboard และรายผู้ใช้ จากข้อมูลดิบแบบเดียวกับที่ Server ส่งเข้าไป ไม่ normalize ก่อน ไม่สร้าง logic ชุดใหม่ และไม่นับจาก `filterAccessibleDashboards()` ถ้าการตรวจ throw จะได้ UNDETERMINED ส่วนข้อมูลผิดรูปจะถูก flag และนับช่องที่ตัดสินบนข้อมูลผิดรูปไว้แยก (แก้ตามรีวิว F1, F3)
 - นับผู้มีสิทธิ์ดูตามเงื่อนไขของ `POST /api/embed/request` คือ `isActive === true` และ view decision อนุญาต
@@ -56,15 +56,114 @@ Claude รับผิดชอบการพัฒนาและส่ง Dra
   - จำลองกรณี `company` เป็น string ตาม `String.includes` ของ client (F2)
   - รูปข้อมูลผิดแบบอื่นได้ UNDETERMINED
   - ทุกช่องรวมกันเท่ากับจำนวน active user × dashboard ที่ไม่ archive
-- อ่านผ่าน `select()` เฉพาะ field ที่ระบุ ไม่ดึง Embed URL, email หรือชื่อออกจาก Firestore และไม่เขียนทั้ง Firestore และดิสก์
-- Guard: ต้องระบุ target ทุกครั้ง Production ต้องมี `--project` และ `--confirm-production-read` และจะปฏิเสธเมื่อรันภายใต้ CI หรือ Vitest หรือเมื่อมีตัวแปร Emulator
+- อ่านผ่าน `select()` เฉพาะ field ที่ระบุ ไม่ดึง Embed URL, email หรือชื่อออกจาก Firestore ไม่เขียน Firestore และ PR-0c ไม่เขียนดิสก์ (PR-0c.1 เพิ่มไฟล์รายงานสำหรับ Production เท่านั้น)
+- Guard: ต้องระบุ target ทุกครั้ง Production ต้องมี `--project` และ `--confirm-production-read` และจะปฏิเสธเมื่อรันภายใต้ CI หรือ Vitest หรือเมื่อมีตัวแปร Emulator (PR-0c.1 เพิ่มเงื่อนไข ดูหัวข้อถัดไป)
 - ความเสี่ยงที่ยังเปิด
-  - Service Account ของ Production เขียนได้ ความ read-only มาจากโค้ด ไม่ได้มาจาก IAM
+  - Service Account ของ Production เขียนได้ ความ read-only มาจากโค้ด ไม่ได้มาจาก IAM — PR-0c.1 เลิกใช้ key นี้และเปลี่ยนเป็น SA อ่านอย่างเดียว
   - อ่าน 4 collection แยก query กัน ไม่ใช่ snapshot เดียว รายงานบอกเวลาเริ่มและสิ้นสุดไว้ ข้อเสนอเรื่อง read-only transaction อยู่ในคู่มือ (F8 ยอมรับแนวทางนี้แล้วในรอบ 2)
-- แก้ตามรีวิวรอบ 2
+- แก้ตามรีวิวรอบ 1 (Request Changes, head หลังแก้ `455618b`)
+  - F1: ช่องที่การตรวจ throw เป็น UNDETERMINED ทุกที่ รายการ "ไม่มีผู้ชม" นับเฉพาะกรณีที่ยืนยันแล้ว ผู้ใช้ที่มีช่อง undetermined นับเป็น incomplete และช่อง client/server รวมกันเท่ากับ active user × dashboard ที่ไม่ archive เสมอ
+  - F2: client model ทำตาม client กับ `access.company` ที่เป็น string (substring) รูปข้อมูลผิดแบบอื่นเป็น UNDETERMINED
+  - F3: ส่งข้อมูลดิบเข้า `checkDashboardAccess` ตามที่ route ส่ง ไม่ normalize และแยกสถานะ `isActive` เป็น active, disabled, missing, malformed truthy และ malformed falsy
+  - F4: type นอก looker/sheet แสดงเป็น `unknown` CLI พิมพ์เฉพาะข้อความที่ audit เขียนเอง
+  - F5: expiry แยกเป็น past, future และ invalid (invalid เป็น anomaly)
+  - F6: โฟลเดอร์ไม่เป็น ancestor ของตัวเอง และความซ้ำซ้อนบนวงจรเป็น undetermined
+  - F7: สถิติเป็นจำนวน query, เอกสารที่ได้ และประมาณการ billed reads ไม่ใช่ "reads"
+  - F8: รายงานเวลาเริ่ม เวลาจบ และเวลาที่อ่านแต่ละ collection (ยอมรับแนวทางไม่ใช้ read-only transaction ในรอบ 2)
+- แก้ตามรีวิวรอบ 2 (head `f527efe`, อนุมัติ)
   - F9: ตัวเลขที่นับเฉพาะผู้ใช้ `isActive === true` เปลี่ยนชื่อเป็น *strict* และรายงานบัญชีที่ `isActive` เป็นค่า truthy ผิดชนิดแยกไว้ ซึ่ง Server อนุญาตจริง แบ่งตาม role ทั้งใน summary และ highlight
   - F10: ความลึกของโฟลเดอร์คิดตามโครงสร้าง `parentId` ที่ผิดชนิด (`false`, `0` หรือชนิดอื่น) ทำให้โฟลเดอร์นั้นและลูกหลานมีความลึกเป็น undetermined ส่วน access decision ยังใช้ walk ของ Server ตามเดิม
   - F11: CLI ไม่ echo input ที่ไม่รู้จัก และแสดงเฉพาะ error name และ code ที่อยู่ใน allowlist
+
+### PR-0c.1 as built
+
+- **สถานะ:** Draft PR นับเป็น Development PR ลำดับที่ 4
+- **ขอบเขต:** `scripts/`, `tests/` และ docs เท่านั้น ไม่แตะ app, server, shared, rules, `package.json` หรือ lockfile และไม่เพิ่ม dependency
+- **Production ปิดในโค้ด:**
+  - `AUDIT_SA_UNIQUE_ID = null` จึงไม่มี identity ของ production
+  - การรันบน production ทุกแบบ (รวม `--preflight`) ถูกปฏิเสธด้วย `AUDIT_IDENTITY_NOT_PINNED`
+  - การปฏิเสธเกิดก่อนอ่าน stdin, ก่อนสร้างไฟล์ และก่อนเรียก network
+  - ไม่มี flag หรือ environment variable สำหรับ bypass test ส่ง identity สังเคราะห์เข้า `runProductionAudit` โดยตรงเท่านั้น
+- **มติของรอบนี้ (รีวิวรอบ 3):**
+  1. ใช้ access token อายุสั้นที่ส่งผ่าน stdin
+  2. ใช้ SA ชื่อ `streamhub-audit-ro`
+  3. ลำดับงาน: PR-0c.1 → D7-A0 (สร้าง SA) → PR-0c.2 (pin unique ID; ถ้ามีแค่ pin และ docs นับเป็น Configuration PR) → D7-A (รันหนึ่งครั้ง) → D7-B (ตัดสินความลึก)
+  4. Timeout 120 s, token lifetime 900 s และต้องเหลืออายุ > 150 s
+  5. ยอมรับ retry ภายใน SDK แต่ไม่มี retry ระดับ application
+  6. IAM `generateAccessToken` เป็นทางสำรอง ยังไม่ implement
+  7. Revoke และ cleanup เป็นแนวทางหลัก การอนุมัติใช้งานจริงพิจารณาภายหลัง
+- **ทำไมไม่ใช้ `applicationDefault()` (F12):**
+  - firebase-admin 13.10.0 ส่ง ADC ให้ Firestore เป็นแค่ `projectId`
+  - Firestore จึงหา credential ใหม่เองผ่าน google-gax ซึ่งใช้ google-auth-library 9 อีกชุดหนึ่ง
+  - ลำดับการหา: `GOOGLE_APPLICATION_CREDENTIALS` / `google_application_credentials` → ไฟล์ของ gcloud → metadata server และหาแบบ lazy
+  - ผลคือสิ่งที่ตรวจกับสิ่งที่ใช้จริงอาจไม่ใช่ชุดเดียวกัน
+  - ส่วน `getRequestHeaders()` ของ google-auth-library 10 คืน `Headers` ซึ่ง grpc-js อ่านได้เป็นค่าว่าง
+- **ลำดับของหนึ่งการรัน:** identity → git สะอาด (บันทึก SHA) → ไฟล์รายงาน → token จาก stdin → tokeninfo → `testIamPermissions` → Firestore → ตรวจ runtime binding → เขียนรายงาน
+  - ขั้นใดล้ม ขั้นถัดไปจะไม่ทำงาน
+  - `--preflight` หยุดก่อน Firestore และไม่เขียนไฟล์
+- **การผูก credential (F12, F18):**
+  - Firestore ได้ `auth` object ของเราเองผ่าน `options.auth` ของ gax จึงไม่มีการค้นหา credential เพิ่ม
+  - Proxy อนุญาตเฉพาะสิ่งที่ SDK จริงใช้: อ่าน `getClient` และ `getUniverseDomain`; เขียน `useJWTAccessWithScope`, `defaultServicePath` และ `defaultScopes`
+  - `then` และ symbol คืน `undefined`
+  - การเข้าถึงอื่นทั้งหมดถูกปฏิเสธและบันทึกไว้ รายการที่ไม่ว่างทำให้การรันล้ม
+  - client มีตัวเดียว ทุก header เป็น `{ authorization: 'Bearer <token ที่ validate แล้ว>' }`
+  - ปิด gRPC DNS TXT lookup ด้วย `grpc.service_config_disable_resolution` เพราะวัดได้ว่าถ้าไม่ปิดจะมีการ query ออกไปจริง
+- **Identity ของ token (F17, F25):**
+  - ต้องมี email ตรงกับ SA และ verified
+  - `azp` ต้องตรงกับ unique ID และ `aud`/`sub` ต้องตรงด้วยถ้ามี
+  - ไม่มี email ถือว่าไม่ผ่าน แม้ `azp` ตรง
+  - `expires_in` และ `exp` อ่านได้ทั้งแบบ string และ number แต่ต้องเป็นจำนวนเต็มเท่านั้น
+  - scope ต้องมีทั้ง `userinfo.email` และ `cloud-platform`
+- **JSON (F26):** ตรวจ duplicate key จาก text ก่อนส่งเข้า `JSON.parse` ใน `strictJson.ts` โดยไม่เพิ่ม dependency
+- **Retry (F21) ที่วัดได้:**
+  - เมื่อได้ `PERMISSION_DENIED` ก่อน response แรก SDK ส่ง RunQuery รวม 3 ครั้ง client ได้ status 7 พร้อม trailer ของ server
+  - สาเหตุคือ `retry-request` (`noResponseRetries: 2`) ใน legacy server-streaming path ของ google-gax ซึ่งไม่ดู status code
+  - สาเหตุไม่ใช่ retry codes ของ RunQuery ซึ่งไม่มี `PERMISSION_DENIED`
+  - CLI หยุดทุกอย่างเมื่อครบ 120 s
+- **ไฟล์รายงาน (F16, F22, F27):**
+  - umask 077
+  - directory ต้องมี mode 700 เป็นของผู้รัน ไม่เป็น symlink และอยู่นอก repo (ตรวจจาก realpath)
+  - เปิด `<out>.partial` ด้วย `O_EXCL|O_NOFOLLOW` mode 0600 แล้วเปลี่ยนเป็น `<out>` ด้วย link() จึงไม่ overwrite
+  - timeout, SIGINT และ SIGTERM เขียน failure record แบบ synchronous ก่อนออก (exit 1 / 130 / 143)
+  - SIGKILL ทิ้ง `.partial` ไว้ ทำให้รันครั้งถัดไปถูกปฏิเสธ
+- **Evidence:** รายงานแยก `expectedPrincipal`, `validatedPrincipal` (จาก tokeninfo), `runtimeBinding` (หลักฐานใน process) และ `serverConfirmed` (`not-collected` ถ้าไม่เปิด Data Access log)
+- **Wrapper (F13, F22, F27):** [run-production-audit.sh](../../scripts/run-production-audit.sh)
+  - สร้าง `CLOUDSDK_CONFIG` ใหม่ด้วย `mktemp -d`
+  - หยุดถ้าพบ directory เก่า และไม่ลบให้
+  - cleanup ตรวจ inode และ owner ก่อนลบ
+  - รายงาน `AUDIT_RESULT` และ `CLEANUP_RESULT` แยกกัน ไม่มี `|| true`
+  - ถ้า revoke ล้ม จะแสดง `CLEANUP INCOMPLETE` และ exit ไม่เป็น 0
+
+ความครอบคลุมของ findings
+
+| Finding | หลักฐาน |
+|---|---|
+| F12 Credential binding | `productionAuth.test.ts`; transport test ใช้ decoy ADC ทั้ง 3 ที่ (`decoyReads` ต้องว่าง) |
+| F13 ADC isolation | `productionWrapper.test.ts`: gcloud ทุกครั้งใช้ directory ของ wrapper และ `~/.config/gcloud` ไม่ถูกสร้าง |
+| F14 IAM Conditions | Runbook ใน [effective-access-audit.md](effective-access-audit.md#before-the-run-owner-under-d7-a) (IAM จริง พิสูจน์ด้วย test ไม่ได้) |
+| F15 CLI guards | `auditTarget.test.ts`, `auditCliOutput.test.ts` (CLI จริงถูกปฏิเสธด้วย `AUDIT_IDENTITY_NOT_PINNED` และไม่สร้างไฟล์), `productionRun.test.ts` |
+| F16 Output/evidence | `reportFile.test.ts`, `productionRun.test.ts`, transport test `ok` |
+| F17 Token identity | `tokenCheck.test.ts` (ไม่มี email, delegated token, `email_verified`, `expires_in` แบบ string/number, `exp`) |
+| F18 Transport proof | `productionTransport.test.ts`: ทุก RPC มีค่า authorization หนึ่งค่าพอดีและตรงกับ token ที่ validate |
+| F19 Identity placeholder | `productionAuth.test.ts` (ID เป็น null), `productionRun.test.ts` (ไม่อ่าน stdin, ไม่สร้างไฟล์, ไม่เรียก network) |
+| F20 Effective permissions | `tokenCheck.test.ts` (write permission ทำให้หยุด) และ Policy Troubleshooter ใน runbook |
+| F21 SDK retry | transport `permanent-direct` (3 RPC, status 7 พร้อม trailer); timeout ทั้งแบบ in-process และ process จริง |
+| F22 Cleanup/partial | wrapper (directory เก่า, signal); transport SIGKILL → `.partial` → รันครั้งถัดไปถูกปฏิเสธ |
+| F23 Transport assertions | negative controls: token ผิด, ไม่มี header, header ซ้ำ (grpc-js ไม่ส่ง และ checker ปฏิเสธ) |
+| F24 Network isolation | ปิด socket ก่อน connect เหลือเฉพาะ 127.0.0.1:port ของ test; ปิด DNS, UDP, http(s) และ fetch; `blocked` ต้องว่าง |
+| F25 Scopes | `tokenCheck.test.ts` (scope `datastore` อย่างเดียวไม่ผ่าน) |
+| F26 Duplicate JSON | `strictJson.test.ts`, `tokenCheck.test.ts` |
+| F27 Cleanup/timeout evidence | wrapper (revoke ล้ม → `CLEANUP INCOMPLETE`), SIGINT/SIGTERM/timeout ทั้งใน process จริงและ in-process |
+
+Residual risks ที่ Emulator และข้อมูลสังเคราะห์พิสูจน์ไม่ได้
+
+- ยังไม่รู้ว่า gcloud จะให้ scope `userinfo.email` กับ `--impersonate-service-account --lifetime=900` จริงหรือไม่ เพราะ reference ของ `print-access-token` ไม่ได้ระบุ scope ถ้าไม่ได้ preflight จะหยุด และทางสำรองคือ IAM `generateAccessToken` ซึ่งยังไม่อนุมัติ
+- field จริงของ tokeninfo สำหรับ token ของ SA ที่ได้จาก impersonation เช่น การมี `aud`/`sub`
+- IAM condition ระดับ database และเวลาหมดอายุ ตรวจได้ด้วย Policy Troubleshooter บน IAM จริงเท่านั้น และ `testIamPermissions` ระดับ project มองไม่เห็น grant ระดับ database
+- บน production ดัก metadata จริงไม่ได้ หลักฐานส่วนนี้คือ transport test ใน CI และ invariant ที่มี token เพียงตัวเดียวใน process
+- ผลของ wrapper กรณี audit สำเร็จแต่ cleanup ล้ม (exit 70) ทดสอบไม่ได้ เพราะ production ยังปิดอยู่
+- retry ภายใน SDK ควบคุมได้แค่ด้วย overall timeout ถ้าอัปเกรด SDK ต้องตรวจจำนวนที่ test pin ไว้ (3) ใหม่
+- เครื่องของเจ้าของถูกเจาะในช่วงที่ login ของ gcloud อยู่ใน directory ชั่วคราว
 
 ### มติที่ใช้แทนข้อเสนอเดิม
 
@@ -623,7 +722,7 @@ D5 Mod archive แดชบอร์ด และเปิด inheritPermissions
 
 D6 ใช้ checkRevoked เฉพาะ route ที่เสนอ หรือใช้ทุก route
 
-D7 ความลึกสูงสุดของโฟลเดอร์: ตัดสินหลังเห็นผล PR-0c และอนุมัติให้รัน PR-0c (อ่านอย่างเดียว) บน prod
+D7 ความลึกสูงสุดของโฟลเดอร์: ตัดสินหลังเห็นผล PR-0c และอนุมัติให้รัน PR-0c (อ่านอย่างเดียว) บน prod — แยกแล้วเป็น D7-A0 (สร้าง SA), D7-A (รันหนึ่งครั้ง) และ D7-B (ตัดสินความลึก) ดู [PR-0c.1](#pr-0c1-as-built)
 
 D8 อนุมัติข้อยกเว้นแบบแคบใน workflows.test.ts สำหรับ emulator ใน CI
 

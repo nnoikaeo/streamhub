@@ -1,4 +1,4 @@
-# Effective Access Audit (P0-1 PR-0c)
+# Effective Access Audit (P0-1 PR-0c, PR-0c.1)
 
 A read-only report of who can open each dashboard under StreamHub's own
 rules, plus the shape of the folder tree. It exists to inform decision D7
@@ -6,8 +6,14 @@ rules, plus the shape of the folder tree. It exists to inform decision D7
 shared access check in PR-3b ([Technical Design v2](technical-design-v2.md)
 § 4.6, risk V2).
 
-**Production runs are not approved yet (D7).** Until the owner approves one,
-the script runs against the local emulator only.
+**Production is closed, in code and by decision.** PR-0c.1 built the
+production path but ships it with no audit identity pinned
+(`AUDIT_SA_UNIQUE_ID = null`), so every production invocation is refused
+with `AUDIT_IDENTITY_NOT_PINNED`. That includes a preflight. The refusal
+comes before stdin is read, before a file is created and before any network
+call. No production run is approved. The order from here is in
+[§ Production](#production-closed-until-pr-0c2). Until then the script runs
+against the local emulator only.
 
 ## Run it
 
@@ -15,7 +21,7 @@ the script runs against the local emulator only.
 npm run emulators                              # terminal 1 (JDK 21)
 npm run audit:access:emulator                  # terminal 2: text summary
 npm run audit:access:emulator -- --json        # the same report as JSON
-npm run audit:access:emulator -- --ids         # dashboard/folder ids instead of D01/F01
+npm run audit:access:emulator -- --ids         # dashboard/folder ids instead of D01/F01 (emulator only)
 ```
 
 The emulator starts empty, so load synthetic data first. `npm run
@@ -34,15 +40,18 @@ adapter against it (`npm run test:emulator`).
 - **Writes nothing.** Only `firestoreSource` touches Firestore, and it calls
   `collection().select().get()` and nothing else. One test runs it against a
   fake that throws on every write method. Another checks that the CLI passes
-  the database straight to it. Nothing is written to disk either: the report
-  goes to stdout.
+  the database straight to it. On the emulator nothing is written to disk:
+  the report goes to stdout. A production run writes one report file, and only
+  through [reportFile.ts](../../scripts/audit/reportFile.ts) (see
+  [§ Production](#production-closed-until-pr-0c2)).
 - **Prints no personal data or stored free text.** The report holds counts,
   fixed codes and labels. It never includes a user id, email, name, embed URL,
   token or any stored text value:
   - a dashboard type outside `looker` / `sheet` is shown as `unknown`;
   - dashboards and folders appear as `D01` / `F01`, numbered by id order
-    within the run, so a label can change between runs. `--ids` shows their
-    ids instead, but never a user id.
+    within the run, so a label can change between runs. On the emulator
+    `--ids` shows their ids instead, but never a user id. Production refuses
+    `--ids`.
   - A failure prints a message only if the audit wrote it. Any other error is
     cut to its name and code, because a Firestore message or a JSON parse
     message can quote data. Only names and codes on an allowlist are shown;
@@ -60,9 +69,13 @@ starts. There is no default target.
 | Target | Needs | Refused when |
 |---|---|---|
 | `--target emulator` | A `demo-*` project, loopback Firestore and Auth hosts (from `.env.emulator`), and hosts that answer as the emulators | Anything else, including a real project id |
-| `--target production` | `--project <id>`, `--confirm-production-read`, and a service account in `.env.local` for that same project | `CI` or `VITEST` is set, any emulator variable is set, the project is `demo-*`, or the key's `project_id` differs |
+| `--target production` | `--project streamhub-1c27a`, `--confirm-production-read`, `--json`, and either `--out <file>` or `--preflight` (not both) | `--ids`; a flag given twice; any other project or a `demo-*` one; `CI` or `VITEST` set; any emulator variable set; any variable that could change the credential, endpoint, certificate, proxy or preloaded code (`PRODUCTION_FORBIDDEN_VARS` in [auditTarget.ts](../../scripts/audit/auditTarget.ts), both spellings of `GOOGLE_APPLICATION_CREDENTIALS` included); `GCLOUD_PROJECT` / `GOOGLE_CLOUD_PROJECT` naming another project |
 
-There is deliberately no npm script for production.
+Passing these guards is not permission to run: the identity check comes next
+and refuses everything in PR-0c.1. A refusal means stop and report.
+**Clearing a variable to get past a guard (`env -u …`) is against the
+runbook.** There is deliberately no npm script for production. Production
+never reads `.env.local`.
 
 ## What the numbers mean
 
@@ -169,9 +182,10 @@ query returned.
 On the emulator, and for a production run in a quiet window, the reads take
 well under a second. Before D7 the proposal is:
 
-1. **Default:** run in a window with no permission edits planned, and read the
-   start and finish times in the report. If an edit is known to have landed in
-   between, run again.
+1. **Default (accepted as F8):** run in a window with no permission edits
+   planned, and read the start and finish times in the report. If an edit is
+   known to have landed in between, mark the result as possibly
+   inconsistent. **Do not run again** without a new owner approval (D7-A).
 2. **If a consistent snapshot is required:** read the four collections in one
    read-only transaction (`runTransaction(..., { readOnly: true, readTime })`),
    which gives every query the same read time. This changes the adapter from
@@ -188,23 +202,148 @@ well under a second. Before D7 the proposal is:
 - `folders.isActive` is counted but does not change access: the server walks
   inactive folders too.
 
-## Before any production run
+## Production (closed until PR-0c.2)
 
-1. The owner approves the run (D7), with a date and who runs it.
-2. **Cost.** The report prints *documents returned* and an *estimated billed
-   reads*. The estimate counts one read per document, plus one for each query
-   that returns nothing, because Firestore bills a minimum read per query. It
-   is an estimate, not an invoice. Expected size:
-   - The newest counts are 35 dashboards and 22 folders, from the Production
-     Readiness Assessment of 2026-12-23 (as cited in the PR #559 review). An
-     older count of 34 dashboards and 13 folders is from 2026-10-07.
-   - With users and groups added, a run returns on the order of a hundred
-     documents. That is far inside Firestore's free quota of 50,000 reads a
-     day. No new production read was made to get these numbers.
-3. Run it from the owner's machine with `.env.local`, never from CI. Keep the
-   output in the terminal or in a private note, not in the repo. Add `--ids`
-   only if a dashboard has to be found.
-4. **Known gap:** the production service account can also write. The audit is
-   read-only because of its code, not because of IAM. A read-only identity
-   (for example `roles/datastore.viewer`) would close that gap. That is an IAM
-   change for the owner to decide and is not part of this PR.
+Built in PR-0c.1, after three review rounds (F12–F27). The design and its
+evidence are in [Technical Design v2 § PR-0c.1](technical-design-v2.md#pr-0c1-as-built).
+**None of the steps below is approved yet.**
+
+### Order of approvals
+
+1. **PR-0c.1** (this code): the production path, closed.
+2. **D7-A0**: the owner approves creating the service account
+   `streamhub-audit-ro`, with no key and no role binding yet, and passes on
+   its numeric unique ID.
+3. **PR-0c.2** (configuration PR): pins that unique ID in
+   [productionIdentity.ts](../../scripts/audit/productionIdentity.ts), with
+   the docs. Production is open in code from then on.
+4. **D7-A**: the owner approves one run. The approval covers the IAM
+   bindings and their time window, the preflight, one run at a named commit,
+   where the report is kept, and taking the access away afterwards.
+5. **D7-B**: after reading the result, the owner decides the maximum folder
+   depth. If a folder cycle is found, Technical Design v2 (the known-issue
+   line on the skipped client tests) applies: those tests run for real before
+   PR-3b.
+
+### Credential: a 900-second token on stdin, nothing else
+
+- The audit runs as `streamhub-audit-ro@streamhub-1c27a.iam.gserviceaccount.com`.
+  It reads the database through `roles/datastore.viewer`, conditioned on the
+  `(default)` database and on a time window. The owner gets
+  `roles/iam.serviceAccountTokenCreator` on that one account, for the same
+  window. There is **no key**.
+- [run-production-audit.sh](../../scripts/run-production-audit.sh) logs in to
+  gcloud inside a fresh `mktemp -d` directory (mode 700). That keeps the
+  owner's own gcloud login and ADC untouched. It then pipes
+  `gcloud auth print-access-token --impersonate-service-account=… --lifetime=900`
+  into the audit. The token is never in argv, the environment or a file.
+- The audit proves the token before using it
+  ([tokenCheck.ts](../../scripts/audit/tokenCheck.ts)). tokeninfo must give:
+  - the account's email, verified. A token with no email is refused even when
+    `azp` matches, because a delegated user token looks like that;
+  - `azp`, and `aud`/`sub` when present, equal to the pinned unique ID;
+  - more than 150 s and at most 900 s left, with `exp` consistent;
+  - the scopes `userinfo.email` and `cloud-platform`.
+
+  Every answer is parsed with duplicate keys refused
+  ([strictJson.ts](../../scripts/audit/strictJson.ts)). After tokeninfo, the
+  project's `testIamPermissions` must grant none of the write permissions.
+  That check is defence in depth only.
+- Firestore receives exactly that token
+  ([productionAuth.ts](../../scripts/audit/productionAuth.ts),
+  [productionFirestore.ts](../../scripts/audit/productionFirestore.ts)). It is
+  given an `auth` object of its own and never looks anywhere else for a
+  credential: not `GOOGLE_APPLICATION_CREDENTIALS` in either spelling, not
+  the gcloud file, not the metadata server. The client also skips the gRPC
+  DNS TXT lookup.
+- `tests/scripts/productionTransport.test.ts` checks this offline. It runs
+  the real modules against a local TLS gRPC endpoint, refuses every other
+  connection before it is made, and plants decoy ADC files. Each RPC must
+  carry exactly one `authorization` value, the validated token. Negative
+  controls cover a wrong token, a missing header and a duplicate header.
+
+### Order of one run
+
+Each step runs only if all before it passed:
+
+1. identity pinned;
+2. clean git tree (its SHA goes in the report);
+3. report file created;
+4. token read from stdin;
+5. tokeninfo;
+6. testIamPermissions;
+7. Firestore reads;
+8. the runtime-binding check: the SDK touched nothing but the bound
+   credential, and asked for headers.
+
+`--preflight` stops after step 6, before any Firestore read, and writes no
+file.
+
+### The report file
+
+- `--out` must be an absolute `.json` path outside the repository. Its
+  directory must exist, belong to you, have mode 700 and not be a link.
+- The file is created as `<out>.partial` with `O_EXCL|O_NOFOLLOW`, mode 0600,
+  under umask 077. When the run ends it becomes `<out>`, through link(), so
+  an existing file is never replaced.
+- An existing `<out>` or `<out>.partial` refuses the run.
+- The status is `complete`, or `failed` with its `stage` and a fixed `code`.
+- The `identity` block keeps three things apart:
+  - `expectedPrincipal`: the pinned account;
+  - `validatedPrincipal`: what tokeninfo confirmed;
+  - `runtimeBinding`: header calls, SDK writes, and refused accesses, which
+    must be none.
+
+  `serverConfirmed` is `not-collected` unless the owner turns on Firestore
+  Data Access logs for the window.
+- **Cost** is an estimate: about one billed read per document returned, at
+  least one per query. The free quota is shared with production traffic and
+  is not guaranteed to cover the run.
+
+### Retries and the timeout
+
+- One CLI invocation is one attempt; the audit never retries.
+- Inside one query, the Firestore SDK can resend a request.
+  - Measured offline: a `PERMISSION_DENIED` that arrives before any response
+    is sent three times in all. The client received status 7 with the
+    server's trailer.
+  - The cause is google-gax's `retry-request` (`noResponseRetries: 2`), which
+    ignores the status code. It is not RunQuery's retry codes.
+- The whole invocation ends at **120 s**, whatever the SDK is doing. A
+  timeout, Ctrl-C (SIGINT) or SIGTERM writes the failure record before exit:
+  `TIMEOUT` / `INTERRUPTED`, exit 1 / 130 / 143.
+
+### Stop rules
+
+- **The run is incomplete** if any of these is true. Then report only the
+  `stage` and `code`, and **never rerun without a new approval**:
+  - the exit code is not 0;
+  - `<out>` is missing, empty or not valid JSON;
+  - a `.partial` remains, as after a kill or a power cut;
+  - `status` is not `complete`.
+- A guard refusal means stop. Do not change the environment to get past it.
+- The wrapper reports `AUDIT_RESULT` and `CLEANUP_RESULT` apart.
+  `CLEANUP INCOMPLETE`, such as a failed revoke, is never hidden. It exits
+  non-zero even when the audit succeeded. The owner then revokes and removes
+  the directory by hand.
+- If an earlier `streamhub-audit.*` directory is found in `$TMPDIR`, the
+  wrapper stops and deletes nothing.
+
+### Before the run (owner, under D7-A)
+
+1. Check the bindings with Policy Troubleshooter, on the database resource
+   `//firestore.googleapis.com/projects/streamhub-1c27a/databases/(default)`.
+   For the audit SA:
+   - `datastore.entities.get` / `.list`: granted inside the window, not
+     after it;
+   - `datastore.entities.create` / `update` / `delete` and
+     `datastore.databases.update` / `export` / `import`: not granted.
+
+   For the owner, `iam.serviceAccounts.getAccessToken` on the SA: granted
+   inside the window only. Any unclear or `UNKNOWN` result means stop. Keep
+   the results outside the repository.
+2. Confirm the SA has no user-managed key.
+3. Run `bash scripts/run-production-audit.sh preflight`, then, once,
+   `bash scripts/run-production-audit.sh run <absolute path>/effective-access-<date>.json`
+   from a clean checkout of the approved commit.
+4. Afterwards, remove both bindings and disable the account.
