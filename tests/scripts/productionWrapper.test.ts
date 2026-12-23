@@ -15,7 +15,7 @@
  */
 
 import { spawn, spawnSync } from 'node:child_process'
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -24,7 +24,16 @@ const ROOT = resolve(import.meta.dirname, '../..')
 const REAL_WRAPPER = resolve(ROOT, 'scripts/run-production-audit.sh')
 const SA = 'streamhub-audit-ro@streamhub-1c27a.iam.gserviceaccount.com'
 
+const SNAPSHOT_FN = `# Records what the replaced directory holds, for the test to compare after the run
+snapshot() {
+  ( cd "$CLOUDSDK_CONFIG" && for f in $(ls -A | sort); do
+      if [ -L "$f" ]; then echo "$f -> $(readlink "$f")"; else echo "$f: $(cat "$f")"; fi
+    done ) > "$FAKE_LOG.before"
+}
+`
+
 const FAKE_GCLOUD = `#!/usr/bin/env bash
+${SNAPSHOT_FN}
 echo "gcloud|$CLOUDSDK_CONFIG|$*" >> "$FAKE_LOG"
 case "$1 $2" in
   "auth login")
@@ -34,6 +43,11 @@ case "$1 $2" in
     echo "ya29.WRAPPERSYNTHETIC0123456789abcdef"; exit 0 ;;
   "auth revoke")
     [ "\${FAKE_REVOKE:-ok}" = fail ] && exit 1
+    if [ "\${FAKE_REVOKE:-ok}" = swap ]; then
+      # The directory is replaced while revoke runs
+      rm -rf "$CLOUDSDK_CONFIG"; mkdir -m 700 "$CLOUDSDK_CONFIG"; printf 'during-revoke' > "$CLOUDSDK_CONFIG/keep.txt"
+      snapshot; exit 0
+    fi
     rm -f "$CLOUDSDK_CONFIG/credentials.db"; exit 0 ;;
 esac
 exit 9
@@ -41,6 +55,7 @@ exit 9
 
 // Fixture only: stands in for scripts/audit-identity-check.ts and the audit CLI
 const FAKE_TSX = `#!/usr/bin/env bash
+${SNAPSHOT_FN}
 echo "tsx|$CLOUDSDK_CONFIG|$*" >> "$FAKE_LOG"
 case "$1" in
   scripts/audit-identity-check.ts) exit "\${FAKE_IDENTITY_EXIT:-0}" ;;
@@ -51,8 +66,19 @@ case "$1" in
       ok) exit 0 ;;
       fail) exit 1 ;;
       hang) echo started > "$FAKE_LOG.audit"; sleep 20; exit 0 ;;
-      swap-dir) rm -rf "$CLOUDSDK_CONFIG"; mkdir -m 700 "$CLOUDSDK_CONFIG"; touch "$CLOUDSDK_CONFIG/credentials.db"; exit 0 ;;
-      same-inode) for f in "$CLOUDSDK_CONFIG"/.[!.]* "$CLOUDSDK_CONFIG"/*; do rm -f "$f"; done; touch "$CLOUDSDK_CONFIG/credentials.db"; exit 0 ;;
+      swap-*|same-inode)
+        if [ "\${FAKE_AUDIT}" = same-inode ]; then
+          for f in "$CLOUDSDK_CONFIG"/.[!.]* "$CLOUDSDK_CONFIG"/*; do rm -f "$f"; done
+        else
+          rm -rf "$CLOUDSDK_CONFIG"; mkdir -m 700 "$CLOUDSDK_CONFIG"
+        fi
+        printf 'swapped' > "$CLOUDSDK_CONFIG/credentials.db"
+        printf 'keep' > "$CLOUDSDK_CONFIG/keep.txt"
+        case "\${FAKE_AUDIT}" in
+          swap-status) printf 'unchanged' > "$CLOUDSDK_CONFIG/pipe-status" ;;
+          swap-symlink) ln -s "$FAKE_SENTINEL" "$CLOUDSDK_CONFIG/pipe-status" ;;
+        esac
+        snapshot; exit 0 ;;
     esac ;;
 esac
 exit 9
@@ -243,15 +269,51 @@ describe('run-production-audit.sh — fixture with a fake audit CLI (F32)', { ti
     expect(r.stderr.includes('CLEANUP INCOMPLETE')).toBe(kept)
   })
 
-  // swap-dir: removed and recreated (Linux often gives it the old inode back);
-  // same-inode: emptied in place — inode and owner unchanged, only the marker is gone
-  it.each(['swap-dir', 'same-inode'])('a directory replaced during the run (%s) is not touched: no revoke, no delete, exit 70', async (how) => {
-    const r = await fixture(['preflight'], { FAKE_AUDIT: how })
+  /** The directory's contents as the fake recorded them, in the same form */
+  function contents(dir: string): string {
+    return readdirSync(dir).sort().map((f) => {
+      const p = join(dir, f)
+      return lstatSync(p).isSymbolicLink() ? `${f} -> ${readlinkSync(p)}` : `${f}: ${readFileSync(p, 'utf8')}`
+    }).join('\n') + '\n'
+  }
+
+  // swap-*: removed and recreated (Linux often gives it the old inode back);
+  // same-inode: emptied in place — inode and owner unchanged, only the marker gone.
+  // In every case the replaced directory must come out exactly as it went in (F33).
+  it.each([
+    ['swap-dir', 'no pipe-status — none may be created'],
+    ['swap-status', 'a pipe-status that must keep its content'],
+    ['swap-symlink', 'a pipe-status symlink whose target must not change'],
+    ['same-inode', 'marker gone, inode and owner the same'],
+  ])('a directory replaced during the audit (%s: %s) is not changed at all, exit 70', async (how) => {
+    const sentinel = join(base, 'sentinel.txt')
+    writeFileSync(sentinel, 'sentinel-original')
+    const r = await fixture(['preflight'], { FAKE_AUDIT: how, FAKE_SENTINEL: sentinel })
     expect(r.code).toBe(70)
     expect(r.stdout).toContain('CLEANUP_RESULT revoke=not attempted (directory is not the one this run created) dir=not touched')
     expect(r.stderr).toContain('CLEANUP INCOMPLETE')
     expect(gcloudCalls(r)).not.toContain('auth revoke --all')
-    expect(auditDirs()).toHaveLength(1)
+    const [dir] = auditDirs()
+    expect(dir).toBeDefined()
+    expect(contents(join(tmp, dir!))).toBe(readFileSync(`${log}.before`, 'utf8'))
+    expect(existsSync(join(tmp, dir!, 'pipe-status'))).toBe(how === 'swap-status' || how === 'swap-symlink')
+    expect(readFileSync(sentinel, 'utf8')).toBe('sentinel-original')
+  })
+
+  it('a directory replaced while revoke runs is not deleted or changed, exit 70', async () => {
+    const r = await fixture(['preflight'], { FAKE_REVOKE: 'swap' })
+    expect(r.code).toBe(70)
+    expect(r.stdout).toContain('CLEANUP_RESULT revoke=ok dir=not touched (it changed during revoke)')
+    expect(r.stderr).toContain('CLEANUP INCOMPLETE')
+    const [dir] = auditDirs()
+    expect(contents(join(tmp, dir!))).toBe(readFileSync(`${log}.before`, 'utf8'))
+  })
+
+  it('the wrapper writes nothing into its directory after the marker: a normal run leaves only what gcloud put there', async () => {
+    const r = await fixture(['preflight'], { FAKE_REVOKE: 'fail' })
+    expect(r.code).toBe(70)
+    const [dir] = auditDirs()
+    expect(readdirSync(join(tmp, dir!)).sort()).toEqual(['.streamhub-audit-marker', 'credentials.db'])
   })
 
   it('an earlier directory stops the wrapper, which neither deletes it nor calls gcloud', async () => {

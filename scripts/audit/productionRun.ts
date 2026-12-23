@@ -22,7 +22,9 @@
  *   git is bounded by its own timeout, the rest is local work.
  * - A report write that fails (write, fsync or link) ends with
  *   REPORT_WRITE_FAILED at stage WRITE. Nothing claims a record exists when
- *   none could be written (F30).
+ *   none could be written (F30). A report that is published but leaves its
+ *   `.partial` behind ends with REPORT_PARTIAL_CLEANUP_FAILED, exit 1: the
+ *   report exists, the run is still incomplete (F34).
  * - Everything printed is fixed text or a fixed code.
  */
 
@@ -90,40 +92,54 @@ export async function runProductionAudit(options: ProductionOptions, deps: Produ
 
   const target = { projectId: deps.identity?.projectId ?? null, databaseId: deps.identity?.databaseId ?? null }
 
-  /**
-   * Synchronous: safe from a timer or signal handler. Writes the failure
-   * record once and says whether it is really on disk — a write that fails is
-   * never reported as recorded (F30).
-   */
-  const recordFailure = (code: string): 'recorded' | 'not-written' | 'no-file' => {
+  /** Set just before the complete report is handed to the writer */
+  let completeAttempted = false
+
+  type Written = 'recorded' | 'recorded-partial-left' | 'complete-partial-left' | 'not-written' | 'no-file'
+
+  /** What is on disk now, read from the writer — never assumed (F30, F34). */
+  const onDisk = (): Written => {
     if (!writer) return 'no-file'
-    if (writer.finished) return writer.published ? 'recorded' : 'not-written'
-    try {
-      writer.finish({
-        schema: REPORT_SCHEMA,
-        status: 'failed',
-        stage,
-        code,
-        tool,
-        target,
-        identity: { expectedPrincipal: AUDIT_SA_EMAIL, validatedPrincipal: tokenEvidence },
-        startedAt,
-        failedAt: new Date(now()).toISOString(),
-        rerun: 'Not without a new owner approval (D7-A)',
-      })
-      return 'recorded'
-    } catch {
-      return 'not-written'
-    }
+    if (!writer.published) return 'not-written'
+    if (completeAttempted) return writer.partialLeft ? 'complete-partial-left' : 'recorded'
+    return writer.partialLeft ? 'recorded-partial-left' : 'recorded'
   }
 
-  const report = (code: string, message: string, written: 'recorded' | 'not-written' | 'no-file') => {
-    const where = written === 'recorded'
-      ? 'failure recorded in the report'
-      : written === 'not-written'
-        ? 'NO report or failure record could be written (a .partial file may remain) — the run is incomplete'
-        : 'no report file was created'
-    deps.err(`❌ ${message} [${code}, stage ${stage}] — ${where}. Do not rerun without a new approval.`)
+  /**
+   * Synchronous: safe from a timer or signal handler. Writes the failure
+   * record once, then reports what really is on disk.
+   */
+  const recordFailure = (code: string): Written => {
+    if (writer && !writer.finished) {
+      try {
+        writer.finish({
+          schema: REPORT_SCHEMA,
+          status: 'failed',
+          stage,
+          code,
+          tool,
+          target,
+          identity: { expectedPrincipal: AUDIT_SA_EMAIL, validatedPrincipal: tokenEvidence },
+          startedAt,
+          failedAt: new Date(now()).toISOString(),
+          rerun: 'Not without a new owner approval (D7-A)',
+        })
+      } catch {
+        // onDisk() tells what came of it
+      }
+    }
+    return onDisk()
+  }
+
+  const WHERE: Record<Written, string> = {
+    'recorded': 'failure recorded in the report',
+    'recorded-partial-left': 'failure recorded in the report, but its .partial file could not be removed — the run is incomplete',
+    'complete-partial-left': 'the final report was written, but its .partial file could not be removed — the run is incomplete',
+    'not-written': 'NO report or failure record could be written (a .partial file may remain) — the run is incomplete',
+    'no-file': 'no report file was created',
+  }
+  const report = (code: string, message: string, written: Written) => {
+    deps.err(`❌ ${message} [${code}, stage ${stage}] — ${WHERE[written]}. Do not rerun without a new approval.`)
   }
 
   // The deadline stays armed until the very end, SDK shutdown included (F31).
@@ -214,6 +230,7 @@ export async function runProductionAudit(options: ProductionOptions, deps: Produ
     if (ended) return 1
     if (!writer) throw new AuditError('Internal: no report file', 'OUT_MISSING')
     // Synchronous from here to the return: the timer cannot interleave
+    completeAttempted = true
     writer.finish({
       schema: REPORT_SCHEMA,
       status: 'complete',

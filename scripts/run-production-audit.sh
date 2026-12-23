@@ -23,11 +23,13 @@
 #      for streamhub-audit-ro straight into the audit's stdin. The token is
 #      never in argv, the environment or a file.
 #   5. Cleanup, always (exit, Ctrl-C, SIGTERM), only on the directory it made
-#      (checked by inode, owner and a random marker file) (F29):
+#      (checked by inode, owner and a random marker file, again after revoke;
+#      the wrapper never writes into it after creating the marker) (F29, F33):
 #        - revoke succeeded, or no login was stored  → delete the directory;
 #        - revoke FAILED                             → KEEP the directory
 #          (mode 700) for manual recovery and say how to finish it;
-#        - the directory is not the one it made      → touch nothing.
+#        - the directory is not the one it made      → touch nothing,
+#          before revoke or after it.
 #
 # The audit result and the cleanup result are reported apart (F27). An
 # incomplete cleanup is never hidden: CLEANUP INCOMPLETE, and a non-zero exit
@@ -96,6 +98,15 @@ PIPE_PID=''
 CLEANED=0
 CLEANUP_CODE=0
 
+# Read-only: is $AUDIT_DIR still the directory this run created? Inode, owner
+# and the random marker must all match. Checked before every step that acts on
+# the directory, including after revoke (F33).
+dir_is_ours() {
+  [ -d "$AUDIT_DIR" ] && [ ! -L "$AUDIT_DIR" ] \
+    && [ "$(inode_of "$AUDIT_DIR")" = "$AUDIT_INODE" ] && [ "$(owner_of "$AUDIT_DIR")" = "$AUDIT_UID" ] \
+    && [ -f "$MARKER_FILE" ] && [ ! -L "$MARKER_FILE" ] && [ "$(cat "$MARKER_FILE" 2>/dev/null)" = "$AUDIT_MARKER" ]
+}
+
 cleanup() {
   [ "$CLEANED" = 1 ] && return "$CLEANUP_CODE"
   CLEANED=1
@@ -106,34 +117,37 @@ cleanup() {
   fi
 
   local revoke dir
-  if [ ! -d "$AUDIT_DIR" ] || [ -L "$AUDIT_DIR" ] \
-    || [ "$(inode_of "$AUDIT_DIR")" != "$AUDIT_INODE" ] || [ "$(owner_of "$AUDIT_DIR")" != "$AUDIT_UID" ] \
-    || [ ! -f "$MARKER_FILE" ] || [ -L "$MARKER_FILE" ] || [ "$(cat "$MARKER_FILE" 2>/dev/null)" != "$AUDIT_MARKER" ]; then
+  if ! dir_is_ours; then
     revoke='not attempted (directory is not the one this run created)'
     dir='not touched'
     CLEANUP_CODE=1
-  elif [ -e "$AUDIT_DIR/credentials.db" ]; then
-    if CLOUDSDK_CONFIG="$AUDIT_DIR" gcloud auth revoke --all >/dev/null 2>&1; then
-      revoke='ok'
-    else
-      revoke='FAILED'
-      CLEANUP_CODE=1
-    fi
   else
-    revoke='skipped (no login stored)'
-  fi
-
-  if [ "$CLEANUP_CODE" = 0 ]; then
-    if rm -rf -- "$AUDIT_DIR" && [ ! -e "$AUDIT_DIR" ]; then
-      dir='removed'
+    if [ -e "$AUDIT_DIR/credentials.db" ]; then
+      if CLOUDSDK_CONFIG="$AUDIT_DIR" gcloud auth revoke --all >/dev/null 2>&1; then
+        revoke='ok'
+      else
+        revoke='FAILED'
+        CLEANUP_CODE=1
+      fi
     else
-      dir='FAILED to remove'
-      CLEANUP_CODE=1
+      revoke='skipped (no login stored)'
     fi
-  elif [ "$revoke" = 'FAILED' ]; then
-    # Keep it: the stored login can only be revoked from here
-    chmod 700 "$AUDIT_DIR" 2>/dev/null
-    dir='KEPT for manual recovery (mode 700)'
+    # Check again: the directory could have changed while gcloud ran
+    if ! dir_is_ours; then
+      dir='not touched (it changed during revoke)'
+      CLEANUP_CODE=1
+    elif [ "$CLEANUP_CODE" = 0 ]; then
+      if rm -rf -- "$AUDIT_DIR" && [ ! -e "$AUDIT_DIR" ]; then
+        dir='removed'
+      else
+        dir='FAILED to remove'
+        CLEANUP_CODE=1
+      fi
+    else
+      # Revoke failed: keep it — the stored login can only be revoked from here
+      chmod 700 "$AUDIT_DIR" 2>/dev/null
+      dir='KEPT for manual recovery (mode 700)'
+    fi
   fi
 
   echo "AUDIT_RESULT=$AUDIT_STATUS"
@@ -146,8 +160,8 @@ cleanup() {
         echo "  Recover it (runbook § Cleanup incomplete):"
         echo "    CLOUDSDK_CONFIG=\"$AUDIT_DIR\" gcloud auth revoke --all && rm -rf -- \"$AUDIT_DIR\""
         echo "  If revoke keeps failing, remove the access in Google Account → Security → Third-party connections (Google Cloud SDK), then delete the directory."
-      elif [ "$dir" = 'not touched' ]; then
-        echo "  The directory changed during the run, so nothing was revoked or deleted. Inspect $AUDIT_DIR by hand."
+      elif [ "${dir#not touched}" != "$dir" ]; then
+        echo "  The directory changed during the run, so the wrapper did not delete or change it. Inspect $AUDIT_DIR by hand."
       else
         echo "  The directory could not be removed: $AUDIT_DIR"
       fi
@@ -183,21 +197,26 @@ if ! gcloud auth login --quiet; then
   finish 1
 fi
 
-STATUS_FILE="$AUDIT_DIR/pipe-status"
+# The pipeline's result travels as the subshell's exit code, never through a
+# file: nothing is written into the audit directory, which may have been
+# replaced by the time the pipeline ends (F33). 254 = no token could be minted.
+readonly TOKEN_FAILED=254
 (
   gcloud auth print-access-token --impersonate-service-account="$SA" --lifetime="$LIFETIME" \
     | "$TSX" scripts/audit-effective-access.ts --target production --project "$PROJECT" \
         --confirm-production-read --json "${AUDIT_ARGS[@]}"
-  echo "${PIPESTATUS[0]} ${PIPESTATUS[1]}" > "$STATUS_FILE"
+  codes=("${PIPESTATUS[@]}")
+  if [ "${codes[0]}" != 0 ]; then exit "$TOKEN_FAILED"; fi
+  exit "${codes[1]}"
 ) &
 PIPE_PID=$!
 wait "$PIPE_PID"
+PIPE_CODE=$?
 PIPE_PID=''
 
-read -r TOKEN_CODE AUDIT_CODE < "$STATUS_FILE" || { TOKEN_CODE='?'; AUDIT_CODE=1; }
-if [ "$TOKEN_CODE" != 0 ]; then
-  AUDIT_STATUS="failed (token could not be minted: gcloud exit $TOKEN_CODE; audit exit $AUDIT_CODE)"
+if [ "$PIPE_CODE" = "$TOKEN_FAILED" ]; then
+  AUDIT_STATUS='failed (token could not be minted)'
   finish 1
 fi
-if [ "$AUDIT_CODE" = 0 ]; then AUDIT_STATUS='ok'; else AUDIT_STATUS="failed (audit exit $AUDIT_CODE)"; fi
-finish "$AUDIT_CODE"
+if [ "$PIPE_CODE" = 0 ]; then AUDIT_STATUS='ok'; else AUDIT_STATUS="failed (audit exit $PIPE_CODE)"; fi
+finish "$PIPE_CODE"

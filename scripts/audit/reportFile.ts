@@ -27,13 +27,17 @@ export interface ReportWriter {
   /**
    * Write the final JSON and publish it under the requested name. Once only.
    * Throws AuditError REPORT_WRITE_FAILED (fixed text, no path, no raw error)
-   * when a write, fsync or link fails; the writer is then spent.
+   * when a write, fsync or link fails — nothing published. Throws
+   * REPORT_PARTIAL_CLEANUP_FAILED when the report is published but its
+   * `.partial` could not be removed. The writer is spent either way.
    */
   finish(report: unknown): void
   /** True once finish() has been called, whatever the outcome */
   readonly finished: boolean
-  /** True only when the report is on disk under its final name */
+  /** True when the report is on disk under its final name */
   readonly published: boolean
+  /** Published, but the `.partial` could not be removed: an incomplete run */
+  readonly partialLeft: boolean
 }
 
 function refuse(code: string, message: string): never {
@@ -86,13 +90,16 @@ export function prepareReportFile(outPath: string, repoRoot: string): ReportWrit
 
   // open → published, or open → write-failed. Either way it is final: nothing
   // is written twice, and a failed write never claims a record exists.
-  let state: 'open' | 'published' | 'write-failed' = 'open'
+  let state: 'open' | 'published' | 'published-partial-left' | 'write-failed' = 'open'
   return {
     get finished() {
       return state !== 'open'
     },
     get published() {
-      return state === 'published'
+      return state === 'published' || state === 'published-partial-left'
+    },
+    get partialLeft() {
+      return state === 'published-partial-left'
     },
     finish(report: unknown) {
       if (state !== 'open') return
@@ -114,12 +121,15 @@ export function prepareReportFile(outPath: string, repoRoot: string): ReportWrit
         // The .partial stays: it is the sign of an incomplete run. No path or raw error is shown.
         throw new AuditError('The report could not be written — no report and no failure record exist; the .partial file marks the run as incomplete', 'REPORT_WRITE_FAILED')
       }
-      state = 'published'
       try {
         unlinkSync(partialPath)
       } catch {
-        // The report is published; a leftover .partial only makes the next run refuse to start
+        // The report is on disk under its final name, but a .partial is left:
+        // by the runbook that is an incomplete run, so it must not end as success (F34)
+        state = 'published-partial-left'
+        throw new AuditError('The report was written under its final name, but its .partial file could not be removed — the run is incomplete', 'REPORT_PARTIAL_CLEANUP_FAILED')
       }
+      state = 'published'
     },
   }
 }

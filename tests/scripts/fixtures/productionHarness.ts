@@ -172,6 +172,11 @@ const reportFds = new Set<number>()
     if (FAULT === 'link' && String(from).endsWith('.json.partial')) throw ioError('EEXIST')
     return origLinkSync.call(this, from, to)
   } as typeof fs.linkSync
+  const origUnlinkSync = fs.unlinkSync
+  fs.unlinkSync = function (this: unknown, path: fs.PathLike) {
+    if (FAULT === 'unlink' && String(path).endsWith('.json.partial')) throw ioError('EACCES')
+    return origUnlinkSync.call(this, path)
+  } as typeof fs.unlinkSync
   syncBuiltinESMExports()
 }
 

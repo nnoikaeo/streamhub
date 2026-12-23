@@ -245,6 +245,35 @@ describe.concurrent('production audit transport, offline (real modules, local TL
     })
   })
 
+  describe('the .partial cannot be removed after the report is published (F34)', () => {
+    it('complete report: REPORT_PARTIAL_CLEANUP_FAILED, exit 1, the report kept, the .partial left, no re-query', async () => {
+      const r = await runHarness('ok', { fault: 'unlink' })
+      expectIsolated(r)
+      expect(r.code).toBe(1)
+      expect(r.result!.rpcs.map(c => c.collection)).toEqual(['users', 'groups', 'folders', 'dashboards'])
+      expect(r.stderr).toContain('[REPORT_PARTIAL_CLEANUP_FAILED, stage WRITE]')
+      expect(r.stderr).toContain('the final report was written, but its .partial file could not be removed — the run is incomplete')
+      expect(r.stderr).not.toContain('NO report')
+      expect(r.stderr).not.toContain('Report written (status: complete)')
+      expect(r.stderr).not.toContain(r.out)
+      expect(r.stderr).not.toMatch(/EACCES|harness fault/)
+      // The report stands, unchanged; the .partial beside it marks the run incomplete
+      expect(report(r.out)).toMatchObject({ status: 'complete' })
+      expect(existsSync(`${r.out}.partial`)).toBe(true)
+      expect(() => prepareReportFile(r.out, ROOT)).toThrow(expect.objectContaining({ code: 'OUT_EXISTS' }))
+    })
+
+    it('failure record: still exit 1, says the record exists and the .partial is left', async () => {
+      const r = await runHarness('permanent', { fault: 'unlink' })
+      expectIsolated(r)
+      expect(r.code).toBe(1)
+      expect(r.stderr).toContain('[GRPC_PERMISSION_DENIED, stage FIRESTORE_READ]')
+      expect(r.stderr).toContain('failure recorded in the report, but its .partial file could not be removed — the run is incomplete')
+      expect(report(r.out)).toMatchObject({ status: 'failed', code: 'GRPC_PERMISSION_DENIED' })
+      expect(existsSync(`${r.out}.partial`)).toBe(true)
+    })
+  })
+
   describe('SDK shutdown stays under the deadline (F31)', () => {
     it('a terminate() that never resolves ends at the timeout, recorded as a failure', async () => {
       const r = await runHarness('ok', { fault: 'terminate-hang', timeoutMs: 3000 })
