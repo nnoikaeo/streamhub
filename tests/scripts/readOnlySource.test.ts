@@ -123,15 +123,23 @@ describe('audit source files: Firestore is reached only through firestoreSource'
   const read = (rel: string) => strip(readFileSync(resolve(root, rel), 'utf8'))
   const moduleFiles = readdirSync(resolve(root, 'audit')).map(f => `audit/${f}`)
 
-  it.each(moduleFiles)('%s imports no Firebase SDK', (rel) => {
-    expect(read(rel)).not.toMatch(/from ['"]firebase(-admin)?[/'"]/)
+  // The production client is built in one module and only typed in another;
+  // every other audit module stays SDK-free (P0-1 PR-0c.1)
+  const SDK_ALLOWED: Record<string, string> = {
+    'audit/productionFirestore.ts': "import { Firestore } from 'firebase-admin/firestore'",
+    'audit/productionRun.ts': "import type { Firestore } from 'firebase-admin/firestore'",
+  }
+
+  it.each(moduleFiles)('%s imports no Firebase SDK beyond its allowance', (rel) => {
+    const sdkImports = [...read(rel).matchAll(/^import .* from ['"]firebase(-admin)?[/'"][^\n]*$/gm)].map(m => m[0].trim())
+    expect(sdkImports).toEqual(SDK_ALLOWED[rel] ? [SDK_ALLOWED[rel]] : [])
   })
 
-  it('the CLI imports only app setup and getFirestore from firebase-admin', () => {
+  it('the CLI imports only app setup and getFirestore from firebase-admin (emulator path)', () => {
     const src = read('audit-effective-access.ts')
     const imports = [...src.matchAll(/import \{([^}]*)\} from ['"]firebase-admin\/[^'"]+['"]/g)]
       .flatMap(m => m[1]!.split(',').map(s => s.trim().replace(/^type /, '')).filter(Boolean))
-    expect(imports.sort()).toEqual(['App', 'cert', 'deleteApp', 'getFirestore', 'initializeApp'])
+    expect(imports.sort()).toEqual(['App', 'deleteApp', 'getFirestore', 'initializeApp'])
   })
 
   it('the CLI hands the Firestore instance straight to firestoreSource and uses it nowhere else', () => {
@@ -140,7 +148,25 @@ describe('audit source files: Firestore is reached only through firestoreSource'
     expect(src).toContain('firestoreSource(getFirestore(app))')
   })
 
-  it.each(['audit-effective-access.ts', ...moduleFiles])('%s writes no file', (rel) => {
-    expect(read(rel)).not.toMatch(/writeFile|appendFile|createWriteStream|mkdir/)
+  it('the production client is built once and read only through firestoreSource', () => {
+    const build = read('audit/productionFirestore.ts')
+    expect(build.match(/new Firestore\(/g)).toHaveLength(1)
+    expect(build).not.toMatch(/\.collection\(|\.doc\(|\.batch\(|runTransaction|bulkWriter/)
+    const run = read('audit/productionRun.ts')
+    expect(run).toContain('firestoreSource(db)')
+    expect(run).not.toMatch(/db\.(collection|doc|batch|runTransaction|bulkWriter|recursiveDelete)\b/)
+  })
+
+  const WRITE_CALLS = /writeFile|appendFile|createWriteStream|mkdir|writeSync|openSync|linkSync|renameSync|unlinkSync|copyFile|rmSync/
+
+  it.each(['audit-effective-access.ts', ...moduleFiles.filter(f => f !== 'audit/reportFile.ts')])('%s writes no file', (rel) => {
+    expect(read(rel)).not.toMatch(WRITE_CALLS)
+  })
+
+  it('reportFile.ts, the one writer, creates exclusively and never follows a link or replaces a file', () => {
+    const src = read('audit/reportFile.ts')
+    expect(src).toMatch(/O_CREAT \| constants\.O_EXCL \| constants\.O_WRONLY \| constants\.O_NOFOLLOW, 0o600/)
+    expect(src).not.toMatch(/writeFile|appendFile|createWriteStream|renameSync|copyFile|rmSync|mkdir/)
+    expect(src.match(/openSync\(/g)).toHaveLength(1)
   })
 })
