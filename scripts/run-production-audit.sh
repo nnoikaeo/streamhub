@@ -116,52 +116,77 @@ cleanup() {
     wait "$PIPE_PID" 2>/dev/null
   fi
 
-  local revoke dir
+  # Decisions use these states, never the display text (F35):
+  #   identity: ours | changed-before-revoke | changed-during-revoke
+  #   revoke:   ok | failed | skipped | not-attempted
+  #   dir:      removed | remove-failed | kept | not-touched
+  local identity=ours revoke=not-attempted dir=not-touched
   if ! dir_is_ours; then
-    revoke='not attempted (directory is not the one this run created)'
-    dir='not touched'
-    CLEANUP_CODE=1
+    identity=changed-before-revoke
   else
     if [ -e "$AUDIT_DIR/credentials.db" ]; then
       if CLOUDSDK_CONFIG="$AUDIT_DIR" gcloud auth revoke --all >/dev/null 2>&1; then
-        revoke='ok'
+        revoke=ok
       else
-        revoke='FAILED'
-        CLEANUP_CODE=1
+        revoke=failed
       fi
     else
-      revoke='skipped (no login stored)'
+      revoke=skipped
     fi
     # Check again: the directory could have changed while gcloud ran
     if ! dir_is_ours; then
-      dir='not touched (it changed during revoke)'
-      CLEANUP_CODE=1
-    elif [ "$CLEANUP_CODE" = 0 ]; then
-      if rm -rf -- "$AUDIT_DIR" && [ ! -e "$AUDIT_DIR" ]; then
-        dir='removed'
-      else
-        dir='FAILED to remove'
-        CLEANUP_CODE=1
-      fi
-    else
-      # Revoke failed: keep it — the stored login can only be revoked from here
+      identity=changed-during-revoke
+    elif [ "$revoke" = failed ]; then
+      # Keep it: the stored login can only be revoked from here
       chmod 700 "$AUDIT_DIR" 2>/dev/null
-      dir='KEPT for manual recovery (mode 700)'
+      dir=kept
+    elif rm -rf -- "$AUDIT_DIR" && [ ! -e "$AUDIT_DIR" ]; then
+      dir=removed
+    else
+      dir=remove-failed
     fi
   fi
+  if [ "$identity" != ours ] || [ "$revoke" = failed ] || [ "$dir" = remove-failed ]; then
+    CLEANUP_CODE=1
+  fi
+
+  local revoke_text dir_text
+  case "$revoke" in
+    ok) revoke_text='ok' ;;
+    failed) revoke_text='FAILED' ;;
+    skipped) revoke_text='skipped (no login stored)' ;;
+    *) revoke_text='not attempted (directory is not the one this run created)' ;;
+  esac
+  case "$identity:$dir" in
+    changed-during-revoke:*) dir_text='not touched (it changed during revoke)' ;;
+    changed-before-revoke:*) dir_text='not touched' ;;
+    *:removed) dir_text='removed' ;;
+    *:kept) dir_text='KEPT for manual recovery (mode 700)' ;;
+    *) dir_text='FAILED to remove' ;;
+  esac
 
   echo "AUDIT_RESULT=$AUDIT_STATUS"
-  echo "CLEANUP_RESULT revoke=$revoke dir=$dir"
+  echo "CLEANUP_RESULT revoke=$revoke_text dir=$dir_text"
   if [ "$CLEANUP_CODE" != 0 ]; then
     {
       echo "CLEANUP INCOMPLETE — tell the owner now. Do not rerun."
-      if [ "$revoke" = 'FAILED' ]; then
+      # Identity first: never point a revoke or rm at a directory that is not ours
+      if [ "$identity" != ours ]; then
+        echo "  The directory at $AUDIT_DIR is not the one this run created (it changed $([ "$identity" = changed-during-revoke ] && echo 'during revoke' || echo 'during the run'))."
+        echo "  The wrapper did not delete or change it. Inspect that path by hand."
+        case "$revoke" in
+          ok) echo "  This run's gcloud login was revoked before the change was detected." ;;
+          failed) echo "  Revoking this run's gcloud login FAILED, and where that login is now cannot be confirmed." ;;
+          *) echo "  This run's gcloud login was not revoked, and where it is now cannot be confirmed." ;;
+        esac
+        if [ "$revoke" != ok ]; then
+          echo "  Remove it in Google Account → Security → Third-party connections (Google Cloud SDK)."
+        fi
+      elif [ "$revoke" = failed ]; then
         echo "  The gcloud login of this run is still stored in: $AUDIT_DIR"
         echo "  Recover it (runbook § Cleanup incomplete):"
         echo "    CLOUDSDK_CONFIG=\"$AUDIT_DIR\" gcloud auth revoke --all && rm -rf -- \"$AUDIT_DIR\""
         echo "  If revoke keeps failing, remove the access in Google Account → Security → Third-party connections (Google Cloud SDK), then delete the directory."
-      elif [ "${dir#not touched}" != "$dir" ]; then
-        echo "  The directory changed during the run, so the wrapper did not delete or change it. Inspect $AUDIT_DIR by hand."
       else
         echo "  The directory could not be removed: $AUDIT_DIR"
       fi

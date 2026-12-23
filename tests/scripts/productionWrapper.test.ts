@@ -43,10 +43,13 @@ case "$1 $2" in
     echo "ya29.WRAPPERSYNTHETIC0123456789abcdef"; exit 0 ;;
   "auth revoke")
     [ "\${FAKE_REVOKE:-ok}" = fail ] && exit 1
-    if [ "\${FAKE_REVOKE:-ok}" = swap ]; then
-      # The directory is replaced while revoke runs
+    if [ "\${FAKE_REVOKE:-ok}" = swap ] || [ "\${FAKE_REVOKE:-ok}" = swap-fail ]; then
+      # The directory is replaced while revoke runs; swap-fail then also fails the revoke
       rm -rf "$CLOUDSDK_CONFIG"; mkdir -m 700 "$CLOUDSDK_CONFIG"; printf 'during-revoke' > "$CLOUDSDK_CONFIG/keep.txt"
-      snapshot; exit 0
+      [ -n "\${FAKE_SENTINEL:-}" ] && ln -s "$FAKE_SENTINEL" "$CLOUDSDK_CONFIG/credentials.db"
+      snapshot
+      [ "\${FAKE_REVOKE}" = swap-fail ] && exit 1
+      exit 0
     fi
     rm -f "$CLOUDSDK_CONFIG/credentials.db"; exit 0 ;;
 esac
@@ -300,13 +303,47 @@ describe('run-production-audit.sh — fixture with a fake audit CLI (F32)', { ti
     expect(readFileSync(sentinel, 'utf8')).toBe('sentinel-original')
   })
 
-  it('a directory replaced while revoke runs is not deleted or changed, exit 70', async () => {
-    const r = await fixture(['preflight'], { FAKE_REVOKE: 'swap' })
-    expect(r.code).toBe(70)
-    expect(r.stdout).toContain('CLEANUP_RESULT revoke=ok dir=not touched (it changed during revoke)')
+  /** No revoke or rm command may name a directory whose identity did not match (F35) */
+  const expectNoUnsafeRecovery = (r: Result, dir: string) => {
+    const out = r.stdout + r.stderr
+    expect(out).not.toContain('gcloud auth revoke')
+    expect(out).not.toMatch(/rm -rf/)
+    expect(out).not.toContain('is still stored in')
+    expect(out).not.toContain(`CLOUDSDK_CONFIG="${dir}"`)
+  }
+
+  it.each([
+    ['revoke ok', 'swap', 'ok', 0, 70],
+    ['revoke FAILED, audit ok', 'swap-fail', 'ok', 0, 70],
+    ['revoke FAILED, audit failed', 'swap-fail', 'fail', 1, 1],
+  ] as const)('a directory replaced while revoke runs (%s): not deleted or changed, no recovery command for it', async (_n, revokeMode, auditMode, _a, code) => {
+    const sentinel = join(base, 'sentinel.txt')
+    writeFileSync(sentinel, 'sentinel-original')
+    const r = await fixture(['preflight'], { FAKE_REVOKE: revokeMode, FAKE_AUDIT: auditMode, FAKE_SENTINEL: sentinel })
+    expect(r.code).toBe(code)
+    expect(r.stdout).toContain(auditMode === 'ok' ? 'AUDIT_RESULT=ok' : 'AUDIT_RESULT=failed (audit exit 1)')
+    expect(r.stdout).toContain(`CLEANUP_RESULT revoke=${revokeMode === 'swap' ? 'ok' : 'FAILED'} dir=not touched (it changed during revoke)`)
     expect(r.stderr).toContain('CLEANUP INCOMPLETE')
+    expect(r.stderr).toContain('is not the one this run created (it changed during revoke)')
+    if (revokeMode === 'swap-fail') {
+      expect(r.stderr).toContain('Revoking this run\'s gcloud login FAILED, and where that login is now cannot be confirmed.')
+      expect(r.stderr).toContain('Third-party connections')
+    } else {
+      expect(r.stderr).toContain('This run\'s gcloud login was revoked before the change was detected.')
+    }
     const [dir] = auditDirs()
-    expect(contents(join(tmp, dir!))).toBe(readFileSync(`${log}.before`, 'utf8'))
+    const path = join(tmp, dir!)
+    expectNoUnsafeRecovery(r, path)
+    expect(contents(path)).toBe(readFileSync(`${log}.before`, 'utf8'))
+    expect(readFileSync(sentinel, 'utf8')).toBe('sentinel-original')
+  })
+
+  it('a directory replaced before revoke: no revoke, no recovery command for it', async () => {
+    const r = await fixture(['preflight'], { FAKE_AUDIT: 'swap-dir' })
+    expect(r.code).toBe(70)
+    expect(r.stderr).toContain('This run\'s gcloud login was not revoked, and where it is now cannot be confirmed.')
+    const [dir] = auditDirs()
+    expectNoUnsafeRecovery(r, join(tmp, dir!))
   })
 
   it('the wrapper writes nothing into its directory after the marker: a normal run leaves only what gcloud put there', async () => {
