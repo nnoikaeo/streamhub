@@ -47,6 +47,7 @@ Deployment is automated via GitHub Actions:
 
 - **Push to `main`** → auto-deploy to production (`deploy.yml`). A manual run (`workflow_dispatch`) deploys only from `main`; any other ref is skipped
 - **Pull request** → checks only (`pr-checks.yml`): tests, lint, typechecks (app, server, scripts, tests), build. No secrets, no deploy
+- **Pull request** → `rules-emulator.yml`: `firestore.rules` on the Firestore emulator (`npm run test:rules`). It installs a pinned Firebase CLI to run the emulator on `demo-streamhub` and nothing else, with no secrets. See [firestore-rules-tests.md](../REFERENCE/firestore-rules-tests.md)
 
 `vue-tsc` is pinned exactly in `devDependencies` (3.3.8), and it uses the project's own TypeScript (5.9.3). PR CI runs it as `node_modules/.bin/vue-tsc`, never `npx vue-tsc`: npx runs whatever copy it can find — its own cache, or the latest release with the TypeScript that release brings — even with `--no`, and exits 0 when the project has none installed. Before the pin, CI got TypeScript 6.0.3 that way: its DOM lib added `scrollMargin` to `IntersectionObserver`, the mock in `useLazyLoad.test.ts` stopped implementing it, and the tests typecheck failed with no change in this repo (#550). A missing binary is exit 127 and fails the job, and [workflows.test.ts](../../tests/config/workflows.test.ts) fails if `npx vue-tsc` comes back. To upgrade, change the version in `package.json` and run the four typechecks locally (`npx vue-tsc` on your machine resolves the pinned copy) before pushing.
 

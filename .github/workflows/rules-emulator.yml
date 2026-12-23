@@ -1,0 +1,65 @@
+name: Firestore Rules (emulator)
+
+# firestore.rules on the real Firestore emulator, through
+# @firebase/rules-unit-testing (npm run test:rules). Runs on every pull request,
+# with no access to deploy credentials.
+#
+# The Firebase CLI is installed here only to run the local emulator:
+# `firebase emulators:exec --project demo-streamhub`. A demo-* project is one
+# Firebase never creates, so nothing here can reach a real project, and the job
+# has no credentials to reach one with. The CLI version is pinned.
+#
+# tests/config/workflows.test.ts pins all of that: no `secrets.*`, no deploy,
+# the CLI install allowed in this file only and at an exact version, and every
+# npm script a pull request workflow runs either leaves Firebase alone or only
+# runs the emulator against a demo-* project.
+
+on:
+  pull_request:
+    branches: [main, develop]
+
+concurrency:
+  group: rules-emulator-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  rules:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      # The Firestore emulator is a Java program
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Firebase CLI (emulator only)
+        run: npm install --global firebase-tools@14.24.2
+
+      - name: Cache emulator binaries
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/firebase/emulators
+          key: firebase-emulators-14.24.2
+
+      - name: Rules tests
+        run: npm run test:rules

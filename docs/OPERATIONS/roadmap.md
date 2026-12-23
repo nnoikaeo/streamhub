@@ -355,6 +355,53 @@ One Data reviewed `/admin/invitations` and `/admin/users` and asked that the adm
 
 ---
 
+### Phase 12: Go-Live Readiness — Security & Operations
+
+**Goal:** close what the production readiness assessment (2026-12-23) found before StreamHub opens to about 150 users across companies. New features, #540 included, wait until this is done. No go-live date is fixed yet.
+
+**P0-1 — Firestore exposure and account-state enforcement** (Technical Design v2, Option C approved in principle):
+
+- **A** — embed URLs move out of `dashboards` into the server-only `dashboardSources`. Every rule requires an active profile. Dashboard and folder writes move to server routes (D1)
+- **B** — dashboards and folders are read through server APIs that check access, so names and grants stop crossing companies. B is part of the plan *before* real users from different companies go live
+
+Decisions (2026-12-23):
+
+| # | Decision |
+|---|---|
+| D1 | Dashboard and folder writes move to the server |
+| D2 | Migration runs one transaction per document. Maintenance and verification are strengthened (A3, A5) |
+| D3 | Archive instead of delete for the first release. A tombstone, if built, is kept 30 days |
+| D4 | Admins alone manage grants at first: no grants by moderators |
+| D5 | Moderators may archive within scope, with an audit entry. They may not change inheritance or restrictions, or move folders, at first |
+| D6 | `checkRevoked` on routes that manage sensitive data or permissions. The list is to be proposed |
+| D7 | Folder depth is not fixed yet. PR-0c is not approved to run on production |
+| D8 | `@firebase/rules-unit-testing` plus a narrow emulator exception in `workflows.test.ts` |
+| D9 | Release order follows Design v2 § 7.2, and every other section must match it |
+| D10 | Rehearsals use synthetic data |
+| D11 | `migrationBackups` (server-only) plus PITR and scheduled backups. No URL backups on a laptop |
+| D12 | The pilot list will be set later |
+| D13 | The timeline is not confirmed. Re-estimate full scope against a go-live minimum scope that drops operations, never security controls |
+
+Design amendments to settle before the PR they block:
+
+| # | Amendment | Blocks |
+|---|---|---|
+| A1 | Inventory every client write to `dashboards` and `folders`, including `admin/users/index.vue`, `utils/cascadeDelete.ts` and `utils/folderAssignment.ts`, because R1 denies them all | 2b–2e, 3a/3b, R1 |
+| A2 | Move moderator assignment to the server before R1. While #540 is open, close user delete in both the UI and the rules, so a delete can never succeed while its folder cascade fails | R1 |
+| A3 | Check the maintenance flag inside each write transaction, not only at the start of the request. Check the migration `runId` and refuse concurrent migrations | 2a, 2b, 5 |
+| A4 | Make the release order, compatibility matrix, rehearsal and D9 agree, including how long new rules take to reach listeners that are already open | release plan |
+| A5 | Migration verify covers the full id set, each URL against its original, the backup, unchanged metadata and grants, type and mode, `MISSING_URL`, `ORPHAN_SOURCE` and `ALREADY_DONE` | 5 |
+| A6 | Who may read `system/config.sourceMode`, and how, plus what happens when it is missing, unreadable or malformed after migration | 2a, 3a |
+| A7 | Access decisions use typed decision codes, never a `reason` string, with View / Manage / Source / Permissions / Delete kept apart | 0b |
+| A8 | Removing a restriction or turning inheritance on widens access, so both stay admin-only at first | 2d, 2e |
+| A9 | Tests for deactivate then reactivate within one session, a failed revoke, a retry after signing in again, and an embed token issued before its source changed | 1b, 1c, 2b |
+| A10 | The access matrix fixture is shared, but expected results are kept per layer (client, server API, Firestore rules), because a direct client write is denied even where the server allows it | 0b, R1 |
+
+Progress:
+
+- [ ] **PR-0a** — rules emulator infrastructure and the **R0 baseline** (`npm run test:rules`, [firestore-rules-tests.md](../REFERENCE/firestore-rules-tests.md)). It covers 491 cases, every collection × operation × ten principals, with each over-wide cell tagged KR-1…KR-7. It runs in CI as `rules-emulator.yml`. `firestore.rules` itself is unchanged
+- [ ] PR-0b onward, each waiting on review
+
 ## Remaining Backlog (non-blocking)
 
 Feature stubs, optional — app fully functional without them:

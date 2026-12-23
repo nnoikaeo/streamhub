@@ -122,6 +122,8 @@ Sign in with "ลงชื่อเข้าด้วย Google". The emulator's
 | `target.on@demo.test` / `target.off@demo.test` | user | `true` / `false` |
 | `legacy.noflag@demo.test` | user | field missing |
 
+**Rules tests.** `npm run test:rules` needs the same JDK but no running emulator: it starts the Firestore emulator itself, runs [tests/rules/](../../tests/rules/) against `firestore.rules`, and stops it. See [firestore-rules-tests.md](../REFERENCE/firestore-rules-tests.md).
+
 **Guards.** The client, the Admin SDK and the seed script all go through `decideEmulatorEnv` ([emulatorEnv.ts](../../shared/utils/emulatorEnv.ts)). Each refuses to start unless:
 
 - the project id starts with `demo-`

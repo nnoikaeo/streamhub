@@ -7,9 +7,9 @@
  * PUT /api/users/:uid/active (active admin, audited in the same transaction),
  * and the rules close the direct path.
  *
- * Like invitationRules.test.ts this reads the rules file as text. It is not an
- * emulator run (the emulator needs Java, which the dev machine lacks): it pins
- * what the file says. Whether Google enforces it is `npm run rules:verify`, and
+ * Like invitationRules.test.ts this reads the rules file as text: it pins what
+ * the file says. What the emulator actually enforces is tests/rules/
+ * (`npm run test:rules`). Whether Google enforces it is `npm run rules:verify`, and
  * whether the expressions behave as read here still needs an emulator or a
  * permitted live check — see TC 3.2.19.
  */
