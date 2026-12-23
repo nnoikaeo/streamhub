@@ -6,6 +6,8 @@ Nuxt 4 SPA (`ssr: false`) deployed on Firebase Hosting + Cloud Functions (Nitro,
 
 ## Critical Rules (read before acting)
 
+At the start of every StreamHub Phase 12 task, including PR-0b, read [Technical Design v2](docs/OPERATIONS/technical-design-v2.md) and the Phase 12 decisions and amendments in [roadmap.md](docs/OPERATIONS/roadmap.md). Use the same design file for implementation and independent review. Apply approved decisions over superseded proposals in the original text. Keep future design updates in this shared file.
+
 ### Git & Branching
 
 - **Always branch from `develop`**, not `main`
