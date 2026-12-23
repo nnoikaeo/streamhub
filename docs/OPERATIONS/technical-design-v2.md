@@ -17,7 +17,7 @@ Claude รับผิดชอบการพัฒนาและส่ง Dra
 
 ### PR-0b as built
 
-- สถานะ: รอรีวิว · โมดูล [shared/utils/dashboardAccess.ts](../../shared/utils/dashboardAccess.ts) แทนส่วนตัดสินสิทธิ์ใน `server/utils/companyAccess.ts` ซึ่งเหลือเพียง `validateCompanyAccess` Server เรียก `checkDashboardAccess()` (view decision) โดยตรงที่ `POST /api/embed/request` และ route JSON (`/api/mock/*`) และเรียก `filterAccessibleDashboards()` ที่ `GET /api/mock/folders` ส่วน Client ยังใช้ `checkAccess` เดิม
+- สถานะ: **เสร็จแล้ว** — #558 squash-merge เข้า develop ที่ `a0d64d5` เมื่อ 23 ธ.ค. 2569 · โมดูล [shared/utils/dashboardAccess.ts](../../shared/utils/dashboardAccess.ts) แทนส่วนตัดสินสิทธิ์ใน `server/utils/companyAccess.ts` ซึ่งเหลือเพียง `validateCompanyAccess` Server เรียก `checkDashboardAccess()` (view decision) โดยตรงที่ `POST /api/embed/request` และ route JSON (`/api/mock/*`) และเรียก `filterAccessibleDashboards()` ที่ `GET /api/mock/folders` ส่วน Client ยังใช้ `checkAccess` เดิม
 - ทุกผลตัดสินมี `code` แบบ typed (A7) และเก็บ `reason` เป็นข้อความเดิมทุกตัวอักษร ข้อความ 403 จึงไม่เปลี่ยน
   - อนุญาต: `ADMIN`, `MODERATOR_SCOPE`, `DASHBOARD_GRANT`, `FOLDER_GRANT`
   - ปฏิเสธ: `ADMIN_REVOKED`, `REVOKED`, `EXPIRED`, `FOLDER_RESTRICTED`, `NO_GRANT`, `FOLDER_CYCLE`, `NOT_IN_SCOPE`, `ADMIN_ONLY`, `ROLE_NOT_ALLOWED`
@@ -42,6 +42,20 @@ Claude รับผิดชอบการพัฒนาและส่ง Dra
   2. Admin ที่ถูก revoke โดยตรงยัง `manage` ได้ แต่ `view` และ `source` ต้องถูกปฏิเสธ
   3. `manage` ใช้แทนสิทธิ์ `source` โดยอัตโนมัติไม่ได้ นโยบายเรื่อง Admin ถอน revoke ของตนเองและการแก้ source ที่ตนดูไม่ได้ ต้องกำหนดให้ชัดก่อน PR-2b และ PR-2e
   4. `delete` ของ Moderator เป็น `ADMIN_ONLY` ใน shared module ตาม D3, D4 และ D5 รอบนี้ยังไม่เปลี่ยน Client และ Rules
+
+### PR-0c as built
+
+- สถานะ: Draft รอรีวิว พัฒนาและทดสอบบน Emulator เท่านั้น การรันบน Production ยังไม่ได้รับอนุมัติ (D7)
+- Script อ่านอย่างเดียว `scripts/audit-effective-access.ts` พร้อม module ใน `scripts/audit/` คู่มือและข้อจำกัดอยู่ที่ [effective-access-audit.md](effective-access-audit.md)
+- ตัดสินสิทธิ์ด้วย `checkDashboardAccess()` ราย Dashboard และรายผู้ใช้ ไม่สร้าง logic ชุดใหม่ ไม่นับจาก `filterAccessibleDashboards()`
+- นับผู้มีสิทธิ์ดูตามเงื่อนไขของ `POST /api/embed/request` คือ `isActive === true` และ view decision อนุญาต
+  - Dashboard ที่ archive แล้วแยกรายงาน เพราะ route ยังไม่ตรวจ `isArchived` (C3)
+  - บัญชีที่ปิดใช้งานหรือไม่มีสถานะ นับแยก
+  - ข้อมูลที่ตัดสินไม่ได้ รายงานเป็น anomaly
+- เทียบ Client กับ Server ผ่าน `clientModel.ts` ซึ่งประกอบจาก shared module และมี test ผูกกับ `FirestoreService.canAccessDashboard` จริงทุกช่อง ไม่เรียก client ตัวจริง จึงไม่ค้างเมื่อเจอวงจร
+- อ่านผ่าน `select()` เฉพาะ field ที่ระบุ ไม่ดึง Embed URL, email หรือชื่อออกจาก Firestore และไม่เขียนทั้ง Firestore และดิสก์
+- Guard: ต้องระบุ target ทุกครั้ง Production ต้องมี `--project` และ `--confirm-production-read` และจะปฏิเสธเมื่อรันภายใต้ CI หรือ Vitest หรือเมื่อมีตัวแปร Emulator
+- ความเสี่ยงที่ยังเปิด: Service Account ของ Production เขียนได้ ความ read-only มาจากโค้ด ไม่ได้มาจาก IAM
 
 ### มติที่ใช้แทนข้อเสนอเดิม
 
