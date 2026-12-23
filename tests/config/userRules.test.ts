@@ -7,11 +7,11 @@
  * PUT /api/users/:uid/active (active admin, audited in the same transaction),
  * and the rules close the direct path.
  *
- * Like invitationRules.test.ts this reads the rules file as text. It is not an
- * emulator run (the emulator needs Java, which the dev machine lacks): it pins
- * what the file says. Whether Google enforces it is `npm run rules:verify`, and
- * whether the expressions behave as read here still needs an emulator or a
- * permitted live check — see TC 3.2.19.
+ * Like invitationRules.test.ts this reads the rules file as text: it pins what
+ * the file says. Whether the expressions behave as read here is tested on the
+ * Firestore emulator in tests/rules/ (`npm run test:rules` — the isActive guard,
+ * disabled admins and own-profile reads among them). Whether Google enforces
+ * the same file is `npm run rules:verify`.
  */
 
 import { describe, it, expect } from 'vitest'
