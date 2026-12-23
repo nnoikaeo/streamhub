@@ -301,6 +301,12 @@ file.
   message says so. The `.partial` stays behind as the sign of an incomplete
   run. No path and no raw error is shown, nothing is queried again, and
   nothing is overwritten.
+- If the report is published but its `.partial` cannot be removed, the run
+  ends with `REPORT_PARTIAL_CLEANUP_FAILED` and exit 1. The message says the
+  report exists and the run is incomplete. That holds for a complete report
+  (stage `WRITE`) and for a failure record, which keeps its own stage and
+  code. The report is not overwritten, nothing is queried again, and the
+  leftover file makes the next run refuse.
 - The `identity` block keeps three things apart:
   - `expectedPrincipal`: the pinned account;
   - `validatedPrincipal`: what tokeninfo confirmed;
@@ -356,7 +362,10 @@ file.
 ### Cleanup incomplete
 
 The wrapper deletes its gcloud directory only after the login stored there
-was revoked, or when no login was stored at all.
+was revoked, or when no login was stored at all. It identifies the directory
+by inode, owner and a random marker file, and checks all three again after
+revoke. After writing the marker it writes nothing into the directory: the
+pipeline's result comes back as an exit code, not a file.
 
 - **Revoke failed:** the directory is **kept**, mode 700, because the login
   can only be revoked from it. The wrapper prints its path and this command:
@@ -372,8 +381,11 @@ was revoked, or when no login was stored at all.
   still needs a new approval.
 - **Directory swapped during the run** (a different inode, owner or random
   marker file — the marker matters because a recreated directory can get the
-  old inode back): the
-  wrapper revokes nothing and deletes nothing. Inspect it by hand.
+  old inode back): the wrapper revokes nothing, deletes nothing and writes
+  nothing into it. Inspect it by hand.
+- **Directory swapped while revoke ran:** the wrapper does not delete or
+  change it (`dir=not touched (it changed during revoke)`). Inspect it by
+  hand.
 - **Directory could not be removed** after a successful revoke: delete it by
   hand.
 

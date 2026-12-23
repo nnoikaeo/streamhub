@@ -145,6 +145,8 @@ Claude รับผิดชอบการพัฒนาและส่ง Dra
 | F30 Report write failure | `productionTransport.test.ts` (write, fsync, link ล้มหลังอ่านครบ 4 collection) |
 | F31 Overall timeout | `productionTransport.test.ts` (terminate ค้าง → TIMEOUT, terminate reject → SHUTDOWN_FAILED) |
 | F32 Wrapper exit 70 | `productionWrapper.test.ts` (fixture matrix) |
+| F33 Directory ที่ถูกสลับไม่ถูกแก้ | `productionWrapper.test.ts` (เทียบเนื้อหาก่อนและหลัง 4 แบบ + สลับระหว่าง revoke + ไม่เขียนลง directory หลังสร้าง marker) |
+| F34 ลบ `.partial` ไม่ได้ | `productionTransport.test.ts` (fault ที่ unlink ทั้ง report ที่ complete และ failure record) |
 | F14 IAM Conditions | Runbook ใน [effective-access-audit.md](effective-access-audit.md#before-the-run-owner-under-d7-a) (IAM จริง พิสูจน์ด้วย test ไม่ได้) |
 | F15 CLI guards | `auditTarget.test.ts`, `auditCliOutput.test.ts` (CLI จริงถูกปฏิเสธด้วย `AUDIT_IDENTITY_NOT_PINNED` และไม่สร้างไฟล์), `productionRun.test.ts` |
 | F16 Output/evidence | `reportFile.test.ts`, `productionRun.test.ts`, transport test `ok` |
@@ -185,6 +187,19 @@ Claude รับผิดชอบการพัฒนาและส่ง Dra
   - matrix: สำเร็จ, ล้ม, ถูก interrupt × revoke สำเร็จหรือล้ม, directory ถูกสลับ และ login ล้ม
   - กรณี audit สำเร็จแต่ revoke ล้ม → exit 70
 
+แก้ตามรีวิว PR รอบ 2 (Request Changes บน head `f282053`; F28, F31 และ F32 ปิดแล้ว)
+
+- **F33 (High):** wrapper ไม่เขียนอะไรลงใน directory ของ audit หลังจากสร้าง marker
+  - ผลของ pipeline ส่งกลับทาง exit code ของ subshell (254 = mint token ไม่ได้) ไม่ใช้ไฟล์ `pipe-status` อีกแล้ว
+  - cleanup ตรวจ identity (inode, owner, marker) ทั้งก่อนและหลัง revoke ถ้าไม่ตรงจะไม่ลบและไม่ chmod
+  - regression test เทียบเนื้อหา directory ก่อนและหลังรันจริง ครอบคลุม 4 กรณี: directory ถูกสลับโดยไม่มี `pipe-status`, มี `pipe-status` อยู่ก่อน, `pipe-status` เป็น symlink ไปยัง sentinel และ marker หายแต่ inode เดิม รวมถึงกรณี directory ถูกสลับระหว่าง revoke
+  - test ชุดนี้ล้ม 6 ข้อเมื่อรันกับ wrapper เวอร์ชันก่อนแก้
+- **F34 (Medium):** report ถูก publish แล้วแต่ลบ `.partial` ไม่ได้ → `REPORT_PARTIAL_CLEANUP_FAILED`, exit 1
+  - ข้อความบอกว่า report มีอยู่ แต่การรันยังไม่สมบูรณ์ ไม่ overwrite และไม่ query ซ้ำ
+  - writer รายงานสถานะ `partialLeft` และ `onDisk()` อ่านสถานะจริงจาก writer ทุกครั้ง ไม่เดาเอง
+  - กรณีลบ `.partial` ของ failure record ไม่ได้ ข้อความจะบอกว่า record ถูกบันทึกแล้ว และ `.partial` ยังค้างอยู่
+  - transport harness ทำให้ `unlinkSync` ล้มหลังอ่านครบ 4 collection
+
 Residual risks ที่ Emulator และข้อมูลสังเคราะห์พิสูจน์ไม่ได้
 
 - ยังไม่รู้ว่า gcloud จะให้ scope `userinfo.email` กับ `--impersonate-service-account --lifetime=900` จริงหรือไม่ เพราะ reference ของ `print-access-token` ไม่ได้ระบุ scope ถ้าไม่ได้ preflight จะหยุด และทางสำรองคือ IAM `generateAccessToken` ซึ่งยังไม่อนุมัติ
@@ -195,6 +210,7 @@ Residual risks ที่ Emulator และข้อมูลสังเคร�
 - fsync ที่ค้างบนดิสก์มีปัญหาอยู่นอก deadline 120 s
 - retry ภายใน SDK ควบคุมได้แค่ด้วย overall timeout ถ้าอัปเกรด SDK ต้องตรวจจำนวนที่ test pin ไว้ (3) ใหม่
 - เครื่องของเจ้าของถูกเจาะในช่วงที่ login ของ gcloud อยู่ใน directory ชั่วคราว
+- ระหว่างการตรวจ identity ครั้งสุดท้ายกับ `rm -rf` ยังมีช่องว่างสั้น ๆ (TOCTOU) ซึ่ง process ของผู้ใช้คนเดียวกันอาจใช้ได้ ผู้ใช้คนนั้นทำอะไรกับ directory นี้ได้อยู่แล้ว จึงไม่นับเป็นภัยใหม่
 
 ### มติที่ใช้แทนข้อเสนอเดิม
 
