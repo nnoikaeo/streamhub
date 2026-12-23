@@ -27,8 +27,9 @@ export function formatReport(r: AccessReport, meta: ReportMeta): string {
   line(`Read ${meta.startedAt} → ${meta.finishedAt} · ${meta.reads.queries} queries, ${meta.reads.documentsReturned} documents returned, ~${meta.reads.estimatedBilledReads} billed reads (estimate)`)
   line('The four collections are read one after another, not as one snapshot: a permission changed during the run can show half-applied.')
   line('StreamHub policy only: access to the Looker report or Google Sheet by its own URL is set on Google\'s side and not measured.')
-  line('Decisions = the server\'s view decision (checkDashboardAccess) on the data as stored. Viewers = those allowed whose isActive === true.')
-  line('POST /api/embed/request refuses on !isActive, so a malformed truthy status also gets in today (column "status malformed").')
+  line('Decisions = the server\'s view decision (checkDashboardAccess) on the data as stored. Strict viewers = those allowed whose isActive === true.')
+  line('POST /api/embed/request refuses only on !isActive, so an account whose status is a malformed truthy value also gets in today.')
+  line('Those are NOT in the strict counts; they are shown apart as "malformed-status access".')
   line('That route does not read isArchived yet (C3, PR-1a): archived dashboards are listed apart, not dropped.')
   line()
   line('## Inventory')
@@ -39,18 +40,19 @@ export function formatReport(r: AccessReport, meta: ReportMeta): string {
   }
   line()
   line('## Per dashboard (active users unless stated)')
-  line('label | type | archived | viewers admin/mod/user/other = total | by code | denied | undetermined | not active: disabled · missing · malformed truthy · malformed falsy (allowed/denied/undetermined) | on malformed data | non-admin / role-user viewers | own grants pub/usr/grp/co | inheriting (restricting) | revoke · expiry past/future/invalid | folder')
+  line('label | type | archived | strict viewers admin/mod/user/other = total | by code | denied | undetermined | not active: disabled · missing · malformed truthy · malformed falsy (allowed/denied/undetermined) | malformed-status allowed admin/mod/user/other | on malformed data | strict non-admin / role-user viewers | own grants pub/usr/grp/co | inheriting (restricting) | revoke · expiry past/future/invalid | folder (structure)')
   for (const d of r.dashboards) {
     const g = d.grants.own
     const x = d.restrictions
     const n = d.notActive
     line([
       d.id ?? d.label, d.type, d.archived ? 'yes' : 'no',
-      `${d.viewers.admin}/${d.viewers.moderator}/${d.viewers.user}/${d.viewers.otherRole} = ${d.viewers.total}`,
-      kv(d.viewersBy), kv(d.deniedBy), String(d.undetermined),
+      `${d.strictViewers.admin}/${d.strictViewers.moderator}/${d.strictViewers.user}/${d.strictViewers.otherRole} = ${d.strictViewers.total}`,
+      kv(d.strictViewersBy), kv(d.deniedBy), String(d.undetermined),
       `${oc(n.disabled)} · ${oc(n.missing)} · ${oc(n.malformedTruthy)} · ${oc(n.malformedFalsy)}`,
+      `${d.malformedStatusAllowed.admin}/${d.malformedStatusAllowed.moderator}/${d.malformedStatusAllowed.user}/${d.malformedStatusAllowed.otherRole}`,
       String(d.decidedOnMalformedData),
-      `${d.viewerStatus.nonAdmin} / ${d.viewerStatus.roleUser}`,
+      `${d.strictViewerStatus.nonAdmin} / ${d.strictViewerStatus.roleUser}`,
       g ? `${g.public ? 'Y' : '-'}/${g.directUsers}/${g.directGroups}/${g.companies}` : 'malformed',
       `${d.grants.inheritingFolders} (${x.restrictingFolders})`,
       `${x.revoked} · ${x.expiry.past}/${x.expiry.future}/${x.expiry.invalid}`,
@@ -58,7 +60,12 @@ export function formatReport(r: AccessReport, meta: ReportMeta): string {
     ].join(' | '))
   }
   line()
-  line('## Dashboards each active user can open (non-archived; users with an undetermined cell left out)')
+  line('## Malformed-status access (server lets in, outside the strict counts)')
+  const ms = r.malformedStatusAccess
+  line(`Accounts with a malformed truthy isActive: ${kv(ms.accounts)}`)
+  line(`Non-archived dashboard cells they can open: ${kv(ms.allowedCells)} · dashboards reached: ${ms.dashboards}`)
+  line()
+  line('## Dashboards each strictly active user can open (non-archived; users with an undetermined cell left out)')
   for (const [role, s] of Object.entries(r.perUser)) {
     line(`${role}: ${s.users} users · none ${s.zero} · min ${s.min} · median ${s.median} · max ${s.max} · incomplete ${s.incomplete}`)
   }
@@ -66,8 +73,10 @@ export function formatReport(r: AccessReport, meta: ReportMeta): string {
   line('## Highlights (non-archived)')
   const h = r.highlights
   line(`No grant of its own, yet opened by non-admins: ${h.effectiveWithoutOwnGrant.length}${h.effectiveWithoutOwnGrant.map(e => `\n  ${e.label}: ${kv(e.via)}`).join('')}`)
-  line(`No non-admin viewer: ${h.noNonAdminViewer.length} ${h.noNonAdminViewer.join(' ')} · undetermined: ${h.nonAdminViewerUndetermined.length} ${h.nonAdminViewerUndetermined.join(' ')}`)
-  line(`No role-user viewer: ${h.noRoleUserViewer.length} ${h.noRoleUserViewer.join(' ')} · undetermined: ${h.roleUserViewerUndetermined.length} ${h.roleUserViewerUndetermined.join(' ')}`)
+  line(`No strict non-admin viewer: ${h.noStrictNonAdminViewer.length} ${h.noStrictNonAdminViewer.join(' ')} · undetermined: ${h.strictNonAdminViewerUndetermined.length} ${h.strictNonAdminViewerUndetermined.join(' ')}`)
+  line(`  …of which a malformed-status non-admin account can still open: ${h.onlyMalformedStatusNonAdminAccess.length} ${h.onlyMalformedStatusNonAdminAccess.join(' ')}`)
+  line(`No strict role-user viewer: ${h.noStrictRoleUserViewer.length} ${h.noStrictRoleUserViewer.join(' ')} · undetermined: ${h.strictRoleUserViewerUndetermined.length} ${h.strictRoleUserViewerUndetermined.join(' ')}`)
+  line(`  …of which a malformed-status role-user account can still open: ${h.onlyMalformedStatusRoleUserAccess.length} ${h.onlyMalformedStatusRoleUserAccess.join(' ')}`)
   line(`Admin × dashboard cells denied by an explicit revoke: ${h.revokedAdminCells}`)
   line(`Cells denied by FOLDER_CYCLE (bad folder data): ${h.folderCycleCells}`)
   line()
@@ -76,7 +85,8 @@ export function formatReport(r: AccessReport, meta: ReportMeta): string {
   line(`Folders ${f.total} · inactive ${f.inactive} · roots ${f.roots}`)
   line(`Self-parent: ${f.selfParent.length} ${f.selfParent.join(' ')}`)
   line(`On a cycle: ${f.onCycle.length} ${f.onCycle.join(' ')} · below a cycle: ${f.belowCycle}`)
-  line(`Missing parent: ${f.missingParent.length} ${f.missingParent.join(' ')}`)
+  line(`Missing parent (incl. a parent link of the wrong type): ${f.missingParent.length} ${f.missingParent.join(' ')}`)
+  line('Depth and subtrees are by structure: a parent link that is not a string (false, 0, …) has no depth, nor do its descendants.')
   line(`Depth: max ${f.depth.max ?? '—'} · histogram ${kv(f.depth.histogram)} · undetermined ${f.depth.undetermined}`)
   for (const s of f.subtrees) line(`  subtree ${s.root}: height ${s.height}, folders ${s.folders}, dashboards ${s.dashboards}`)
   line(`Dashboards with no folderId: ${f.dashboardsWithoutFolder} · in a folder that does not exist: ${f.dashboardsInMissingFolder}`)

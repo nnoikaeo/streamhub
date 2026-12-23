@@ -18,7 +18,7 @@
  * tell the server's quirk from the intended policy. A check that throws is
  * UNDETERMINED: never allow, never deny.
  *
- * Viewers are the server's view decision for users whose `isActive === true`.
+ * Strict viewers are the server's view decision for users whose `isActive === true`.
  * The route itself refuses on `!user.isActive`, so a non-boolean truthy value
  * also gets in today: those users are counted apart, as the server's answer
  * for a status that is malformed. Disabled and status-less users are counted
@@ -112,10 +112,14 @@ export interface DashboardAccessRow {
   id?: string
   type: DashboardType | 'unknown'
   archived: boolean
-  /** Active (=== true) users the view decision allows — who can open it today */
-  viewers: Record<RoleBucket, number> & { total: number }
-  /** The same viewers by the code that let them in (each user once) */
-  viewersBy: Partial<Record<AccessAllowCode, number>>
+  /**
+   * Strict viewers: users with `isActive === true` the view decision allows —
+   * who can open it by policy. Not everyone the server lets in: see
+   * `malformedStatusAllowed`.
+   */
+  strictViewers: Record<RoleBucket, number> & { total: number }
+  /** The same strict viewers by the code that let them in (each user once) */
+  strictViewersBy: Partial<Record<AccessAllowCode, number>>
   /** Active users refused, by code */
   deniedBy: Partial<Record<AccessDenyCode, number>>
   /** Active users whose check threw — neither allowed nor denied */
@@ -124,7 +128,15 @@ export interface DashboardAccessRow {
   notActive: Record<InactiveBucket, Outcome>
   /** Active-user cells decided on a record listed under `malformed` */
   decidedOnMalformedData: number
-  viewerStatus: { nonAdmin: ViewerStatus, roleUser: ViewerStatus }
+  /** Strict viewers only — a malformed-status account the server lets in does not count here */
+  strictViewerStatus: { nonAdmin: ViewerStatus, roleUser: ViewerStatus }
+  /**
+   * Accounts whose isActive is a non-boolean truthy value, allowed by the view
+   * decision, by role. POST /api/embed/request refuses only on `!isActive`,
+   * so the server lets every one of these in today — they are real access,
+   * outside the strict count.
+   */
+  malformedStatusAllowed: Record<RoleBucket, number> & { total: number }
   grants: {
     /** null: the dashboard's access field is malformed, so its own grants cannot be counted */
     own: { public: boolean, directUsers: number, directGroups: number, companies: number } | null
@@ -137,7 +149,8 @@ export interface DashboardAccessRow {
     /** Inheriting ancestors that carry a revoke or an expiry */
     restrictingFolders: number
   }
-  folder: 'ok' | 'none' | 'missing' | 'missing-ancestor' | 'cycle'
+  /** By structure: a parent link of the wrong type is `malformed-ancestor`, even where the server walk treats it as a root */
+  folder: 'ok' | 'none' | 'missing' | 'missing-ancestor' | 'malformed-ancestor' | 'cycle'
 }
 
 export interface Distribution { users: number, zero: number, min: number, median: number, max: number }
@@ -187,12 +200,29 @@ export interface AccessReport {
   perUser: Record<RoleBucket, Distribution & { incomplete: number }>
   highlights: {
     effectiveWithoutOwnGrant: Array<{ label: string, via: Partial<Record<AccessAllowCode, number>> }>
-    noNonAdminViewer: string[]
-    nonAdminViewerUndetermined: string[]
-    noRoleUserViewer: string[]
-    roleUserViewerUndetermined: string[]
+    noStrictNonAdminViewer: string[]
+    strictNonAdminViewerUndetermined: string[]
+    noStrictRoleUserViewer: string[]
+    strictRoleUserViewerUndetermined: string[]
+    /**
+     * Non-archived dashboards with no strict non-admin (or role-user) viewer
+     * that a malformed-status account of that kind can still open today.
+     */
+    onlyMalformedStatusNonAdminAccess: string[]
+    onlyMalformedStatusRoleUserAccess: string[]
     revokedAdminCells: number
     folderCycleCells: number
+  }
+  /**
+   * Accounts the server lets in although their status is malformed truthy:
+   * how many there are and how many non-archived dashboards each role reaches.
+   */
+  malformedStatusAccess: {
+    accounts: Record<RoleBucket, number>
+    /** account × non-archived dashboard cells the server allows */
+    allowedCells: Record<RoleBucket, number>
+    /** non-archived dashboards at least one such account can open */
+    dashboards: number
   }
   folders: FolderIntegrity
   /** Client first, server second: "ALLOW/DENY" = the client allows, the server denies */
@@ -263,6 +293,46 @@ function statusOf(value: unknown): StatusBucket {
   if (value === false) return 'disabled'
   if (value === undefined || value === null) return 'missing'
   return value ? 'malformedTruthy' : 'malformedFalsy'
+}
+
+// ─── Structural folder walk ──────────────────────────────────────────────
+
+/**
+ * How a folder's parent link reads as *structure*, apart from what the server
+ * does with it. The server walks `parentId || null`, so `false`, `0` and `''`
+ * all end its walk as if at a root. Structurally only no value (`undefined`,
+ * `null`, `''`) is a root; a string names a parent; any other type is a
+ * malformed link that names no folder, so the folder's depth — and its
+ * descendants' — cannot be known.
+ */
+type ParentLink = { kind: 'root' } | { kind: 'id', id: string } | { kind: 'malformed' }
+
+function parentLink(value: unknown): ParentLink {
+  if (value === undefined || value === null || value === '') return { kind: 'root' }
+  if (typeof value === 'string') return { kind: 'id', id: value }
+  return { kind: 'malformed' }
+}
+
+/** `missing`: a parent id names no folder · `malformed`: a parent link of the wrong type */
+export type StructuralEnd = 'root' | 'missing' | 'malformed' | 'cycle'
+
+/** The folder and its ancestors by structure, each at most once, and how the walk ended. */
+function structuralChain(start: string | null, byId: Map<string, { id: string, raw: Record<string, unknown> }>): { chain: string[], end: StructuralEnd } {
+  const chain: string[] = []
+  const seen = new Set<string>()
+  let current: string | null = start
+  while (current !== null) {
+    if (seen.has(current)) return { chain, end: 'cycle' }
+    seen.add(current)
+    const f = byId.get(current)
+    if (!f) return { chain, end: 'missing' }
+    chain.push(current)
+    const link = parentLink(f.raw.parentId)
+    if (link.kind === 'root') return { chain, end: 'root' }
+    if (link.kind === 'malformed') return { chain, end: 'malformed' }
+    current = link.id
+  }
+  return { chain, end: 'root' }
 }
 
 // ─── Analysis ────────────────────────────────────────────────────────────
@@ -369,18 +439,25 @@ export function analyzeEffectiveAccess(snapshot: AuditSnapshot, opts: { showIds?
   const compare: Record<CompareCell, number> = { 'ALLOW/ALLOW': 0, 'DENY/DENY': 0, 'ALLOW/DENY': 0, 'DENY/ALLOW': 0, 'HANG': 0, 'UNDETERMINED': 0 }
   const mismatch: AccessReport['clientVsServer']['mismatchByServerCode'] = {}
   const highlights: AccessReport['highlights'] = {
-    effectiveWithoutOwnGrant: [], noNonAdminViewer: [], nonAdminViewerUndetermined: [],
-    noRoleUserViewer: [], roleUserViewerUndetermined: [], revokedAdminCells: 0, folderCycleCells: 0,
+    effectiveWithoutOwnGrant: [], noStrictNonAdminViewer: [], strictNonAdminViewerUndetermined: [],
+    noStrictRoleUserViewer: [], strictRoleUserViewerUndetermined: [],
+    onlyMalformedStatusNonAdminAccess: [], onlyMalformedStatusRoleUserAccess: [], revokedAdminCells: 0, folderCycleCells: 0,
   }
+
+  const malformedCells: Record<RoleBucket, number> = { admin: 0, moderator: 0, user: 0, otherRole: 0 }
+  let malformedDashboards = 0
 
   const rows: DashboardAccessRow[] = dashboards.map(d => {
     const folderId = typeof d.raw.folderId === 'string' ? d.raw.folderId : ''
     const walk = walkFolderChain(folderId, rawFolders)
     const ancestors = getInheritingAncestors(folderId, rawFolders)
-    const folderState: DashboardAccessRow['folder'] = !folderId ? 'none'
+    // Integrity is read from structure; the decisions above use the server's walk
+    const structure = folderId ? structuralChain(folderId, folderById) : null
+    const folderState: DashboardAccessRow['folder'] = !structure ? 'none'
       : !folderById.has(folderId) ? 'missing'
-      : walk.end === 'cycle' ? 'cycle'
-      : walk.end === 'missing' ? 'missing-ancestor'
+      : structure.end === 'cycle' ? 'cycle'
+      : structure.end === 'missing' ? 'missing-ancestor'
+      : structure.end === 'malformed' ? 'malformed-ancestor'
       : 'ok'
     const chainMalformed = walk.chain.some(f => folderById.get(f.id)?.malformed)
 
@@ -403,13 +480,14 @@ export function analyzeEffectiveAccess(snapshot: AuditSnapshot, opts: { showIds?
       ...(opts.showIds ? { id: d.id } : {}),
       type: d.type,
       archived: d.archived,
-      viewers: { admin: 0, moderator: 0, user: 0, otherRole: 0, total: 0 },
-      viewersBy: {},
+      strictViewers: { admin: 0, moderator: 0, user: 0, otherRole: 0, total: 0 },
+      malformedStatusAllowed: { admin: 0, moderator: 0, user: 0, otherRole: 0, total: 0 },
+      strictViewersBy: {},
       deniedBy: {},
       undetermined: 0,
       notActive: { disabled: outcome(), missing: outcome(), malformedTruthy: outcome(), malformedFalsy: outcome() },
       decidedOnMalformedData: 0,
-      viewerStatus: { nonAdmin: 'NO_VIEWERS', roleUser: 'NO_VIEWERS' },
+      strictViewerStatus: { nonAdmin: 'NO_VIEWERS', roleUser: 'NO_VIEWERS' },
       grants: { own, inheritingFolders: ancestors.length },
       restrictions: {
         revoked: isStringArray(revoke) ? revoke.length : 0,
@@ -430,8 +508,14 @@ export function analyzeEffectiveAccess(snapshot: AuditSnapshot, opts: { showIds?
       if (u.status !== 'active') {
         const o = row.notActive[u.status]
         if (decision === 'THREW') o.undetermined++
-        else if (decision.allowed) o.allowed++
-        else o.denied++
+        else if (decision.allowed) {
+          o.allowed++
+          if (u.status === 'malformedTruthy') {
+            row.malformedStatusAllowed[u.role]++
+            row.malformedStatusAllowed.total++
+            if (!d.archived) malformedCells[u.role]++
+          }
+        } else o.denied++
         continue
       }
 
@@ -443,9 +527,9 @@ export function analyzeEffectiveAccess(snapshot: AuditSnapshot, opts: { showIds?
       } else {
         if (u.malformed || d.malformed || chainMalformed) row.decidedOnMalformedData++
         if (decision.allowed) {
-          row.viewers[u.role]++
-          row.viewers.total++
-          count(row.viewersBy, decision.code)
+          row.strictViewers[u.role]++
+          row.strictViewers.total++
+          count(row.strictViewersBy, decision.code)
           if (!d.archived) perUserCount.set(u, (perUserCount.get(u) ?? 0) + 1)
         } else {
           count(row.deniedBy, decision.code)
@@ -475,11 +559,11 @@ export function analyzeEffectiveAccess(snapshot: AuditSnapshot, opts: { showIds?
     }
 
     // Viewer status: "none" only when every relevant active cell was decided
-    const nonAdminViewers = row.viewers.moderator + row.viewers.user + row.viewers.otherRole
-    row.viewerStatus = {
+    const nonAdminViewers = row.strictViewers.moderator + row.strictViewers.user + row.strictViewers.otherRole
+    row.strictViewerStatus = {
       nonAdmin: nonAdminViewers > 0 ? 'HAS_VIEWERS'
         : [...undeterminedRoles].some(r => r !== 'admin') ? 'UNDETERMINED' : 'NO_VIEWERS',
-      roleUser: row.viewers.user > 0 ? 'HAS_VIEWERS'
+      roleUser: row.strictViewers.user > 0 ? 'HAS_VIEWERS'
         : undeterminedRoles.has('user') ? 'UNDETERMINED' : 'NO_VIEWERS',
     }
 
@@ -487,13 +571,17 @@ export function analyzeEffectiveAccess(snapshot: AuditSnapshot, opts: { showIds?
       const hasOwnGrant = own !== null && (own.public || own.directUsers + own.directGroups + own.companies > 0)
       if (own !== null && !hasOwnGrant && nonAdminViewers > 0) {
         const via: Partial<Record<AccessAllowCode, number>> = {}
-        for (const [k, v] of Object.entries(row.viewersBy) as Array<[AccessAllowCode, number]>) if (k !== 'ADMIN') via[k] = v
+        for (const [k, v] of Object.entries(row.strictViewersBy) as Array<[AccessAllowCode, number]>) if (k !== 'ADMIN') via[k] = v
         highlights.effectiveWithoutOwnGrant.push({ label: name(d), via })
       }
-      if (row.viewerStatus.nonAdmin === 'NO_VIEWERS') highlights.noNonAdminViewer.push(name(d))
-      if (row.viewerStatus.nonAdmin === 'UNDETERMINED') highlights.nonAdminViewerUndetermined.push(name(d))
-      if (row.viewerStatus.roleUser === 'NO_VIEWERS') highlights.noRoleUserViewer.push(name(d))
-      if (row.viewerStatus.roleUser === 'UNDETERMINED') highlights.roleUserViewerUndetermined.push(name(d))
+      if (row.strictViewerStatus.nonAdmin === 'NO_VIEWERS') highlights.noStrictNonAdminViewer.push(name(d))
+      if (row.strictViewerStatus.nonAdmin === 'UNDETERMINED') highlights.strictNonAdminViewerUndetermined.push(name(d))
+      if (row.strictViewerStatus.roleUser === 'NO_VIEWERS') highlights.noStrictRoleUserViewer.push(name(d))
+      if (row.strictViewerStatus.roleUser === 'UNDETERMINED') highlights.strictRoleUserViewerUndetermined.push(name(d))
+      const m = row.malformedStatusAllowed
+      if (m.total > 0) malformedDashboards++
+      if (row.strictViewerStatus.nonAdmin === 'NO_VIEWERS' && m.moderator + m.user + m.otherRole > 0) highlights.onlyMalformedStatusNonAdminAccess.push(name(d))
+      if (row.strictViewerStatus.roleUser === 'NO_VIEWERS' && m.user > 0) highlights.onlyMalformedStatusRoleUserAccess.push(name(d))
     }
     return row
   })
@@ -515,6 +603,11 @@ export function analyzeEffectiveAccess(snapshot: AuditSnapshot, opts: { showIds?
     dashboards: rows,
     perUser,
     highlights,
+    malformedStatusAccess: {
+      accounts: Object.fromEntries(ROLE_BUCKETS.map(r => [r, users.filter(u => u.role === r && u.status === 'malformedTruthy').length])) as Record<RoleBucket, number>,
+      allowedCells: malformedCells,
+      dashboards: malformedDashboards,
+    },
     folders: folderIntegrity(folders, dashboards, byUid, name),
     clientVsServer: {
       scope: 'active users × non-archived dashboards; client = model of FirestoreService.canAccessDashboard',
@@ -534,16 +627,11 @@ function folderIntegrity(
   byUid: Map<string, AuditUser>,
   name: (f: { id: string, label: string }) => string,
 ): FolderIntegrity {
-  const raw = folders.map(f => f.raw)
   const byId = new Map(folders.map(f => [f.id, f]))
-  const parentOf = (f: AuditFolder) => typeof f.raw.parentId === 'string' && f.raw.parentId ? f.raw.parentId : null
-  const selfParent = folders.filter(f => parentOf(f) === f.id)
-  const missingParent = folders.filter(f => {
-    const p = f.raw.parentId
-    // A parent id of the wrong type names no folder either
-    if (p !== undefined && p !== null && p !== '' && typeof p !== 'string') return true
-    return !!p && !byId.has(p as string)
-  })
+  const link = (f: AuditFolder) => parentLink(f.raw.parentId)
+  const selfParent = folders.filter(f => { const l = link(f); return l.kind === 'id' && l.id === f.id })
+  // A link of the wrong type names no folder: it counts as a missing parent
+  const missingParent = folders.filter(f => { const l = link(f); return l.kind === 'malformed' || (l.kind === 'id' && !byId.has(l.id)) })
 
   const onCycleIds = new Set<string>()
   let belowCycle = 0
@@ -551,35 +639,36 @@ function folderIntegrity(
   let undetermined = 0
   let maxDepth: number | null = null
   for (const f of folders) {
-    const walk = walkFolderChain(f.id, raw)
+    const walk = structuralChain(f.id, byId)
     if (walk.end === 'root') {
       const depth = walk.chain.length
       histogram[depth] = (histogram[depth] ?? 0) + 1
       maxDepth = Math.max(maxDepth ?? 0, depth)
     } else {
-      // A missing ancestor or a cycle: the depth is not knowable
+      // A missing or malformed ancestor link, or a cycle: the depth is not knowable
       undetermined++
     }
     if (walk.end === 'cycle') {
+      const l = link(f)
       // On the cycle if walking up from its parent comes back to it
-      if (walkFolderChain(parentOf(f), raw).chain.some(x => x.id === f.id)) onCycleIds.add(f.id)
+      if (l.kind === 'id' && structuralChain(l.id, byId).chain.includes(f.id)) onCycleIds.add(f.id)
       else belowCycle++
     }
   }
 
-  // Subtrees from each root, guarded by a visited set
+  // Subtrees from each structural root, guarded by a visited set
   const children = new Map<string, AuditFolder[]>()
   for (const f of folders) {
-    const p = parentOf(f)
-    if (!p || p === f.id) continue
-    children.set(p, [...(children.get(p) ?? []), f])
+    const l = link(f)
+    if (l.kind !== 'id' || l.id === f.id) continue
+    children.set(l.id, [...(children.get(l.id) ?? []), f])
   }
   const dashCount = new Map<string, number>()
   for (const d of dashboards) {
     const fid = d.raw.folderId
     if (typeof fid === 'string' && fid) dashCount.set(fid, (dashCount.get(fid) ?? 0) + 1)
   }
-  const roots = folders.filter(f => f.raw.parentId === undefined || f.raw.parentId === null || f.raw.parentId === '')
+  const roots = folders.filter(f => link(f).kind === 'root')
   const subtrees = roots.map(root => {
     let size = 0
     let dashes = 0
@@ -608,7 +697,8 @@ function folderIntegrity(
     if (!isStringArray(assigned)) { moderators.unreadableFolders++; continue }
     const onCycle = onCycleIds.has(f.id)
     // Real ancestors only: a folder is never its own ancestor
-    const above = onCycle ? [] : walkFolderChain(parentOf(f), raw).chain.filter(a => a.id !== f.id)
+    const l = link(f)
+    const above = onCycle || l.kind !== 'id' ? [] : structuralChain(l.id, byId).chain.filter(id => id !== f.id).map(id => byId.get(id)!.raw)
     for (const uid of assigned) {
       moderators.assignments++
       const u = byUid.get(uid)

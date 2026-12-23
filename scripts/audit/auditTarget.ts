@@ -36,6 +36,18 @@ const FLAGS = new Set(['--target', '--project', '--confirm-production-read', '--
 
 const EMULATOR_VARS = ['FIRESTORE_EMULATOR_HOST', 'FIREBASE_AUTH_EMULATOR_HOST', 'NUXT_PUBLIC_USE_EMULATORS']
 
+/**
+ * Refusal messages never echo what was typed or set (review F11): an unknown
+ * argument or target, a project id or a host could be anything, a pasted
+ * secret included. Each reason below is fixed text.
+ */
+function emulatorRefusal(reason: string): string {
+  if (reason.includes('demo-')) return 'Emulator mode needs a demo-* project id (GCLOUD_PROJECT) — the value set is not echoed'
+  if (reason.includes('both')) return 'Emulator mode needs both FIRESTORE_EMULATOR_HOST and FIREBASE_AUTH_EMULATOR_HOST'
+  if (reason.includes('loopback')) return 'Emulator hosts must be loopback host:port (127.0.0.1, localhost or [::1]) — the values set are not echoed'
+  return 'Emulator environment refused'
+}
+
 const truthy = (v: string | undefined) => v !== undefined && v !== '' && v !== '0' && v.toLowerCase() !== 'false'
 
 export function decideAuditTarget(argv: readonly string[], env: AuditEnv): AuditTargetDecision {
@@ -43,7 +55,7 @@ export function decideAuditTarget(argv: readonly string[], env: AuditEnv): Audit
   const switches = new Set<string>()
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!
-    if (!FLAGS.has(arg)) return { ok: false, reason: `Unknown argument "${arg}"` }
+    if (!FLAGS.has(arg)) return { ok: false, reason: `Unknown argument at position ${i + 1} (not echoed) — allowed: ${[...FLAGS].join(' ')}` }
     if (arg === '--target' || arg === '--project') {
       const value = argv[i + 1]
       if (!value || value.startsWith('--')) return { ok: false, reason: `${arg} needs a value` }
@@ -69,7 +81,7 @@ export function decideAuditTarget(argv: readonly string[], env: AuditEnv): Audit
       authHost: env.FIREBASE_AUTH_EMULATOR_HOST,
     })
     if (decision.mode !== 'emulator') {
-      return { ok: false, reason: decision.mode === 'refuse' ? decision.reason : 'Emulator mode is not set (run through npm run audit:access:emulator)' }
+      return { ok: false, reason: decision.mode === 'refuse' ? emulatorRefusal(decision.reason) : 'Emulator mode is not set (run through npm run audit:access:emulator)' }
     }
     const { projectId, firestoreHost, authHost } = decision
     return { ok: true, options: { target: { kind: 'emulator', projectId, firestoreHost, authHost }, json, showIds } }
@@ -90,5 +102,5 @@ export function decideAuditTarget(argv: readonly string[], env: AuditEnv): Audit
     return { ok: true, options: { target: { kind: 'production', projectId }, json, showIds } }
   }
 
-  return { ok: false, reason: target ? `Unknown target "${target}" (emulator | production)` : 'Name a target: --target emulator | --target production' }
+  return { ok: false, reason: target ? 'Unknown target (not echoed) — use --target emulator | --target production' : 'Name a target: --target emulator | --target production' }
 }

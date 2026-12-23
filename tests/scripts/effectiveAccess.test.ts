@@ -37,9 +37,9 @@ function expectInvariants(r: AccessReport, users: number) {
   for (const d of r.dashboards) {
     const denied = Object.values(d.deniedBy).reduce((a, b) => a + (b ?? 0), 0)
     const notActive = Object.values(d.notActive).reduce((a, o) => a + o.allowed + o.denied + o.undetermined, 0)
-    expect(d.viewers.total + denied + d.undetermined + notActive, `${d.label} buckets`).toBe(users)
-    expect(d.viewers.admin + d.viewers.moderator + d.viewers.user + d.viewers.otherRole).toBe(d.viewers.total)
-    expect(Object.values(d.viewersBy).reduce((a, b) => a + (b ?? 0), 0)).toBe(d.viewers.total)
+    expect(d.strictViewers.total + denied + d.undetermined + notActive, `${d.label} buckets`).toBe(users)
+    expect(d.strictViewers.admin + d.strictViewers.moderator + d.strictViewers.user + d.strictViewers.otherRole).toBe(d.strictViewers.total)
+    expect(Object.values(d.strictViewersBy).reduce((a, b) => a + (b ?? 0), 0)).toBe(d.strictViewers.total)
   }
   const cells = Object.values(r.clientVsServer.cells).reduce((a, b) => a + b, 0)
   expect(cells, 'client/server cells').toBe(r.clientVsServer.expectedCells)
@@ -72,13 +72,13 @@ describe('audit over the PR-0b access-matrix fixture', () => {
   it.each(matrixDashboards.map(d => [d.id, d] as const))('%s: viewers match the fixture\'s server column', (_id, d) => {
     const expected = PRINCIPAL_IDS.filter(p => isAllowCode(d.expected.server[p]))
     const r = row(d.id)
-    expect(r.viewers.total).toBe(expected.length)
+    expect(r.strictViewers.total).toBe(expected.length)
     for (const role of ['admin', 'moderator', 'user'] as const) {
-      expect(r.viewers[role]).toBe(expected.filter(p => principals[p].role === role).length)
+      expect(r.strictViewers[role]).toBe(expected.filter(p => principals[p].role === role).length)
     }
     for (const p of PRINCIPAL_IDS) {
       const code = d.expected.server[p]
-      const bucket = isAllowCode(code) ? r.viewersBy : r.deniedBy
+      const bucket = isAllowCode(code) ? r.strictViewersBy : r.deniedBy
       expect((bucket as Record<string, number>)[code]).toBeGreaterThan(0)
     }
   })
@@ -98,7 +98,7 @@ describe('audit over the PR-0b access-matrix fixture', () => {
   })
 
   it('a revoked admin is denied, not counted from the admin listing', () => {
-    expect(row('d_revoked').viewers.admin).toBe(0)
+    expect(row('d_revoked').strictViewers.admin).toBe(0)
     expect(row('d_revoked').deniedBy.ADMIN_REVOKED).toBe(1)
     expect(report.highlights.revokedAdminCells).toBe(1)
   })
@@ -169,8 +169,8 @@ describe('counting', () => {
       folders: [{ id: 'root', data: { parentId: null, inheritPermissions: true, access: grant({ users: ['u1'] }) } }],
       dashboards: [dash('d1', { access: grant({ users: ['u1'], groups: ['g1'], company: ['STTH'], public: true }) })],
     })
-    expect(r.dashboards[0]!.viewers.total).toBe(1)
-    expect(r.dashboards[0]!.viewersBy).toEqual({ DASHBOARD_GRANT: 1 })
+    expect(r.dashboards[0]!.strictViewers.total).toBe(1)
+    expect(r.dashboards[0]!.strictViewersBy).toEqual({ DASHBOARD_GRANT: 1 })
     expect(r.perUser.user).toMatchObject({ users: 1, min: 1, max: 1, incomplete: 0 })
   })
 
@@ -180,7 +180,7 @@ describe('counting', () => {
       dashboards: [dash('d1', { access: grant({ public: true }) })],
     })
     const d = r.dashboards[0]!
-    expect(d.viewers.total).toBe(1)
+    expect(d.strictViewers.total).toBe(1)
     expect(d.notActive.disabled).toEqual({ allowed: 2, denied: 0, undetermined: 0 })
     expect(d.notActive.missing).toEqual({ allowed: 1, denied: 0, undetermined: 0 })
     expect(r.inventory.users.user).toMatchObject({ active: 1, disabled: 1, missing: 1 })
@@ -192,7 +192,7 @@ describe('counting', () => {
       dashboards: [dash('d1', { access: grant({ users: ['u1', 'u2'] }), restrictions: { revoke: [], expiry: { u1: PAST, u2: FUTURE } } })],
     })
     const d = r.dashboards[0]!
-    expect(d.viewers.total).toBe(1)
+    expect(d.strictViewers.total).toBe(1)
     expect(d.deniedBy).toEqual({ EXPIRED: 1 })
     expect(d.restrictions.expiry).toEqual({ past: 1, future: 1, invalid: 0 })
   })
@@ -204,7 +204,7 @@ describe('counting', () => {
       dashboards: [dash('d1', {})],
     })
     const d = r.dashboards[0]!
-    expect(d.viewersBy).toEqual({ FOLDER_GRANT: 1 })
+    expect(d.strictViewersBy).toEqual({ FOLDER_GRANT: 1 })
     expect(d.deniedBy).toEqual({ FOLDER_RESTRICTED: 1 })
     expect(d.grants.inheritingFolders).toBe(1)
     expect(d.restrictions.restrictingFolders).toBe(1)
@@ -216,15 +216,15 @@ describe('counting', () => {
       dashboards: [dash('d1', { isArchived: true, access: grant({ public: true }) }), dash('d2', {})],
     })
     expect(r.inventory.dashboards).toMatchObject({ total: 2, active: 1, archived: 1 })
-    expect(r.dashboards[0]!.viewers.total).toBe(1)
+    expect(r.dashboards[0]!.strictViewers.total).toBe(1)
     expect(r.perUser.user).toMatchObject({ users: 1, zero: 1, max: 0 })
-    expect(r.highlights.noRoleUserViewer).toEqual(['D02'])
+    expect(r.highlights.noStrictRoleUserViewer).toEqual(['D02'])
   })
 
   it('a dashboard nobody but admins can open', () => {
     const r = run({ users: [user('a', { role: 'admin' }), user('u1')], dashboards: [dash('d1', {})] })
-    expect(r.highlights.noNonAdminViewer).toEqual(['D01'])
-    expect(r.dashboards[0]!.viewerStatus).toEqual({ nonAdmin: 'NO_VIEWERS', roleUser: 'NO_VIEWERS' })
+    expect(r.highlights.noStrictNonAdminViewer).toEqual(['D01'])
+    expect(r.dashboards[0]!.strictViewerStatus).toEqual({ nonAdmin: 'NO_VIEWERS', roleUser: 'NO_VIEWERS' })
   })
 
   it('grants naming users or groups that do not exist', () => {
@@ -246,10 +246,10 @@ describe('F1 — undetermined is never reported as "no viewers"', () => {
     const r = run({ users: [user('a', { role: 'admin' }), user('x')], dashboards: [dash('d1', throwing)] })
     const d = r.dashboards[0]!
     expect(d.undetermined).toBe(1)
-    expect(d.viewerStatus).toEqual({ nonAdmin: 'UNDETERMINED', roleUser: 'UNDETERMINED' })
-    expect(r.highlights.noNonAdminViewer).toEqual([])
-    expect(r.highlights.nonAdminViewerUndetermined).toEqual(['D01'])
-    expect(r.highlights.roleUserViewerUndetermined).toEqual(['D01'])
+    expect(d.strictViewerStatus).toEqual({ nonAdmin: 'UNDETERMINED', roleUser: 'UNDETERMINED' })
+    expect(r.highlights.noStrictNonAdminViewer).toEqual([])
+    expect(r.highlights.strictNonAdminViewerUndetermined).toEqual(['D01'])
+    expect(r.highlights.strictRoleUserViewerUndetermined).toEqual(['D01'])
   })
 
   it('a user with an undetermined cell is "incomplete", not a user who opens nothing', () => {
@@ -268,7 +268,7 @@ describe('F1 — undetermined is never reported as "no viewers"', () => {
       users: [user('x'), user('y', { role: 'moderator', groups: 'g1' })],
       dashboards: [dash('d1', { access: grant({ users: ['x'], groups: ['g1'] }) })],
     })
-    expect(r.dashboards[0]!.viewerStatus.nonAdmin).toBe('HAS_VIEWERS')
+    expect(r.dashboards[0]!.strictViewerStatus.nonAdmin).toBe('HAS_VIEWERS')
   })
 })
 
@@ -302,7 +302,7 @@ describe('F3 — malformed data is decided as the server decides, and flagged', 
     })
     const d = r.dashboards[0]!
     // The server: 'm'.includes('m') → moderator scope; 'yes' inherits the folder grant
-    expect(d.viewersBy).toEqual({ MODERATOR_SCOPE: 1 })
+    expect(d.strictViewersBy).toEqual({ MODERATOR_SCOPE: 1 })
     expect(d.grants.inheritingFolders).toBe(1)
     // isActive 'yes': not a viewer by policy, but the route's !isActive lets it in — counted apart
     expect(d.notActive.malformedTruthy).toEqual({ allowed: 1, denied: 0, undetermined: 0 })
@@ -327,7 +327,7 @@ describe('F3 — malformed data is decided as the server decides, and flagged', 
 
   it('a role outside admin/moderator/user is decided as a user (as the server does) and flagged', () => {
     const r = run({ users: [user('s', { role: 'superuser' })], dashboards: [dash('d1', { access: grant({ public: true }) })] })
-    expect(r.dashboards[0]!.viewers).toMatchObject({ otherRole: 1, total: 1 })
+    expect(r.dashboards[0]!.strictViewers).toMatchObject({ otherRole: 1, total: 1 })
     expect(r.anomalies.malformed.users).toEqual({ role: 1 })
   })
 })
@@ -368,7 +368,7 @@ describe('F5 — an unreadable expiry is invalid, not "still to come"', () => {
     expect(d.restrictions.expiry).toEqual({ past: 1, future: 1, invalid: 1 })
     expect(r.anomalies.malformed.dashboards).toEqual({ expiry: 1 })
     // The server reads an unreadable expiry as no expiry: c keeps access
-    expect(d.viewers.total).toBe(3)
+    expect(d.strictViewers.total).toBe(3)
   })
 
   it('an invalid expiry on a folder is flagged too', () => {
@@ -430,5 +430,99 @@ describe('folder integrity on malformed trees — no infinite loop', () => {
     expect(i.inactive).toBe(1)
     expect(i.moderators).toEqual({ assignments: 5, missingUser: 1, notModeratorRole: { user: 1 }, notActive: 1, redundant: 1, redundancyUndetermined: 0, unreadableFolders: 0 })
     expect(r.dashboards.find(d => d.label === 'D02')!.folder).toBe('cycle')
+  })
+})
+
+describe('F9 — server-allowed malformed-status accounts are shown beside the strict counts', () => {
+  it('a public dashboard opened only by an isActive: "yes" user', () => {
+    const r = run({ users: [user('u', { isActive: 'yes' })], dashboards: [dash('d1', { access: grant({ public: true }) })] })
+    const d = r.dashboards[0]!
+    // Strict metrics keep their meaning…
+    expect(d.strictViewers.total).toBe(0)
+    expect(d.strictViewerStatus).toEqual({ nonAdmin: 'NO_VIEWERS', roleUser: 'NO_VIEWERS' })
+    expect(r.highlights.noStrictNonAdminViewer).toEqual(['D01'])
+    // …and the access the server really grants is reported beside them
+    expect(d.malformedStatusAllowed).toEqual({ admin: 0, moderator: 0, user: 1, otherRole: 0, total: 1 })
+    expect(r.highlights.onlyMalformedStatusNonAdminAccess).toEqual(['D01'])
+    expect(r.highlights.onlyMalformedStatusRoleUserAccess).toEqual(['D01'])
+    expect(r.malformedStatusAccess).toEqual({
+      accounts: { admin: 0, moderator: 0, user: 1, otherRole: 0 },
+      allowedCells: { admin: 0, moderator: 0, user: 1, otherRole: 0 },
+      dashboards: 1,
+    })
+    const text = formatReport(r, META)
+    expect(text).toMatch(/malformed-status non-admin account can still open: 1 D01/)
+    expect(text).toMatch(/Non-archived dashboard cells they can open: user 1 · dashboards reached: 1/)
+  })
+
+  it('by role: a malformed-status moderator is non-admin access but not role-user access', () => {
+    const r = run({ users: [user('m', { role: 'moderator', isActive: 1 })], dashboards: [dash('d1', { access: grant({ public: true }) })] })
+    expect(r.highlights.onlyMalformedStatusNonAdminAccess).toEqual(['D01'])
+    expect(r.highlights.onlyMalformedStatusRoleUserAccess).toEqual([])
+    expect(r.malformedStatusAccess.accounts.moderator).toBe(1)
+  })
+
+  it('not listed when a strict viewer exists, nor when the server refuses the account', () => {
+    const r = run({
+      users: [user('ok'), user('y', { isActive: 'yes' })],
+      dashboards: [dash('d1', { access: grant({ public: true }) }), dash('d2', { access: grant({ users: ['ok'] }) })],
+    })
+    expect(r.highlights.onlyMalformedStatusNonAdminAccess).toEqual([])
+    expect(r.dashboards[1]!.malformedStatusAllowed.total).toBe(0)
+    expect(r.malformedStatusAccess.dashboards).toBe(1)
+  })
+
+  it('archived dashboards stay out of the malformed-status highlights and cell counts', () => {
+    const r = run({ users: [user('y', { isActive: 'yes' })], dashboards: [dash('d1', { isArchived: true, access: grant({ public: true }) })] })
+    expect(r.dashboards[0]!.malformedStatusAllowed.user).toBe(1)
+    expect(r.malformedStatusAccess).toMatchObject({ allowedCells: { user: 0 }, dashboards: 0 })
+    expect(r.highlights.onlyMalformedStatusNonAdminAccess).toEqual([])
+  })
+})
+
+describe('F10 — depth follows structure, not the server walk', () => {
+  const f = (id: string, parentId: unknown) => ({ id, data: { parentId } })
+
+  /** histogram + undetermined = all folders; subtree folders = folders with a known depth */
+  function expectDepthConsistent(r: AccessReport) {
+    const known = Object.values(r.folders.depth.histogram).reduce((a, b) => a + b, 0)
+    expect(known + r.folders.depth.undetermined).toBe(r.folders.total)
+    expect(r.folders.subtrees.reduce((a, s) => a + s.folders, 0)).toBe(known)
+    expect(r.folders.subtrees.length).toBe(r.folders.roots)
+    const heights = r.folders.subtrees.map(s => s.height)
+    expect(r.folders.depth.max).toBe(heights.length ? Math.max(...heights) : null)
+  }
+
+  it.each([[false], [0], [5], [{ id: 'x' }], [['a']], [true]])('parentId %j: missing parent, no depth for it or its descendants', (bad) => {
+    const r = run({ folders: [f('a', bad), f('b', 'a'), f('c', 'b')], dashboards: [dash('d1', { folderId: 'c' })] })
+    expect(r.folders.missingParent).toEqual(['F01'])
+    expect(r.folders.roots).toBe(0)
+    expect(r.folders.depth).toEqual({ max: null, histogram: {}, undetermined: 3 })
+    expect(r.folders.subtrees).toEqual([])
+    expect(r.anomalies.malformed.folders).toEqual({ parentId: 1 })
+    expect(r.dashboards[0]!.folder).toBe('malformed-ancestor')
+    expectDepthConsistent(r)
+  })
+
+  it('null, undefined and "" are roots, beside a malformed sibling tree', () => {
+    const r = run({ folders: [f('r1', null), f('r2', undefined), f('r3', ''), f('k', 'r1'), f('bad', false), f('under', 'bad')] })
+    expect(r.folders.roots).toBe(3)
+    expect(r.folders.depth).toEqual({ max: 2, histogram: { 1: 3, 2: 1 }, undetermined: 2 })
+    expectDepthConsistent(r)
+  })
+
+  it('the server walk is unchanged: a false parentId still ends its walk like a root for access', () => {
+    const r = run({
+      users: [user('u1')],
+      folders: [{ id: 'root', data: { parentId: false, inheritPermissions: true, access: grant({ users: ['u1'] }) } }],
+      dashboards: [dash('d1', {})],
+    })
+    expect(r.dashboards[0]!.strictViewersBy).toEqual({ FOLDER_GRANT: 1 })
+    expect(r.dashboards[0]!.folder).toBe('malformed-ancestor')
+  })
+
+  it('stays consistent on the fixture and on cycles', () => {
+    expectDepthConsistent(analyzeEffectiveAccess(matrixSnapshot()))
+    expectDepthConsistent(run({ folders: [f('a', 'b'), f('b', 'a'), f('s', 's'), f('r', null), f('x', 'r')] }))
   })
 })

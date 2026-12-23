@@ -35,7 +35,8 @@ async function openApp(options: AuditOptions): Promise<App> {
   const { target } = options
   if (target.kind === 'emulator') {
     const probe = await verifyEmulators(target)
-    if (!probe.ok) throw new AuditError(`${probe.reason} — start the emulators with: npm run emulators`)
+    // probe.reason quotes the hosts and what answered there — not printed (review F11)
+    if (!probe.ok) throw new AuditError('The emulator hosts did not answer as the Firebase emulators — start them with: npm run emulators')
     return initializeApp({ projectId: target.projectId }, 'effective-access-audit')
   }
 

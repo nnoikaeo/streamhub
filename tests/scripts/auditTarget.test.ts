@@ -46,7 +46,7 @@ describe('decideAuditTarget', () => {
     })
 
     it('refuses a real project id, a missing host, or a non-loopback host', () => {
-      expect(refused(['--target', 'emulator'], { ...EMULATOR_ENV, GCLOUD_PROJECT: 'streamhub-1c27a' })).toMatch(/demo- project/)
+      expect(refused(['--target', 'emulator'], { ...EMULATOR_ENV, GCLOUD_PROJECT: 'streamhub-1c27a' })).toMatch(/demo-\* project/)
       expect(refused(['--target', 'emulator'], { ...EMULATOR_ENV, FIREBASE_AUTH_EMULATOR_HOST: undefined })).toMatch(/both/)
       expect(refused(['--target', 'emulator'], { ...EMULATOR_ENV, FIRESTORE_EMULATOR_HOST: '10.0.0.5:8080' })).toMatch(/loopback/)
     })
@@ -96,6 +96,19 @@ describe('decideAuditTarget', () => {
 
     it('treats CI=false and empty values as unset', () => {
       expect(decideAuditTarget(PROD, { CI: 'false', FIRESTORE_EMULATOR_HOST: '' }).ok).toBe(true)
+    })
+  })
+
+  describe('never echoes what was typed or set (review F11)', () => {
+    it.each([
+      [['--secret@example.com'], {}],
+      [['--target', 'leak@example.com'], {}],
+      [['--target', 'emulator'], { ...EMULATOR_ENV, GCLOUD_PROJECT: 'leak-project@example.com' }],
+      [['--target', 'emulator'], { ...EMULATOR_ENV, FIRESTORE_EMULATOR_HOST: 'leak@example.com:8080' }],
+    ] as Array<[string[], AuditEnv]>)('%j', (argv, env) => {
+      const reason = refused(argv, env)
+      expect(reason).not.toContain('example.com')
+      expect(reason).not.toContain('leak')
     })
   })
 })
