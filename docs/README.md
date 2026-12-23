@@ -70,6 +70,7 @@ its row.
 
 | Doc | Contents |
 |---|---|
+| [Technical Design v2](OPERATIONS/technical-design-v2.md) | Shared Phase 12 design for Claude and Codex |
 | [roadmap.md](OPERATIONS/roadmap.md) | ⭐ Phases, progress, what shipped in which PR |
 | [deployment.md](OPERATIONS/deployment.md) | Deploy procedures, CI/CD, rollback |
 | [manual-test-plan.md](OPERATIONS/manual-test-plan.md) | Manual QA cases by role, and the BUG-0xx register |

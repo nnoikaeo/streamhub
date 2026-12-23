@@ -1,0 +1,589 @@
+# Technical Design v2 — StreamHub P0-1
+
+## ข้อกำหนดร่วมสำหรับ Claude และ Codex
+
+ใช้ไฟล์นี้เป็นเอกสารออกแบบกลางของ Phase 12 ทั้งตอนพัฒนาและรีวิว อ่านมติ D1–D13 และข้อแก้ไข A1–A10 ใน [Roadmap Phase 12](roadmap.md#phase-12-go-live-readiness--security--operations) ประกอบทุกครั้ง หากข้อเสนอเดิมด้านล่างขัดกับมติที่อนุมัติแล้ว ให้ยึดมติใน Roadmap และคำสั่งล่าสุดของเจ้าของโครงการ
+
+Claude รับผิดชอบการพัฒนาและส่ง Draft PR พร้อม head SHA และผลทดสอบ Codex รีวิวอย่างอิสระโดยตรวจ diff และทดสอบซ้ำ เจ้าของโครงการตัดสินใจเรื่อง merge, release และการเปลี่ยนแปลง production แยกกัน เอกสารนี้ไม่ได้อนุมัติการดำเนินการเหล่านั้น
+
+### จุดเริ่มต้นสำหรับ PR-0b
+
+- PR-0a (#556) เข้า develop ที่ `73e2836` แล้ว เมื่อ 23 ธ.ค. 2569 ชุดทดสอบในเครื่องผ่าน 768 ข้อและ [Rules R0](../REFERENCE/firestore-rules-tests.md) ผ่าน 502 ข้อ ผล R0 บันทึกพฤติกรรมเดิมรวมถึงความเสี่ยงที่ยังเปิดอยู่
+- ย้ายการตัดสินสิทธิ์จาก `server/utils/companyAccess.ts` ไปยัง `shared/utils/dashboardAccess.ts` โดยไม่มี dependency เฉพาะ Server หรือ Browser ให้ Server เรียกใช้ก่อน คงพฤติกรรม Client จนตรวจ effective access ใน PR-0c
+- A7 กำหนดให้ใช้ typed decision code สำหรับ View, Manage, Source, Permissions และ Delete เก็บ `reason` ไว้แสดงผล ห้ามใช้ข้อความดังกล่าวตัดสินสิทธิ์ตามตัวอย่างเดิมใน §4.6
+- A10 ใช้ข้อมูลทดสอบร่วมกันได้ แต่แยกผลที่คาดหวังของ UI, Server API และ Firestore Rules ตรวจพฤติกรรมเดิมก่อนและหลังย้ายโค้ด รวมการสืบทอดสิทธิ์ การเพิกถอน การหมดอายุ ข้ามบริษัท และ Moderator ในและนอกขอบเขต
+- ป้องกันวงจรและการวนไม่สิ้นสุดเมื่อข้อมูลโฟลเดอร์ผิดปกติ ระบุผลเมื่อ parent หายและทุกกรณีที่พฤติกรรมเปลี่ยน รอผล PR-0c ก่อนกำหนดเพดานความลึก
+- PR-0b ไม่เปลี่ยน `firestore.rules` หรือข้อมูลจริง ไม่รัน PR-0c บน production ใช้ข้อมูลจำลองและ Emulator สำหรับการทดสอบ
+
+### มติที่ใช้แทนข้อเสนอเดิม
+
+| หัวข้อเดิม | ข้อกำหนดที่ใช้ |
+|---|---|
+| §4.1–4.4, §7.2, §8 | ยึดลำดับ §7.2 และ A3–A6 ตรวจ freeze กับ run ID ใน transaction ป้องกัน migration ซ้อน และตรวจข้อมูลเดิมราย ID ก่อนปลด freeze ต้องซ้อมและรออนุมัติก่อนดำเนินการจริง |
+| §4.5–4.8, §5 | ช่วงแรกใช้ Archive เป็นหลัก เฉพาะ Admin จัดการ grants ส่วน Moderator archive ได้ในขอบเขตพร้อม audit แต่ยังแก้ restrictions, inheritance หรือย้าย folder ไม่ได้ ย้ายการมอบหมาย Moderator ไป Server และแยก PR ปิด User Delete ชั่วคราวทั้ง UI และ Rules ก่อน R1 |
+| §4.9 | ใช้ A9 สำหรับ session และ token ที่ออกแล้ว รายการ route ที่ตรวจ revocation จะเสนอใน PR-1b |
+| §7, §9–12 | เลือก Full Scope ประเมินกำหนดการใหม่หลัง 5 PR แรก วันที่ในต้นฉบับเป็นเพียงข้อเสนอ Pilot ผู้ใช้จริงข้ามบริษัทต้องรอ B และ R2 |
+
+## ต้นฉบับ Technical Design v2 ณ 23 ธันวาคม 2569
+
+เนื้อหาต่อไปนี้เป็นข้อเสนอเดิมของ Claude ก่อนรีวิว จัดรูปแบบเป็น Markdown เพื่ออ้างอิงเลขหัวข้อเดิม คำถามท้ายเอกสาร ตัวเลขประมาณการ และสถานะการอนุมัติในส่วนนี้เป็นข้อมูล ณ เวลาที่เขียน
+
+**Technical Design v2: P0-1 — แยก Embed Source, ย้ายการเขียนไปที่ Server และปิดการอ่านตามสถานะบัญชี**
+
+เขียนให้คุณรีวิวก่อนเริ่ม Implementation
+
+ขอบเขตรอบนี้
+
+อ่าน source code, tests และเอกสารเดิมเท่านั้น
+
+ข้อมูล production อ้างจากรอบก่อน (2026-12-23)
+
+ไม่ได้เข้า production เพิ่ม ไม่แก้ไฟล์ ไม่สร้าง branch, PR หรือ issue
+
+สัญลักษณ์บอกที่มาของหลักฐาน: [S] source · [T] test · [P] ผล prod รอบก่อน · [G] เอกสารของ Google · [A] ข้อสันนิษฐาน
+
+## 1. Executive Summary
+
+v2 เปลี่ยนจาก v1 ในหลักการสำคัญข้อเดียว: การเขียน dashboards และ folders ทั้งหมดย้ายไปทำที่ Server ส่วนกฎ Firestore ปฏิเสธการเขียนจาก client ทั้งหมดตั้งแต่ขั้น A
+
+เหตุผลมาจากโจทย์ v2 เกือบทุกข้อ ซึ่งกฎ Firestore ทำได้ไม่ดีหรือทำไม่ได้เลย:
+
+transaction ที่ต้องแก้สองเอกสาร
+
+สิทธิ์ราย field
+
+การตรวจ cycle และความลึกของ subtree
+
+ใช้ restrictions และ managesFolder ชุดเดียวกับ checkDashboardAccess
+
+การหยุดเขียนชั่วคราวช่วง maintenance
+
+ผลที่ได้
+
+client รุ่นเก่า (แท็บค้าง) เขียนอะไรไม่ได้เลยทันทีที่กฎใหม่ขึ้น จึงไม่มีทางเขียน URL ทับข้อมูลระหว่าง migration
+
+Source of Truth มีที่เดียวในทุกขั้น
+
+migration ทำทีละเอกสารใน transaction (copy, ตรวจ, ลบ field ในครั้งเดียว) รันซ้ำและ resume ได้ และหยุดเมื่อข้อมูลไม่ตรงกัน
+
+ข้อสรุปเดิมที่ต้องแก้ (รายละเอียดในหัวข้อ 3)
+
+"แดชบอร์ด 29/35 เป็น private" ยังไม่ถูกต้อง เพราะนับเฉพาะ grant บนแดชบอร์ด ไม่รวมสิทธิ์ที่สืบทอดจากโฟลเดอร์
+
+Client กับ Server ตรวจสิทธิ์ไม่ตรงกัน: checkAccess ฝั่ง client ไม่ได้รวมสิทธิ์ที่สืบทอดจากโฟลเดอร์และไม่ได้ใช้ restrictions ของโฟลเดอร์
+
+embed/request ไม่ได้ตรวจ isArchived
+
+ข้อเสนอ rollback ใน v1 ที่ให้ลบ dashboardSources ผิด เพราะจะทำให้การแก้ไขหลัง migration หายไป
+
+Timeline ใหม่ (ประเมินจากขอบเขตจริง รวมเวลา review, regression, rehearsal และ drill)
+
+A เสร็จประมาณปลาย ก.พ. 2570
+
+B เสร็จประมาณปลาย มี.ค. 2570
+
+Real User Pilot ข้ามบริษัทได้ราวต้น–กลาง เม.ย.
+
+เปิด 150 คนราวปลาย เม.ย.–พ.ค. 2570
+
+เป้าเดิมที่ให้เปิด 150 คนต้นเดือน ก.พ. ทำไม่ได้แล้ว ภายใต้เกณฑ์ที่คุณกำหนดในรอบนี้
+
+## 2. ตอบ Findings ทีละข้อ
+
+คำย่อสถานะ: ✅ = เห็นด้วย · ◐ = เห็นด้วยในหลักการ แต่เสนอวิธีอื่น · ✗ = ไม่เห็นด้วย
+
+| # | Finding | ความเห็น | เหตุผล และสิ่งที่ v2 ทำ |
+|---|---|---|---|
+| 1.1 | Client เก่าเขียน URL ระหว่าง copy → client → rules → contract | ✅ | ใน v1 เป็นช่องที่มีจริง [S: useAdminResource.ts:375,422 เขียน object ทั้งก้อน] · v2 ใช้ กฎ R1 ปิดการเขียน dashboards/folders จาก client ทั้งหมด และ deploy กฎนี้ก่อน migration จึงปิดช่องได้ทุก client ไม่ว่าจะเป็นรุ่นไหน (หัวข้อ 4.3) |
+| 1.2 | Maintenance หยุด create/update/delete/type | ◐ | v2 หยุดการเขียนทุกชนิด รวมการแก้สิทธิ์, archive และการย้ายโฟลเดอร์ เพราะเขียนเอกสารเดียวกัน · บังคับสามชั้น: กฎ (client เขียนไม่ได้), server (flag system/maintenance ทำให้ตอบ 503) และ UI (แสดงแถบแจ้งและปิดปุ่ม) |
+| 1.3 | ระบุ Source of Truth ทุกขั้น | ✅ | ตาราง 4.2 |
+| 1.4 | ตรวจซ้ำก่อน contract และหยุดเมื่อไม่ตรง | ◐ | เสนอรวม copy, ตรวจ และ contract ไว้ในการทำงานต่อเอกสารครั้งเดียวใน transaction ทำให้การตรวจเกิดบนข้อมูลชุดเดียวกับที่ลบ ไม่มีช่องว่างระหว่าง "ตรวจแล้ว" กับ "ลบ" · ยังคงมีรอบ plan (dry-run) ก่อน และ verify หลัง (หัวข้อ 4.4) |
+| 1.5 | รันซ้ำ, หยุดกลางทาง, resume ได้ | ✅ | ทำงานต่อเอกสารแบบ idempotent และเก็บ checkpoint ใน migrationRuns/{runId} |
+| 1.6 | ไม่ hardcode 35 | ✅ | ทุกขั้นนับจากข้อมูลจริง ณ เวลารัน และบันทึกจำนวนไว้ใน run doc |
+| 2.1 | Lifecycle ครบทุก operation | ✅ | ตาราง 4.5 |
+| 2.2 | ทำใน transaction เดียว | ✅ | ทำผ่าน server route ทั้งหมด |
+| 2.3 | ตรวจ orphan, missing, type mismatch | ✅ | npm run audit:sources (อ่านอย่างเดียว) และรวมเข้าใน audit:orphans |
+| 2.4 | ทบทวนการลบแดชบอร์ดจาก client | ✅ | ตอนนี้ Admin และ Mod ลบตรงด้วย deleteDoc [S: useFirestoreService.ts:638, useAdminResource.ts:464] · v2 ย้ายไปที่ server พร้อม tombstone |
+| 2.5 | สิทธิ์ราย field | ✅ | ตาราง 4.7 ซึ่งกฎทำไม่ได้ดีจึงย้ายไปที่ server |
+| 3.1 | ห้ามลบ sources แม้มี fallback | ✅ | v1 ผิด หลัง C1 ใช้งาน sources กลายเป็นข้อมูลล่าสุด ลบแล้วการแก้ไขหลัง migration จะหาย |
+| 3.2 | รักษาข้อมูลหลัง migration | ✅ | rollback ของ code ต้อง forward-compatible และ rollback ของ data ไม่ย้อนเป็น D0 (หัวข้อ 4.10) |
+| 3.3 | Rollback ต้องไม่เปิด URL กลับ | ✅ | ผลที่ตามมา: หลัง migration ไม่มี "full rollback" กลับเป็น URL ใน dashboards ยกเว้น break-glass ที่คุณลงนามเท่านั้น |
+| 3.4 | Compatibility matrix | ✅ | หัวข้อ 4.1 |
+| 3.5 | ไฟล์ backup JSON | ◐ | เสนอไม่สร้างไฟล์บนเครื่อง · ใช้ collection migrationBackups/{runId}/… ที่กฎ false + PITR + scheduled backup แทน · ถ้าคุณต้องการไฟล์ ให้เข้ารหัส, ตั้ง chmod 600, เก็บ 30 วัน แล้วลบพร้อมบันทึก (หัวข้อ 4.10) |
+| 4.1 | Mod ห้ามตั้ง public หรือ grant บริษัท | ✅ | server ปฏิเสธและ UI ซ่อน · prod ตอนนี้ public 0 และ company grant 0 [P] จึงไม่ต้องย้ายข้อมูล |
+| 4.2 | จำกัด grant user/group ตามขอบเขต | ◐ | เห็นด้วย แต่ข้อมูลตอนนี้ยังไม่มีอะไรนิยาม "ขอบเขต": Folder และ AdminGroup ไม่มีฟิลด์ company [S: types/dashboard.ts:57, types/admin.ts:37] ต้องให้คุณเลือกโมเดล (D4) |
+| 4.3 | restrictions กับ managesFolder ต้องตรงกับ checkDashboardAccess | ✅ | ใน server restrictions ถูกตรวจก่อน managesFolder [S: companyAccess.ts:160-175] · route source ใช้ลำดับเดียวกัน · พบว่า client ทำไม่ตรง (หัวข้อ 3) |
+| 4.4 | สิทธิ์ราย field ของ dashboard และ folder | ✅ | ตาราง 4.7 |
+| 4.5 | กัน cycle, self-parent, ย้ายเข้า descendant, ตรวจความลึกทั้ง subtree | ✅ | กฎไล่ tree ไม่ได้ (ใช้ get() ได้ไม่เกิน 10 ครั้ง) ทำที่ server เท่านั้น |
+| 4.6 | ยังไม่กำหนดความลึก | ✅ | ใช้ผลจาก PR-0c ซึ่งเป็นการนับแบบอ่านอย่างเดียว |
+| 4.7 | ตรวจ effective access ก่อนสรุปว่า private | ✅ | ขอถอนตัวเลข "29 private" ของรอบก่อน (หัวข้อ 3) |
+| 5.1 | SignOut ต้องไม่แข่งกับ auto-accept หรือ skipAutoAccept | ✅ | ออกแบบไว้ในหัวข้อ 4.9 และพบว่า listener ปัจจุบันไม่สนใจเหตุการณ์หลังโหลดครั้งแรก [S: useAuth.ts:181] |
+| 5.2 | TC network ช้า, refresh, ผู้ใช้ใหม่ | ✅ | หัวข้อ 6 |
+| 5.3 | Revoke หลัง deactivate พร้อม failure handling | ✅ | หัวข้อ 4.9 |
+| 5.4 | ยังไม่ disable บัญชี Auth | ✅ | — |
+| 5.5 | พฤติกรรมของ embed token ที่ออกไปแล้วและ session ค้าง | ✅ | หัวข้อ 4.9 และเสนอให้ตรวจสิทธิ์ซ้ำใน /api/embed/[token] |
+| 6.1 | เพิ่ม @firebase/rules-unit-testing และรันใน CI | ✅ | ข้อควรระวัง: workflows.test.ts:50 ห้ามคำว่า firebase-tools ใน PR workflow ต้องเพิ่มข้อยกเว้นแบบแคบ (D8) |
+| 6.2 | ครอบคลุมทุก principal | ✅ | หัวข้อ 6 |
+| 6.3 | Migration tests | ✅ | หัวข้อ 6 |
+| 6.4 | ทดสอบความสอดคล้องของ Server, Client และ Rules | ✅ | ใช้ fixture ชุดเดียวขับทั้งสามที่ และย้ายโค้ดตรวจสิทธิ์ไปไว้ที่ shared/ |
+| 7.1 | แบ่ง PR ให้เล็กลง | ✅ | 17 PR (หัวข้อ 7) |
+| 7.2 | เริ่มจากโครงสร้าง rules emulator และ baseline | ✅ | PR-0a/0b/0c |
+| 7.3 | แยก merge order กับ release order | ✅ | ใช้ flag ขณะ runtime และ release ที่ owner ควบคุม (หัวข้อ 7.2) |
+| 7.4 | ซ้อม release และ rollback ก่อน | ✅ | ใช้ emulator กับข้อมูลสังเคราะห์ ส่วนการ clone prod ต้องให้คุณอนุมัติ (D10) |
+| 8.1 | Internal Technical Pilot หลัง A | ✅ | ผู้ทดสอบต้องได้รับอนุญาตให้เห็นทุกอย่างที่ยังเปิดอยู่ (หัวข้อ 10) |
+| 8.2 | Real User Pilot ข้ามบริษัทหลัง B | ✅ | — |
+| 8.3 | ไม่ใช้ "คนน้อยและรู้จักกัน" เป็นเหตุผล | ✅ | v1 ใช้เหตุผลนี้ใน T8 ซึ่งผิด ตัดออกแล้ว |
+| 8.4 | ประเมิน timeline ใหม่ | ✅ | หัวข้อ 9 |
+
+ไม่มีข้อที่ไม่เห็นด้วยทั้งข้อ ข้อที่เป็น ◐ คือเห็นด้วยกับเป้าหมาย แต่เสนอวิธีที่ปลอดภัยกว่า
+
+## 3. แก้ไขข้อสรุปเดิม
+
+| # | ข้อสรุปเดิม | ข้อเท็จจริง | หลักฐาน |
+|---|---|---|---|
+| C1 | "29/35 แดชบอร์ดไม่มี grant = private" | นับแค่ dashboards.access · server OR-merge สิทธิ์จากโฟลเดอร์ต้นทางที่ inheritPermissions && access · effective access ยังไม่ได้คำนวณ ยังสรุปไม่ได้ว่า private | [S: companyAccess.ts:88-106,178-186] |
+| C2 | (ไม่ได้ระบุ) | checkAccess ฝั่ง client ไม่ OR สิทธิ์จากโฟลเดอร์และไม่ตรวจ restrictions ของโฟลเดอร์ · Admin ฝั่ง client ข้าม revoke ด้วย ผลคือ Discover ซ่อนแดชบอร์ดที่ server อนุญาต และแสดงแดชบอร์ดที่ server จะปฏิเสธ (กดเปิดแล้วได้ 403) | [S: useFirestoreService.ts:681-703] |
+| C3 | (ไม่ได้ระบุ) | embed/request ไม่ได้ตรวจ isArchived ใครที่มีสิทธิ์และรู้ id ยังขอ embed แดชบอร์ดที่ archive แล้วได้ | [S: embed/request.post.ts ไม่มี isArchived] |
+| C4 | Rollback = ลบ dashboardSources | ผิด ตามข้อ 3.1 | — |
+| C5 | ใช้กฎ Mod "parent/folderId ต้องอยู่ในขอบเขต" | กฎไล่ ancestor ได้จำกัด ขณะที่ server ไล่ได้ไม่จำกัด การย้ายข้าม tree ต้องใช้ get() ทั้งต้นทางและปลายทาง ซึ่งอาจเกิน 10 · ย้ายไปทำที่ server | [S: firestore.rules isManagedFolder] |
+| C6 | T8 "Pilot มีคนน้อย ยอมรับได้" | ตัดออกตาม 8.3 | — |
+
+## 4. Design v2
+
+### 4.1 Version และ Compatibility Matrix
+
+Version ของแต่ละส่วน
+
+Server
+
+S0 = ปัจจุบัน
+
+S1 = API การเขียนทั้งหมด + อ่าน URL จาก source ก่อน แล้ว fallback ไป dashboards + maintenance flag + hardening
+
+S2 = เลิก fallback
+
+Client
+
+C0 = เขียนตรงเข้า Firestore
+
+C1 = เขียนผ่าน API ทั้งหมด + แสดงแถบ maintenance + นโยบาย signOut
+
+Rules
+
+R0 = ปัจจุบัน
+
+R1 = อ่านได้เฉพาะ active profile + helper ที่ตรวจ isActive + client เขียน dashboards, folders, dashboardSources ไม่ได้ + อ่าน system/maintenance ได้
+
+R2 (ขั้น B) = dashboards/folders อ่านได้เฉพาะ admin หรือผ่าน API
+
+Data
+
+D0 = URL อยู่ใน dashboards
+
+D1 = ทีละเอกสาร: URL อยู่ใน dashboardSources และไม่อยู่ใน dashboards
+
+D2 = ครบทุกเอกสาร
+
+| ชุดผสม | ทำงานได้? | หมายเหตุ |
+|---|---|---|
+| S0 · C0 · R0 · D0 | ✅ | วันนี้ |
+| S1 · C0 · R0 · D0 | ✅ | S1 ทำงานแบบ additive และอ่าน fallback |
+| S1 · C1 · R0 · D0 | ⚠️ ห้ามใช้ | C0 ในแท็บค้างยังเขียน URL ลง dashboards ได้ ทำให้ข้อมูลแยกทาง |
+| S1 · C1 · R1 · D0→D2 | ✅ | ชุดเป้าหมายของ A · แท็บ C0 อ่านได้ แต่เขียนไม่ได้ (ได้ error และต้อง reload) |
+| S1 · C0 · R1 | ✅ อย่างปลอดภัย | C0 แก้อะไรไม่ได้เลย มีผลเท่ากับ maintenance |
+| S0 · any · R1 · D1/D2 | ⚠️ | แดชบอร์ดที่ migrate แล้วเปิดไม่ได้ (404) แต่ไม่เปิดเผยข้อมูล · เป็นสถานะ rollback ที่ยอมรับได้แค่ชั่วคราว |
+| S2 · C1 · R1 · D2 | ✅ | หลัง PR-6 |
+| R0 หลัง D1 | ⚠️ | ไม่เปิดเผย URL (เพราะไม่อยู่ใน dashboards แล้ว) แต่เปิดการเขียนตรงจาก client กลับมา · ห้าม rollback กฎกลับเป็น R0 ให้ใช้ R1 ร่วมกับ maintenance แทน |
+
+### 4.2 Source of Truth ในแต่ละขั้น
+
+| ขั้น | URL | metadata และ grant | ใครเขียนได้ |
+|---|---|---|---|
+| 0 ปัจจุบัน | dashboards | dashboards | client (R0) |
+| 1 release S1+C1 (flag system/maintenance.dashboardWrites = "frozen" ตั้งไว้ก่อน) | dashboards | dashboards | ไม่มีใคร (server ตอบ 503 · แท็บ C0 ยังเขียนตามกฎ R0 ได้ ดูขั้น 2) |
+| 2 deploy R1 | dashboards | dashboards | ไม่มีใคร (client ถูกกฎปฏิเสธ, server ตอบ 503) |
+| 3 migration (ทีละเอกสาร) | เอกสารที่ทำแล้ว: dashboardSources · ที่ยังไม่ทำ: dashboards | dashboards | ไม่มีใคร |
+| 4 verify ผ่าน แล้วปลด freeze | dashboardSources | dashboards | server เท่านั้น |
+| B | dashboardSources | dashboards (อ่านผ่าน API) | server เท่านั้น |
+
+ช่วงระหว่างขั้น 1 กับ 2 แท็บ C0 ยังเขียนได้ แต่ยังไม่มีเอกสารใดถูก migrate (migration เริ่มขั้น 3) และ S1 อ่าน fallback ข้อมูลจึงยังสอดคล้องกัน
+
+ถ้าต้องการให้ช่วงนี้เป็นศูนย์ ให้สลับลำดับเป็น R1 ก่อน S1+C1 ระหว่างนั้น C0 แก้อะไรไม่ได้เลย (มีผลเหมือน maintenance) ซึ่งผมแนะนำ (D9)
+
+### 4.3 Maintenance Window
+
+Flag: system/maintenance = { dashboardWrites: "open" | "frozen", reason, since, by } เขียนด้วย Admin SDK ผ่าน script เท่านั้น · กฎ: active user อ่านได้ และ client เขียนไม่ได้
+
+Server: ทุก route ที่เขียน dashboards/folders/dashboardSources เรียก assertWritable() เป็นบรรทัดแรก → 503 { code: "MAINTENANCE" } · migration script ทำงานด้วย Admin SDK แต่ต้องถือ runId ที่ตรงกับที่อยู่ใน flag
+
+Client C1: subscribe flag แล้วแสดงแถบ "ปิดปรับปรุงชั่วคราว — ดูแดชบอร์ดได้ แก้ไขไม่ได้" และ disable ปุ่ม สร้าง/แก้/ลบ/ย้าย/สิทธิ์/archive · ถ้ายังได้ 503 ก็แสดงข้อความเดียวกัน
+
+Client C0 (แท็บเก่า): ถูกบังคับโดยกฎ R1
+
+ระยะเวลาโดยประมาณ: CI deploy ราว 15 นาที + deploy กฎและ rules:verify ราว 5 นาที + migration ราว 5 นาที + verify และ smoke test ราว 20 นาที ⇒ ประมาณ 45–90 นาที · การดูแดชบอร์ดยังใช้ได้ตลอด
+
+### 4.4 Migration Algorithm
+
+ไฟล์ scripts/migrate-dashboard-sources.mjs ทำงานด้วย Admin SDK และเป็น dry-run โดยค่าเริ่มต้น
+
+คำสั่ง
+
+| คำสั่ง | ทำอะไร |
+|---|---|
+| status | นับจากข้อมูลจริง: ทั้งหมด, มี URL ใน dashboards, มี source, orphan, mismatch |
+| plan | ระบุ action ต่อเอกสาร (MIGRATE, ALREADY_DONE, CONFLICT, MISSING_URL, TYPE_MISMATCH, ORPHAN_SOURCE) · ถ้ามี CONFLICT หรือ TYPE_MISMATCH ให้ exit 1 |
+| apply --run `<runId>` | ต้องมี flag frozen ที่ runId ตรงกัน และต้องมีหลักฐาน backup (--backup-ack `<backupName>`) |
+| verify | ตรวจหลัง apply |
+| restore-from-backup --run `<runId>` --id `<dashId>` | break-glass รายเอกสาร |
+
+apply ทำงานต่อเอกสารใน transaction ดังนี้
+
+อ่าน dashboards/{id} และ dashboardSources/{id}
+
+ถ้า dashboards ไม่มี URL และ source มีแล้ว → ALREADY_DONE ข้าม (รองรับการรันซ้ำ)
+
+ถ้า dashboards มี URL และ source ไม่มี → เขียน migrationBackups/{runId}/dashboards/{id} (ค่าเดิมของ field URL) แล้วสร้าง source {type, url…, migratedRunId} และ FieldValue.delete() field URL ใน dashboards
+
+ถ้า dashboards มี URL และ source มีอยู่แล้ว → ถ้าค่าเท่ากันให้ลบ field (กรณี resume) · ถ้าค่าต่างกัน → CONFLICT ไม่เขียน และหยุดทั้ง run
+
+ถ้า type ไม่ตรงกับ field ที่มี URL → TYPE_MISMATCH หยุด
+
+บันทึก checkpoint ลง migrationRuns/{runId} (done[], lastId, counts)
+
+ทุกเอกสารเป็น atomic: หยุดกลางทางแล้วข้อมูลยังสอดคล้อง การรันใหม่ด้วย runId เดิมจะ resume ต่อ และการรันซ้ำปลอดภัยเพราะทุกขั้นข้างบน idempotent
+
+verify ต้องได้ผลทั้งหมดนี้
+
+0 เอกสารใน dashboards ที่มี field ใน EMBED_URL_FIELDS
+
+ทุกแดชบอร์ดมี source 1 ตัว และ type ตรงกัน
+
+0 orphan source
+
+จำนวนต้องเท่ากับที่ status นับไว้ตอนเริ่ม run (ระหว่าง freeze ไม่มีการสร้างหรือลบ)
+
+ไม่ผ่านแม้ข้อเดียว ⇒ ไม่ปลด freeze
+
+### 4.5 Dashboard Source Lifecycle (server เท่านั้น)
+
+| Operation | dashboards | dashboardSources | Transaction | ตรวจ |
+|---|---|---|---|---|
+| Create | create (ไม่มี URL) | create | ✅ | sharing probe ก่อนเริ่ม tx · ขอบเขตโฟลเดอร์ · field whitelist · audit |
+| Update metadata | update | — | ✅ (เอกสารเดียว + audit) | field whitelist |
+| Update URL / sheet mode | updatedAt/By | update | ✅ | type ต้องคงเดิม · probe |
+| Change type | type | type + URL ใหม่ + ลบ URL ของ type เดิม | ✅ | invariant source.type == dashboard.type |
+| Move folder | folderId | — | ✅ | ขอบเขตต้นทางและปลายทาง · กฎสืบทอดของปลายทางต้องแสดงใน UI ก่อนยืนยัน |
+| Permissions | access, restrictions, permissionMeta | — | ✅ | ข้อจำกัดของ Mod (4.7) |
+| Archive / Unarchive | isArchived, archivedAt | — (เก็บไว้) | ✅ | embed/request ปฏิเสธที่ archive แล้วสำหรับ non-admin (แก้ C3) |
+| Delete | delete | delete + เขียน deletedDashboards/{id} (snapshot ทั้งสองเอกสาร) | ✅ | Admin หรือ Mod ในขอบเขต · audit พร้อม snapshot (ไม่มี URL ใน audit) |
+| Restore | create จาก tombstone | create จาก tombstone | ✅ | Admin เท่านั้น · ถ้าโฟลเดอร์ปลายทางหายต้องเลือกใหม่ · ระยะเก็บตาม D3 |
+
+Invariant ที่ audit:sources และ test ตรวจ:
+
+ไม่มี missing source
+
+ไม่มี orphan source (ยกเว้นที่อยู่ใน tombstone)
+
+type ตรงกัน
+
+ไม่มี field URL ใน dashboards
+
+### 4.6 การตรวจสิทธิ์ชุดเดียวกันทั้งระบบ
+
+ย้าย checkDashboardAccess, managesFolder และ getInheritingAncestors ไปที่ shared/utils/dashboardAccess.ts แล้วให้ server และ client import จากที่เดียว · ลบ checkAccess เดิมของ client ทิ้ง (แก้ C2)
+
+การเปลี่ยนนี้กระทบผู้ใช้: Discover จะเริ่มแสดงแดชบอร์ดที่ได้สิทธิ์ผ่านโฟลเดอร์ ต้องรัน effective-access audit (PR-0c) ก่อนเพื่อดูว่าใครจะเห็นอะไรเพิ่ม
+
+สิทธิ์อ่านหรือแก้ source ของ Mod = checkDashboardAccess(...).reason === 'Moderator-managed folder' ซึ่งได้ลำดับ "restrictions ก่อน" ตาม server · Admin ใช้ revoke ตามเดิม
+
+### 4.7 สิทธิ์ราย field (server whitelist; field ที่ไม่อยู่ในรายการ = 400)
+
+Dashboard
+
+| Field | Admin (active) | Mod ในขอบเขต | หมายเหตุ |
+|---|---|---|---|
+| id, owner, createdAt, createdBy | ✗ (server ตั้ง) | ✗ | immutable |
+| updatedAt/By, permissionMeta | ✗ (server ตั้ง) | ✗ |  |
+| name, description | ✓ | ✓ |  |
+| tags | ✓ | ✓ ถ้า canAssignTags | ตรงกับ permissions store |
+| folderId | ✓ | ✓ ต้นทางและปลายทางในขอบเขต |  |
+| type, URL, sheetEmbedMode | ✓ | ✓ | ผ่าน operation change-type และ source |
+| isArchived | ✓ | ✓ (D5) |  |
+| access.public, access.company | ✓ | ✗ (ตาม 4.1) |  |
+| access.direct.users, .groups | ✓ | ✓ ภายในขอบเขตที่อนุมัติ (D4) |  |
+| restrictions | ✓ | ✓ (การจำกัดคือการลดสิทธิ์) | เขียนผ่าน toExpiryTimestamps |
+
+Folder
+
+| Field | Admin | Mod ในขอบเขต | หมายเหตุ |
+|---|---|---|---|
+| name, description | ✓ | ✓ |  |
+| parentId | ✓ | ✓ ปลายทางในขอบเขต | ห้าม self, ห้ามย้ายเข้า descendant, ห้ามเกิด cycle, ความลึกสูงสุดของ subtree หลังย้าย ≤ N (D7) |
+| assignedModerators | ✓ | ✗ |  |
+| access.public, .company | ✓ | ✗ |  |
+| access.direct | ✓ | ✓ ภายในขอบเขตที่อนุมัติ |  |
+| inheritPermissions | ✓ | ✓ (D5) | การเปิดจะขยายสิทธิ์ทั้ง subtree · UI ต้องแสดงจำนวนแดชบอร์ดที่ได้รับผล |
+| restrictions | ✓ | ✓ |  |
+| isActive | ✓ | ✗ |  |
+| delete | ✓ ถ้าโฟลเดอร์ว่าง | ✓ ถ้าโฟลเดอร์ว่างและสร้างเอง (ไม่ใช่ root ที่ถูก assign) | guard BUG-008 ย้ายไปที่ server |
+
+### 4.8 สถานะผู้ใช้หลัง A (ผลรวมกับ v1)
+
+| ผู้ใช้ | หลัง A |
+|---|---|
+| Anon | อ่านหรือเขียน Firestore ไม่ได้ · ใช้ได้แค่ verify และ livez |
+| ไม่มี profile / Deleted | อ่าน users/{self} ได้ (ได้ "ไม่มี") · ใช้ invitations/check และ accept ได้ · นอกนั้นทำไม่ได้ |
+| Disabled (ทุก role) | อ่าน users/{self} ได้ (เพื่อให้ client รู้ว่าถูกปิด) · นอกนั้นทำไม่ได้ทั้ง Firestore และ API |
+| User | อ่าน metadata ของทุกแดชบอร์ดและโฟลเดอร์ (ยังไม่มี URL) จนกว่าจะถึง B · เขียนไม่ได้ |
+| Mod | อ่านเหมือนเดิม + อ่านผู้ใช้ทุกคน (ปิดใน B) · เขียนผ่าน API ภายในขอบเขต |
+| Admin | อ่านทั้งหมด · เขียนผ่าน API · users update ยังเขียนจาก client ได้ (ตามเดิม) · users delete ยังเป็น client ไปจน #540 |
+
+### 4.9 Authentication และ Session
+
+ข้อเท็จจริงปัจจุบัน [S: useAuth.ts:159-237]
+
+initAuth ทำงานครั้งเดียว: หลังจาก resolved = true listener จะ return ทุกเหตุการณ์ จึงไม่เคยแข่งกับ signInWithGoogle
+
+แต่ก็หมายความว่าการถูก sign out กลาง session (token ถูก revoke) จะไม่ไปถึง UI
+
+นโยบายบัญชีที่ไม่มี profile ใน C1
+
+| จุด | พฤติกรรม |
+|---|---|
+| signInWithGoogle() ปกติ (หน้า login) | ทำ check และ auto-accept ตามเดิม → ถ้าไม่พบคำเชิญหรือ accept ล้มเหลว → signOut() แล้วแสดงข้อความ · ใช้ flag authFlow = 'signing-in' กันไม่ให้ listener จัดการเหตุการณ์ซ้อน |
+| signInWithGoogle({ skipAutoAccept: true }) (หน้า invite) | ไม่ signOut หน้าเป็นผู้รับผิดชอบ session ต่อ |
+| หน้า /invite/accept | email_mismatch, cancelled, expired หรือการออกจากหน้าโดยยังไม่ได้ accept → signOut() · กด accept สำเร็จ → โหลด profile ใหม่ |
+| initAuth ตอน reload โดยไม่มี profile | ถ้า path เป็น /invite/accept → ตั้ง user แบบชั่วคราว (เหมือน skipAutoAccept) ให้หน้า accept ทำงานต่อ · path อื่น → signOut() + ข้อความ |
+| listener หลัง resolve | รับเหตุการณ์ user === null (ถูก revoke หรือ sign out จากที่อื่น) → ล้าง store แล้วไปที่ /login?reason=session · ยกเว้นตอน authFlow ทำงานอยู่ |
+
+Revoke หลัง deactivate (ไม่ disable บัญชี Auth)
+
+PUT /api/users/:uid/active ปิดใช้งาน → commit transaction ตามเดิม → จากนั้น revokeRefreshTokens(uid)
+
+ถ้า revoke ล้มเหลว: ตอบ 200 { warnings: ['SESSION_REVOKE_FAILED'] } และเขียน audit REVOKE_SESSIONS_FAILED · UI แสดง "ปิดใช้งานแล้ว แต่ยกเลิก session ไม่สำเร็จ" พร้อมปุ่มลองใหม่ ที่เรียก POST /api/users/:uid/revoke-sessions (idempotent, requireActiveAdmin, มี audit)
+
+ความปลอดภัยไม่ขึ้นกับ revoke: กฎ R1 และทุก API อ่าน isActive สด การปิดใช้งานจึงมีผลกับข้อมูลทันที ส่วน revoke เป็นชั้นป้องกันเพิ่ม
+
+ตรวจ revocation: verifyIdToken(token, true) เฉพาะ embed/request, route ของ admin และ route ที่เขียน (มีต้นทุน lookup เพิ่มต่อ request) · route อ่านอื่นๆ พึ่ง isActive · กฎ Firestore ตรวจ revocation ไม่ได้ ID token เดิมใช้ได้อีก ≤1 ชม. แต่ isActive ปิดทางไว้แล้ว
+
+Reactivate: ไม่ต้องแก้ ผู้ใช้ login ใหม่ได้ตามปกติ
+
+Embed token และ session ที่ค้างอยู่เมื่อถูกถอนสิทธิ์
+
+| สิ่งที่ค้างอยู่ | ปัจจุบัน | v2 |
+|---|---|---|
+| Token ที่ออกไปแล้ว (300 วินาที) | redirect ได้จนหมดอายุ ไม่ตรวจซ้ำ [S] | ใส่ dashboardId ใน payload แล้ว [token].get ตรวจ isActive + checkDashboardAccess + isArchived ซ้ำ ก่อน 302 |
+| Cookie __session (1 ชม.) | ใช้คู่กับ token เท่านั้น | คงเดิม |
+| iframe ที่เปิดอยู่ | ใช้ต่อได้จนกว่าจะออกจากหน้า | คงเดิมใน A · B: หน้า view เรียก access check ทุก 5 นาทีหรือเมื่อ focus ถ้าได้ 403 ให้ถอด iframe ออก |
+| URL ต้นทางที่ผู้ใช้เคยได้ | ใช้ได้ถาวรถ้าต้นทางแชร์แบบลิงก์ | StreamHub แก้ไม่ได้ · ต้องแก้ที่ต้นทาง (แชร์แบบระบุชื่อ หรือสร้างสำเนาใหม่) |
+
+### 4.10 Rollback แต่ละขั้น (ทุกทางต้องไม่เปิด URL หรือสิทธิ์กลับ)
+
+| ขั้นที่ล้ม | Rollback | ผลด้านการเปิดเผย |
+|---|---|---|
+| release S1+C1 มีปัญหา | revert แล้ว release S1′ หรือ C1′ (คง R1 และ freeze ไว้) | ไม่เปิดเผยเพิ่ม |
+| R1 ปฏิเสธงานปกติ | deploy R1′ ที่แก้แล้ว · ห้ามย้อนเป็น R0 · ระหว่างแก้ให้ freeze ค้างไว้ | ไม่เปิด |
+| migration หยุดกลางทาง | resume ด้วย runId เดิม | ไม่มี |
+| CONFLICT หรือ TYPE_MISMATCH | หยุด แล้วแก้รายเอกสารโดยดูจาก plan แล้วรันต่อ | ไม่มี |
+| S1 อ่าน source ผิด | release S1 hotfix · ถ้าเร่งด่วนให้ย้อนเป็น S0 ได้ (แดชบอร์ดที่ migrate แล้วเปิดไม่ได้ แต่ไม่รั่ว) | ไม่รั่ว แต่บางส่วนใช้ไม่ได้ |
+| ข้อมูล source เสียหาย | restore-from-backup รายเอกสาร คืนค่าเข้า dashboardSources (ไม่ใช่ dashboards) · หรือใช้ PITR stale read ภายใน 7 วัน | ไม่รั่ว |
+| ต้องกลับเป็น D0 จริงๆ | break-glass คุณลงนามเป็นลายลักษณ์อักษร เพราะจะเปิด URL ให้ทุก active user อีกครั้ง | เปิดเผย และต้องตัดสินใจโดยรู้ตัว |
+
+Backup
+
+เก็บใน migrationBackups/{runId}/dashboards/{id} (กฎ read, write: if false) ร่วมกับ PITR (7 วัน) และ scheduled backup รายวัน (เก็บสูงสุด 14 สัปดาห์ [G])
+
+ระยะเก็บ: 30 วันหลัง verify ผ่าน แล้วลบด้วย scripts/purge-migration-backup.mjs --run … --apply พร้อมบันทึก audit PURGE_MIGRATION_BACKUP
+
+ถ้าคุณต้องการไฟล์ JSON บนเครื่องด้วย: เข้ารหัสด้วย age โดยเก็บ key ใน password manager, chmod 600, ไม่วางใน repo, scratchpad หรือ cloud sync folder, ลบที่ 30 วันและบันทึกวันลบ
+
+## 5. Authorization Matrix v2 (เทียบกับ v1)
+
+v2 เปลี่ยนจาก v1 เฉพาะแถวต่อไปนี้ ส่วนที่เหลือเหมือนหัวข้อ 3 ของ v1
+
+| รายการ | v1 Proposed | v2 Proposed |
+|---|---|---|
+| dashboards create/update/delete (client) | Admin; Mod ◐ ผ่านกฎ | ✗ ทุกคน (server API) |
+| folders create/update/delete (client) | Admin; Mod ◐ ผ่านกฎ | ✗ ทุกคน (server API) |
+| dashboardSources | ✗ | ✗ |
+| system/maintenance | — | อ่าน: active user · เขียน: ✗ |
+| migrationRuns, migrationBackups, deletedDashboards | — | ✗ ทุกคน |
+| API การเขียน dashboard/folder (ใหม่) | — | Admin ที่ active · Mod ที่ active ในขอบเขต (ตาราง 4.7) · ✗ อื่นๆ · 503 ขณะ freeze |
+| POST /api/users/:uid/revoke-sessions (ใหม่) | — | Admin ที่ active |
+| GET /api/embed/[token] | token + cookie | + ตรวจ isActive, สิทธิ์ และ isArchived ซ้ำ |
+| POST /api/embed/request | ตรวจ active + สิทธิ์ | + ไม่ให้ non-admin เข้าถึงแดชบอร์ดที่ archive แล้ว |
+| users delete (client) | Admin ที่ active | คงเดิม (#540 พักไว้) — ความเสี่ยงที่ทราบแล้ว |
+
+## 6. Testing
+
+| ชั้น | ครอบคลุม |
+|---|---|
+| Rules บน emulator (@firebase/rules-unit-testing, รันใน CI) | ทุก collection × {get, list, create, update, delete} × {Anon, ไม่มี profile, Disabled User, Disabled Mod, Disabled Admin, Deleted, User, Mod ในขอบเขต, Mod นอกขอบเขต, Admin} · PR-0a เริ่มด้วยการบันทึก R0 ตามที่เป็นจริง (รวมช่องที่หลวม) แล้ว PR-4 พลิกค่าที่คาดหวังเป็น R1 ให้เห็นในรีวิวว่าช่องไหนเปลี่ยน |
+| ความสอดคล้องของการตรวจสิทธิ์ | fixture ชุดเดียว (tests/fixtures/accessMatrix.ts) ขับ: shared/utils/dashboardAccess (server และ client), route บน emulator และ rules test — ทุกจุดต้องได้ผลเดียวกัน · รวมกรณีสืบทอดจากโฟลเดอร์, restrictions ของโฟลเดอร์, revoke ของ admin และ archive |
+| Server API | ทุก route ใหม่ × principal ทั้งหมด · field whitelist (ส่ง field ต้องห้ามได้ 400) · ข้อจำกัดของ Mod (public/company ได้ 403) · cycle, self, ย้ายเข้า descendant, ความลึก · freeze ได้ 503 · actor ถูกปิดระหว่าง request ได้ 403 |
+| Migration บน emulator | concurrent write (ทดสอบว่า tx retry ทำงานและผลยังถูก) · หยุดกลางทาง (kill หลัง N เอกสาร) แล้ว resume · รันซ้ำแล้วไม่มีอะไรเปลี่ยน · CONFLICT หยุดทั้ง run · TYPE_MISMATCH · missing source · orphan source · restore-from-backup · นับจากข้อมูลจริงไม่ hardcode |
+| Lifecycle | create, update, change type, move, archive, unarchive, delete, restore ต้องรักษา invariant ทุกครั้ง · ถ้า commit ล้ม ต้องไม่มีอะไรเปลี่ยน |
+| Auth/Session (unit + manual) | network ช้า (profile ใช้เวลานานกว่า 5 วินาที) · refresh บนหน้า /invite/accept ก่อนกด accept · refresh ระหว่าง accept · ผู้ใช้ใหม่ไม่มีคำเชิญถูก signOut · ผู้ใช้ใหม่มีคำเชิญถูก auto-accept · email mismatch แล้ว signOut · ผู้ใช้ที่ถูกปิด reload · ถูก revoke ระหว่างใช้แล้วไป /login · หลายแท็บ · revoke ล้มเหลวแล้วกดลองใหม่ |
+| Embed | token ออกแล้วถูกถอนสิทธิ์ภายใน 300 วินาทีได้ 403 · archived ได้ 403 สำหรับ non-admin |
+| Regression | npm test (727), eslint 0, typecheck 4 ชุด, test:emulator, build |
+| Rehearsal | ทั้ง runbook (freeze → R1 → release → migrate → verify → unfreeze) และ rollback drill ทุกแถวในหัวข้อ 4.10 บน emulator ที่ seed ข้อมูลสังเคราะห์ให้มีรูปร่างเหมือน prod (จำนวน ความลึก ชนิด) · การ clone prod ไปทดสอบต้องให้คุณอนุมัติ (D10) |
+| Production verification (อ่านอย่างเดียว) | rules:verify, migrate status/verify, audit:sources, audit:orphans · เปิดแดชบอร์ดทั้ง 3 ชนิดด้วยบัญชีตัวเอง · ใน DevTools ไม่มี field URL ใน payload · ไม่ทดสอบการเข้าถึงโดยไม่ได้รับอนุญาตบน prod |
+
+## 7. Implementation Plan
+
+### 7.1 Draft PR
+
+| PR | ขอบเขต | ขึ้นกับ | วัน* |
+|---|---|---|---|
+| 0a | rules emulator infra: devDep, harness, workflow rules-emulator.yml (Java + emulators:exec --project demo-*), ข้อยกเว้นแบบแคบใน workflows.test.ts, บันทึก baseline R0 | — | 3 |
+| 0b | shared/utils/dashboardAccess.ts + fixture accessMatrix + ให้ server ใช้ shared module (ยังไม่เปลี่ยน client) | — | 2 |
+| 0c | script อ่านอย่างเดียว: effective access ต่อแดชบอร์ด, ความลึก/cycle/ขนาด subtree ของโฟลเดอร์ (รันบน prod ต้องให้คุณอนุมัติ) | 0b | 1.5 |
+| 1a | server hardening: requireActiveAdmin ที่ audit/health, audit/log ต้อง active, livez, ลบ thumbnail, ตรวจ archived ใน embed/request, ตรวจซ้ำใน [token] | 0b | 2.5 |
+| 1b | revoke-sessions + failure handling + checkRevoked ที่ route สำคัญ | — | 2 |
+| 1c | client auth: นโยบาย signOut, listener หลัง resolve, หน้า invite | — | 2.5 |
+| 2a | maintenance flag (server assertWritable, client แถบแจ้งและปุ่ม) | — | 1.5 |
+| 2b | API แดชบอร์ด: create/update/change-type/source/move/archive/unarchive + source-first fallback | 0b, 2a | 4 |
+| 2c | API แดชบอร์ด: delete + tombstone + restore | 2b | 2 |
+| 2d | API โฟลเดอร์: create/update/move (cycle, ความลึก)/delete guard | 0c (ความลึก), 2a | 3.5 |
+| 2e | API สิทธิ์: บันทึก dashboard/folder access/restrictions + ข้อจำกัดของ Mod | 2b, 2d, D4 | 3 |
+| 3a | client: ฟอร์มและ explorer ใช้ API | 2b–2d | 3 |
+| 3b | client: PermissionsPage และ view page (archive) ใช้ API · client ใช้ shared access check | 2e, 0c | 3 |
+| 4 | rules R1 (+ rules test พลิกเป็น R1) | 0a, 3a, 3b | 2 |
+| 5 | migration script + emulator tests + audit:sources | 2b, 2c | 3 |
+| 6 | S2: เลิก fallback (หลัง verify บน prod) | release A | 1 |
+| B1–B4 | read API (list/:id, effective access, ตัด grant) · API โฟลเดอร์และผู้ใช้/กลุ่มตามขอบเขต · client เปลี่ยนวิธีอ่าน · rules R2 + ตรวจสิทธิ์ iframe ซ้ำ | A | 14 |
+
+\* วันทำงานของงาน dev + test + docs ต่อ PR ยังไม่รวมเวลารอ review ของ Codex และการตัดสินใจของคุณ
+
+ทุก PR: อัปเดต docs ที่เกี่ยวข้อง และต้องได้ docs:links/docs:lint = 0 · จบที่ Draft พร้อม head SHA และหลักฐานการทดสอบ
+
+### 7.2 Merge order กับ Release order
+
+Merge order เข้า develop: 0a → 0b → 0c → 1a → 1b → 1c → 2a → 2b → 2c → 2d → 2e → 3a → 3b → 4 → 5 → 6
+
+โค้ดใหม่ทำงานเฉพาะเมื่อ system/maintenance และ system/config.sourceMode ถูกตั้งค่า ทำให้ develop ปล่อยไป main ได้โดยพฤติกรรมเดิมไม่เปลี่ยน:
+
+ไม่มี flag ⇒ S1 อ่านแบบ fallback
+
+C1 อยู่หลัง sourceMode: legacy ⇒ UI เดิม (เขียนตรง) · api ⇒ ใช้ API
+
+Release order บน production (ทุกขั้นต้องได้ approval จากคุณ)
+
+| Release | เนื้อหา | หมายเหตุ |
+|---|---|---|
+| Rel-1 | 0a–1c | hardening ที่ไม่ขึ้นกับ migration · ปล่อยได้ทันทีที่พร้อม |
+| Rel-2 | 2a–3b (flag = legacy) | ไม่มีผลกับผู้ใช้ |
+| Window | 1) ตั้ง freeze 2) deploy R1 + rules:verify 3) sourceMode = api 4) migrate plan แล้ว apply แล้ว verify 5) smoke test 6) ปลด freeze | ประมาณ 45–90 นาที |
+| Rel-3 | PR-6 (เลิก fallback) | หลัง verify บน prod อย่างน้อย 7 วัน |
+| Rel-B | B1–B4 | rules R2 deploy เป็นตัวสุดท้าย |
+
+เงื่อนไขก่อน Window: PITR และ scheduled backup เปิดแล้วอย่างน้อย 1 รอบ (คุณทำ) · rehearsal และ rollback drill บน emulator ผ่าน · ทุก PR ของ A อยู่บน main แล้ว
+
+## 8. Release และ Rollback Rehearsal
+
+Seed emulator ด้วยข้อมูลสังเคราะห์: แดชบอร์ดทั้งสองชนิดตามจำนวนจริง ณ วันซ้อม (เอาจาก status), ความลึกของโฟลเดอร์ตาม PR-0c, บัญชีทุก principal
+
+รัน runbook ตามหัวข้อ 7.2 ทั้งชุดด้วย script จริง
+
+Drill ทุกแถวในหัวข้อ 4.10 และจดเวลาที่ใช้
+
+ฉีด fault: ปิด emulator กลาง migration แล้ว resume · เขียนพร้อมกันระหว่าง freeze (ต้องถูกปฏิเสธ) · ให้ข้อมูลมี CONFLICT แล้วต้องหยุด
+
+บันทึกผลเป็นหลักฐานใน PR-5 และใน deployment.md § P0-1 Runbook
+
+## 9. Timeline ใหม่
+
+นับจากวันที่ 5 ม.ค. 2570 คิดราว 4 วันทำงานต่อสัปดาห์ เผื่อเวลารอ review
+
+| ช่วง | งาน | เสร็จประมาณ |
+|---|---|---|
+| Dev A (0a–5) | ประมาณ 37 วันทำงาน + review |  |
+| Rel-1 | hardening | กลาง ม.ค. |
+| Rel-2 + rehearsal + drill |  | ต้น–กลาง ก.พ. |
+| Window (A บน prod) |  | ปลาย ก.พ. 2570 |
+| Internal Technical Pilot |  | ปลาย ก.พ. – ต้น มี.ค. |
+| Dev B (B1–B4) ประมาณ 14 วัน + review + TC |  | ปลาย มี.ค. 2570 |
+| Real User Pilot ข้ามบริษัท | 2 สัปดาห์ | ต้น–กลาง เม.ย. |
+| เปิด 150 คน (เป็น wave) |  | ปลาย เม.ย. – พ.ค. 2570 |
+
+ตัวที่เร่งได้: review ของ Codex และการตัดสินใจของคุณภายใน 1–2 วันต่อ PR, One Data ส่งข้อมูลขนานไปกับ dev · ตัวที่เร่งไม่ได้: rehearsal, drill และ Pilot ทั้งสองรอบ
+
+## 10. แผน Go-Live v2
+
+Internal Technical Pilot (หลัง A)
+
+ผู้ทดสอบ: เฉพาะคนที่คุณอนุมัติเป็นลายลักษณ์อักษรว่าเห็นได้ทุกอย่างที่ยังเปิดอยู่หลัง A ได้แก่ ชื่อและ grant ของทุกแดชบอร์ดและโฟลเดอร์, groups.members[], และถ้าเป็น Mod จะเห็นผู้ใช้และอีเมลทุกบริษัทด้วย · ข้อเสนอ: IT + ทีม One Data ที่ดูแล PIC อยู่แล้ว
+
+เกณฑ์เข้า: A + verify ผ่าน · backup และ PITR · livez + alert · runbook rollback ซ้อมแล้ว · ตรวจ IAM และ SA key แล้ว (รายชื่อ Owner/Editor, key ของ firebase-adminsdk-fbsvc ทั้งจำนวน อายุ ที่เก็บ, หมุน key ที่อยู่บนเครื่อง dev, ลบ key ที่ไม่ใช้) · OAuth consent ตรวจใน Console แล้ว
+
+ขอบเขต: เปิดเฉพาะแดชบอร์ดที่ effective access (PR-0c) ยืนยันแล้ว
+
+Real User Pilot ข้ามบริษัท (หลัง B)
+
+เกณฑ์เข้า: B + R2 · rules test และ consistency test แสดงว่าไม่มี principal ใดเห็นเกินสิทธิ์ · effective-access audit ตรงกับ PIC สำหรับทุก tool ที่จะเปิด
+
+การตรวจเทียบ PIC: CSV วันที่ 20 ต.ค. 2569 เป็นข้อมูลเก่า ใช้เป็นเกณฑ์ไม่ได้ · ต้องทำรอบใหม่ทุก wave:
+
+ตั้ง grant
+
+ดาวน์โหลด "สิทธิ์ทุกแดชบอร์ด" (ต้องปรับให้ใช้ effective access ที่รวมการสืบทอดจากโฟลเดอร์ด้วย)
+
+One Data refresh PIC และผูก tool → แดชบอร์ด
+
+ต้องได้ "เปิดได้ แต่ PIC ไม่ได้กำหนด" = 0
+
+เปิดเฉพาะ tool ที่ผ่าน tool อื่นคงเป็น private
+
+เปิด 150 คน
+
+เกณฑ์ Go/No-Go เดิม + Real User Pilot ไม่มี Sev-1/2 + bulk invite มี throttle (P0-4) + คู่มือและ support พร้อม + การตรวจเทียบ PIC รอบล่าสุดผ่าน
+
+## 11. Risk Register v2
+
+| # | ความเสี่ยง | ระดับ | การรับมือ |
+|---|---|---|---|
+| V1 | ขอบเขตเพิ่มขึ้นมาก (การเขียนทั้งหมดย้ายไป server) ทำให้ timeline เลื่อน | 🔴 | แบ่ง PR, release หลัง flag และ Rel-1 ปล่อยได้ก่อน |
+| V2 | client เปลี่ยนไปใช้ shared access check แล้วผู้ใช้เห็นแดชบอร์ดผ่านสิทธิ์โฟลเดอร์เพิ่มขึ้น | 🟡 | PR-0c รันก่อน และคุณรีวิวรายการที่จะเปลี่ยน |
+| V3 | กฎ R1 ปฏิเสธการอ่านที่ยังจำเป็น | 🟡 | rules test ครบทุกหน้าจอ + rehearsal |
+| V4 | Migration CONFLICT ระหว่าง window | 🟡 | plan ก่อน, หยุดอัตโนมัติ, ขยาย window ได้ |
+| V5 | ยังไม่มีข้อมูลที่นิยามขอบเขต grant ของ Mod | 🔴 ขวาง 2e | D4 |
+| V6 | ข้อยกเว้นใน workflows.test.ts เปิดช่องให้ PR เรียก Firebase จริง | 🟡 | allow เฉพาะ emulators:exec --project demo-* และยังห้าม secrets., deploy และ hosting:channel |
+| V7 | users delete ยังเป็น client และไม่มี audit (#540) | 🟡 | ใช้ deactivate แทนจนกว่า #540 จะเสร็จ (ทำได้หลัง A) |
+| V8 | URL ต้นทางที่ผู้ใช้เคยเห็นยังใช้ได้ถาวร | 🟡 ยอมรับ | เป็นนโยบายที่ต้นทาง ส่วนชีตอ่อนไหวควรแชร์แบบระบุชื่อ |
+| V9 | การเรียก checkRevoked เพิ่ม latency (function อยู่ us-central1) | 🟢 | จำกัดเฉพาะ route ที่สำคัญ |
+
+## 12. รายการที่ต้องให้คุณตัดสินใจ
+
+D1 ยอมรับหลักการ v2 ให้การเขียน dashboards/folders ทั้งหมดไปทำที่ server ตั้งแต่ขั้น A หรือไม่ (ขอบเขตใหญ่ขึ้น แต่ตอบโจทย์ข้อ 1, 2 และ 4 ครบ)
+
+D2 ใช้ migration แบบ copy+ตรวจ+contract ต่อเอกสารใน transaction เดียว (ตามที่เสนอ) แทนการแยกเป็นเฟส
+
+D3 ลบแบบ tombstone (deletedDashboards) พร้อม Restore สำหรับ Admin: ระยะเก็บกี่วัน (เสนอ 30) และ purge ด้วยมือหรือตั้งเวลา
+
+D4 โมเดลขอบเขตการให้สิทธิ์ของ Mod ต้องตัดสินก่อนเริ่ม 2e:
+
+(ก) ให้ได้เฉพาะ user ที่อยู่บริษัทเดียวกับ Mod และกลุ่มที่ admin ระบุ
+
+(ข) เพิ่ม allowedCompanies[] บนโฟลเดอร์ root ที่ assign ให้ Mod โดย admin เป็นผู้ตั้ง
+
+(ค) Mod ให้สิทธิ์ไม่ได้เลยในช่วงแรก มีแค่ admin เท่านั้น — ง่ายและปลอดภัยที่สุด
+
+D5 Mod archive แดชบอร์ด และเปิด inheritPermissions ในขอบเขตตัวเองได้หรือไม่
+
+D6 ใช้ checkRevoked เฉพาะ route ที่เสนอ หรือใช้ทุก route
+
+D7 ความลึกสูงสุดของโฟลเดอร์: ตัดสินหลังเห็นผล PR-0c และอนุมัติให้รัน PR-0c (อ่านอย่างเดียว) บน prod
+
+D8 อนุมัติข้อยกเว้นแบบแคบใน workflows.test.ts สำหรับ emulator ใน CI
+
+D9 ลำดับใน window: deploy R1 ก่อน release C1 (ตามที่แนะนำ ทำให้ช่วงที่แท็บเก่าเขียนได้เป็นศูนย์) หรือหลัง
+
+D10 Rehearsal ใช้ข้อมูลสังเคราะห์อย่างเดียว (ตามที่แนะนำ) หรืออนุญาตให้ clone prod ไปไว้ใน database แยกของ project เดียวกัน (ซึ่งเป็นการเข้าถึงข้อมูลจริง)
+
+D11 Backup: ใช้ collection migrationBackups อย่างเดียว หรือต้องการไฟล์เข้ารหัสบนเครื่องด้วย และใครเป็นผู้ถือ key
+
+D12 รายชื่อผู้ทดสอบ Internal Technical Pilot ที่อนุญาตให้เห็นข้อมูลทั้งหมดที่ยังเปิดอยู่
+
+D13 ยอมรับ timeline ใหม่ (Real User Pilot ต้น–กลาง เม.ย. และเปิด 150 คน ปลาย เม.ย.–พ.ค. 2570) หรือต้องการตัดขอบเขต (ข้อเสนอที่ตัดได้: เลื่อน 2c Restore และการตรวจสิทธิ์ iframe ซ้ำไปหลัง Go-Live)
+
+ยังไม่ได้แก้ไฟล์ใดๆ รอคุณรีวิวก่อนเริ่ม Implementation

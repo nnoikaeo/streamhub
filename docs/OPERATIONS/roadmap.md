@@ -359,7 +359,7 @@ One Data reviewed `/admin/invitations` and `/admin/users` and asked that the adm
 
 **Goal:** close what the production readiness assessment (2026-12-23) found before StreamHub opens to about 150 users across companies. New features, #540 included, wait until this is done. No go-live date is fixed yet.
 
-**P0-1 — Firestore exposure and account-state enforcement** (Technical Design v2, Option C approved in principle):
+**P0-1 — Firestore exposure and account-state enforcement** ([Technical Design v2](technical-design-v2.md), Option C approved in principle):
 
 - **A** — embed URLs move out of `dashboards` into the server-only `dashboardSources`. Every read requires an active profile, **except `users/{self}`**: any signed-in account may still read its own doc, missing or not, because sign-in (finding out whether a profile exists and is active) and invitation acceptance depend on it. Dashboard and folder writes move to server routes (D1)
 - **B** — dashboards and folders are read through server APIs that check access, so names and grants stop crossing companies. B is part of the plan *before* real users from different companies go live
@@ -399,7 +399,7 @@ Design amendments to settle before the PR they block:
 
 Progress:
 
-- [ ] **PR-0a** — rules emulator infrastructure and the **R0 baseline** (`npm run test:rules`, [firestore-rules-tests.md](../REFERENCE/firestore-rules-tests.md)). It covers 502 cases: 450 matrix cells (every collection × operation × ten principals) and 52 scenarios. Those include moderators reading profiles from a second, made-up company (KR-5). Each over-wide cell is tagged KR-1…KR-7, with the stage that closes it. The emulator safety guard is unit tested in `npm test`. CI runs it as `rules-emulator.yml`, and `firestore.rules` itself is unchanged
+- [x] **PR-0a** (#556, `73e2836`) — rules emulator infrastructure and the **R0 baseline** (`npm run test:rules`, [firestore-rules-tests.md](../REFERENCE/firestore-rules-tests.md)). It covers 502 cases: 450 matrix cells (every collection × operation × ten principals) and 52 scenarios. Those include moderators reading profiles from a second, made-up company (KR-5). Each over-wide cell is tagged KR-1…KR-7, with the stage that closes it. The emulator safety guard is unit tested in `npm test`. CI runs it as `rules-emulator.yml`, and `firestore.rules` itself is unchanged
 - [ ] **A2 — close user delete temporarily**, in the UI and the rules, as its own PR before R1, with regression tests. #540 itself stays paused
 - [ ] PR-0b onward, each waiting on review
 
