@@ -243,7 +243,7 @@ Residual risks ที่ Emulator และข้อมูลสังเคร�
 
 ### PR-0c.2a as built
 
-- **สถานะ:** Draft PR นับเป็น Development PR ลำดับที่ 5 หลัง merge ต้อง re-estimate timeline
+- **สถานะ:** merge แล้ว 24 ธ.ค. 2569 15:47:02 ICT (#561, squash `56dac57`) tree ตรงกับ head ที่อนุมัติ `0d5f8e1` F57–F61 ปิดครบในรีวิวรอบ 2 นับเป็น Development PR ลำดับที่ 5 จึงถึงกำหนด re-estimate timeline (อยู่ระหว่างรีวิว) เวลาจริงอยู่ใน [roadmap.md](roadmap.md)
 - **ขอบเขต:** `tests/` และ docs เท่านั้น ไม่แตะ `scripts/` (production runtime), app, server, shared, rules, `package.json` หรือ lockfile `AUDIT_SA_UNIQUE_ID` ใน repo ยังเป็น `null`
 - **ปัญหาที่แก้:** test เดิมสองชุดรัน CLI และ wrapper จริงจาก repo นี้และพึ่งค่า `null` ถ้า PR-0c.2b pin ค่าโดยไม่แก้ test ชุดเหล่านั้นจะผ่าน identity แล้วส่ง token ปลอมไป tokeninfo ของ Google จริง
 - **Isolated clone (F37, F43, F46):** [isolatedClone.ts](../../tests/scripts/fixtures/isolatedClone.ts)
