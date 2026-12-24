@@ -31,9 +31,9 @@
     "docs:links": "node scripts/check-doc-links.mjs",
     "docs:lint": "npx --yes markdownlint-cli2@0.23.2",
     "cloudbuild:status": "node scripts/cloudbuild-status.mjs",
-    "seed:firestore": "tsx scripts/seed-firestore.ts",
-    "seed:firestore:dry": "tsx scripts/seed-firestore.ts --dry-run",
-    "seed:firestore:clean": "tsx scripts/seed-firestore.ts --clean"
+    "seed:firestore": "tsx --env-file=.env.emulator scripts/seed-firestore.ts",
+    "seed:firestore:dry": "tsx --env-file=.env.emulator scripts/seed-firestore.ts --dry-run",
+    "seed:firestore:clean": "tsx --env-file=.env.emulator scripts/seed-firestore.ts --clean"
   },
   "dependencies": {
     "@nuxt/eslint": "^1.17.0",

@@ -122,6 +122,13 @@ Sign in with "ลงชื่อเข้าด้วย Google". The emulator's
 | `target.on@demo.test` / `target.off@demo.test` | user | `true` / `false` |
 | `legacy.noflag@demo.test` | user | field missing |
 
+**Mock data.** `npm run seed:firestore` writes the JSON in `.data/` to the same emulator: eight collections, replacing whole documents with the same id. `seed:firestore:dry` prints what it would write, and `seed:firestore:clean` empties those collections first, which removes the profiles `seed:emulator` made (run `seed:emulator` again for them). It works on the emulator only, in every mode. It exits 1 without writing when:
+
+- the project is not `demo-*`, or a host is not a loopback IP and port (`localhost` is refused, because a name can resolve differently for the check and for the SDK)
+- the shell exports a Google credential, `FIREBASE_CONFIG`, a proxy, or another project id. `--env-file` does not override exported variables, so unset the one it names
+- either host does not answer as the emulator within 3 seconds per request
+- the host or project the Firestore SDK resolved is not the one that was checked
+
 **Rules tests.** `npm run test:rules` needs the same JDK but no running emulator: it starts the Firestore emulator itself, runs [tests/rules/](../../tests/rules/) against `firestore.rules`, and stops it. See [firestore-rules-tests.md](../REFERENCE/firestore-rules-tests.md).
 
 **Guards.** The client, the Admin SDK and the seed script all go through `decideEmulatorEnv` ([emulatorEnv.ts](../../shared/utils/emulatorEnv.ts)). Each refuses to start unless:
