@@ -9,9 +9,16 @@
  * carry data as easily as a message.
  */
 
-/** An error whose message was written by the audit and is safe to print. */
+/**
+ * An error whose message was written by the audit and is safe to print.
+ * `code` is a fixed identifier (for example AUDIT_IDENTITY_NOT_PINNED) that a
+ * production report records as its failure code; it never carries input.
+ */
 export class AuditError extends Error {
   override name = 'AuditError'
+  constructor(message: string, readonly code?: string) {
+    super(message)
+  }
 }
 
 const NAMES = new Set(['Error', 'TypeError', 'RangeError', 'SyntaxError', 'ReferenceError', 'FirebaseError', 'FirebaseAppError', 'FetchError', 'AbortError'])
