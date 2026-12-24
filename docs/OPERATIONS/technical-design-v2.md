@@ -77,7 +77,7 @@ Claude รับผิดชอบการพัฒนาและส่ง Dra
 
 ### PR-0c.1 as built
 
-- **สถานะ:** Draft PR นับเป็น Development PR ลำดับที่ 4
+- **สถานะ:** Merged #560 เป็น `591dd58` เมื่อ 24 ธ.ค. 2569 เวลา 08:38:51 (ICT) tree ตรงกับ head `0643776` ที่ Codex อนุมัติ นับเป็น Development PR ลำดับที่ 4 ออกแบบ 3 รอบ (F12–F27) และรีวิว PR 4 รอบ (F28–F32, F33–F34, F35, อนุมัติ) production ยังปิดในโค้ด
 - **ขอบเขต:** `scripts/`, `tests/` และ docs เท่านั้น ไม่แตะ app, server, shared, rules, `package.json` หรือ lockfile และไม่เพิ่ม dependency
 - **Production ปิดในโค้ด:**
   - `AUDIT_SA_UNIQUE_ID = null` จึงไม่มี identity ของ production
@@ -87,7 +87,7 @@ Claude รับผิดชอบการพัฒนาและส่ง Dra
 - **มติของรอบนี้ (รีวิวรอบ 3):**
   1. ใช้ access token อายุสั้นที่ส่งผ่าน stdin
   2. ใช้ SA ชื่อ `streamhub-audit-ro`
-  3. ลำดับงาน: PR-0c.1 → D7-A0 (สร้าง SA) → PR-0c.2 (pin unique ID; ถ้ามีแค่ pin และ docs นับเป็น Configuration PR) → D7-A (รันหนึ่งครั้ง) → D7-B (ตัดสินความลึก)
+  3. ลำดับงาน: PR-0c.1 → D7-A0 (สร้าง SA) → PR-0c.2 (pin unique ID; ถ้ามีแค่ pin และ docs นับเป็น Configuration PR) → D7-A (รันหนึ่งครั้ง) → D7-B (ตัดสินความลึก) — ภายหลังแยก PR-0c.2 เป็น 2a/2b และเพิ่มการประเมินความปลอดภัยก่อน D7-A ดู [PR-0c.2a](#pr-0c2a-as-built)
   4. Timeout 120 s, token lifetime 900 s และต้องเหลืออายุ > 150 s
   5. ยอมรับ retry ภายใน SDK แต่ไม่มี retry ระดับ application
   6. IAM `generateAccessToken` เป็นทางสำรอง ยังไม่ implement
@@ -140,7 +140,7 @@ Claude รับผิดชอบการพัฒนาและส่ง Dra
 |---|---|
 | F12 Credential binding | `productionAuth.test.ts`; transport test ใช้ decoy ADC ทั้ง 3 ที่ (`decoyReads` ต้องว่าง) |
 | F13 ADC isolation | `productionWrapper.test.ts`: gcloud ทุกครั้งใช้ directory ของ wrapper และ `~/.config/gcloud` ไม่ถูกสร้าง |
-| F28 Wrapper identity lock | `productionWrapper.test.ts` (wrapper จริง: gcloud 0 ครั้ง, directory 0, ไม่มีไฟล์รายงาน; fixture: identity check คุมทุกอย่าง) |
+| F28 Wrapper identity lock | `productionIsolated.test.ts` M7 (wrapper จริงใน clone ที่บังคับ `null`: gcloud 0 ครั้ง, directory 0, ไม่มีไฟล์รายงาน — ย้ายมาใน PR-0c.2a); `productionWrapper.test.ts` (fixture: identity check คุมทุกอย่าง) |
 | F29 Revoke recovery | `productionWrapper.test.ts` (เก็บ directory ไว้ 700, คำสั่งกู้คืนใช้ได้จริง, รันครั้งถัดไปหยุด, directory ถูกสลับ → ไม่แตะ) |
 | F30 Report write failure | `productionTransport.test.ts` (write, fsync, link ล้มหลังอ่านครบ 4 collection) |
 | F31 Overall timeout | `productionTransport.test.ts` (terminate ค้าง → TIMEOUT, terminate reject → SHUTDOWN_FAILED) |
@@ -149,11 +149,11 @@ Claude รับผิดชอบการพัฒนาและส่ง Dra
 | F34 ลบ `.partial` ไม่ได้ | `productionTransport.test.ts` (fault ที่ unlink ทั้ง report ที่ complete และ failure record) |
 | F35 คำสั่งกู้คืนเมื่อ identity ไม่ตรง | `productionWrapper.test.ts` (สลับระหว่าง revoke × revoke สำเร็จ/ล้ม × audit สำเร็จ/ล้ม, สลับก่อน revoke) |
 | F14 IAM Conditions | Runbook ใน [effective-access-audit.md](effective-access-audit.md#before-the-run-owner-under-d7-a) (IAM จริง พิสูจน์ด้วย test ไม่ได้) |
-| F15 CLI guards | `auditTarget.test.ts`, `auditCliOutput.test.ts` (CLI จริงถูกปฏิเสธด้วย `AUDIT_IDENTITY_NOT_PINNED` และไม่สร้างไฟล์), `productionRun.test.ts` |
+| F15 CLI guards | `auditTarget.test.ts`, `auditCliOutput.test.ts`, `productionRun.test.ts`; CLI จริงที่ถูกปฏิเสธด้วย `AUDIT_IDENTITY_NOT_PINNED` ย้ายไป `productionIsolated.test.ts` M4 ใน PR-0c.2a |
 | F16 Output/evidence | `reportFile.test.ts`, `productionRun.test.ts`, transport test `ok` |
 | F17 Token identity | `tokenCheck.test.ts` (ไม่มี email, delegated token, `email_verified`, `expires_in` แบบ string/number, `exp`) |
 | F18 Transport proof | `productionTransport.test.ts`: ทุก RPC มีค่า authorization หนึ่งค่าพอดีและตรงกับ token ที่ validate |
-| F19 Identity placeholder | `productionAuth.test.ts` (ID เป็น null), `productionRun.test.ts` (ไม่อ่าน stdin, ไม่สร้างไฟล์, ไม่เรียก network) |
+| F19 Identity placeholder | `productionAuth.test.ts` M1 (ID ใน repo เป็น null), `productionRun.test.ts` M2 (inject `null`: ไม่อ่าน stdin, ไม่สร้างไฟล์, ไม่เรียก network), `productionIsolated.test.ts` M4 (CLI จริงใน clone ที่บังคับ `null`) |
 | F20 Effective permissions | `tokenCheck.test.ts` (write permission ทำให้หยุด) และ Policy Troubleshooter ใน runbook |
 | F21 SDK retry | transport `permanent-direct` (3 RPC, status 7 พร้อม trailer); timeout ทั้งแบบ in-process และ process จริง |
 | F22 Cleanup/partial | wrapper (directory เก่า, signal); transport SIGKILL → `.partial` → รันครั้งถัดไปถูกปฏิเสธ |
@@ -223,6 +223,62 @@ Residual risks ที่ Emulator และข้อมูลสังเคร�
 - retry ภายใน SDK ควบคุมได้แค่ด้วย overall timeout ถ้าอัปเกรด SDK ต้องตรวจจำนวนที่ test pin ไว้ (3) ใหม่
 - เครื่องของเจ้าของถูกเจาะในช่วงที่ login ของ gcloud อยู่ใน directory ชั่วคราว
 - ระหว่างการตรวจ identity ครั้งสุดท้ายกับ `rm -rf` ยังมีช่องว่างสั้น ๆ (TOCTOU) ซึ่ง process ของผู้ใช้คนเดียวกันอาจใช้ได้ ผู้ใช้คนนั้นทำอะไรกับ directory นี้ได้อยู่แล้ว จึงไม่นับเป็นภัยใหม่
+
+### D7-A0 result
+
+- **สถานะ:** เจ้าของดำเนินการใน Google Cloud Console เมื่อ 24 ธ.ค. 2569 และ Codex ตรวจหลักฐาน V1–V8 แล้ว ผลคือ **PASS with observations** ข้อสังเกตด้านล่าง**ยังเปิดอยู่** และจะปิดด้วยการประเมินก่อน D7-A ไม่ได้ปิดด้วย D7-A0
+- **SA:** `streamhub-audit-ro@streamhub-1c27a.iam.gserviceaccount.com` display name "StreamHub audit (read-only)" สถานะ Disabled ไม่มี organization
+- **Unique ID:** `"110469128178397293320"` เก็บเป็น **string** เท่านั้น (ค่าเกิน 2^53 ถ้าเป็น number ของ JS จะเพี้ยน) ช่องที่ติดป้าย Unique ID มีจริง และตรงกับ `unique_id` ใน CreateServiceAccount รอบนี้ `oauth2_client_id` มีค่าเดียวกัน แต่ token check ยังเทียบ `azp` กับ unique ID ตาม design
+- **V3:** resourceName ของ DisableServiceAccount คือ `projects/-/serviceAccounts/110469128178397293320` ตรงกับ V2
+- **V4/V6:** user-managed key 0; Create 1/0, Disable 1/0 (ok/err); CreateServiceAccountKey, UploadServiceAccountKey, SetIAMPolicy (SA) และ EnableServiceAccount 0 ครั้ง
+- **V5:** direct grant บน SA 0 รายการ; inherited principal 11 รายการ (เปิด Google-provided grants) รวม Owner, Editor, Service Account Token Creator และ Service Account User
+- **V7:** project SetIamPolicy ในช่วงที่ทำ 0 ครั้ง; policy ไม่ได้ระบุ audit SA; จำนวน principal 17/17, `principalSet` 0/0, `allUsers` 0/0, `allAuthenticatedUsers` 0/0
+- **ข้อสังเกต (แก้ตาม F39):**
+  - Create 09:39:07.484 → Disable 09:44:18.101 ICT ใช้เวลา 5 นาที 10.617 วินาที เป็น **deviation** จากคำว่า "ทันที" กรอบ retry 10 นาทีใช้เมื่อ disable ล้มเหลวเท่านั้น จึงไม่ใช่ข้อยกเว้นของกรณีนี้
+  - หลักฐานยังไม่พอจะสรุปว่าไม่มี exposure ในช่วงนั้น: Admin Activity ไม่บอกว่ามีการออก token หรือไม่ และยังไม่ได้วัดสิทธิ์จริงของ SA บน resource อื่น
+  - 17/17 เป็นการนับ principal ไม่ได้พิสูจน์ว่าทุก binding เหมือนเดิม
+  - Firebase Admin SDK มี Token Creator และ Service Account User แบบ inherited บน audit SA ต้องประเมินก่อน D7-A
+  - พบ SetIamPolicy 6 รายการเวลา 09:09:22–09:09:27 ก่อนสร้าง SA ราว 30 นาที อยู่นอกช่วงที่ทำ บันทึกเป็นประเด็นตรวจเพิ่มเติมก่อน D7-A ไม่ขวาง PR-0c.2a/2b
+- **ก่อน D7-A (ยังไม่อนุมัติ):** การประเมินแบบอ่านอย่างเดียว — R8 (log ของ IAM Credentials ซึ่งตามเอกสารของ Google เปิดเป็นค่าเริ่มต้นและปิดด้วย AuditConfig ไม่ได้ แต่ถูกตัดได้ด้วย exclusion ของ `_Default` sink) และ permission/resource mapping กับเกณฑ์ Go / Conditional Go / No-Go (F47–F49)
+
+### PR-0c.2a as built
+
+- **สถานะ:** Draft PR นับเป็น Development PR ลำดับที่ 5 หลัง merge ต้อง re-estimate timeline
+- **ขอบเขต:** `tests/` และ docs เท่านั้น ไม่แตะ `scripts/` (production runtime), app, server, shared, rules, `package.json` หรือ lockfile `AUDIT_SA_UNIQUE_ID` ใน repo ยังเป็น `null`
+- **ปัญหาที่แก้:** test เดิมสองชุดรัน CLI และ wrapper จริงจาก repo นี้และพึ่งค่า `null` ถ้า PR-0c.2b pin ค่าโดยไม่แก้ test ชุดเหล่านั้นจะผ่าน identity แล้วส่ง token ปลอมไป tokeninfo ของ Google จริง
+- **Isolated clone (F37, F43, F46):** [isolatedClone.ts](../../tests/scripts/fixtures/isolatedClone.ts)
+  - `git clone --shared` จาก HEAD ที่ commit แล้ว ไปไว้ใต้ temp base แล้ว**บังคับเขียน**บรรทัด identity เป็น `null` (U) หรือ unique ID สังเคราะห์ (P) แล้ว commit ใน clone tree จึงสะอาดและผ่าน `toolRevision`
+  - ไม่ขึ้นกับค่าที่ repo pin ไว้: หลัง 2b merge แล้ว U ยังทดสอบกรณีไม่ pin ได้
+  - `node_modules` ของ clone เป็นไดเรกทอรีจริงที่มี link ราย package ไปยัง ROOT ส่วน `.bin/` เป็นไดเรกทอรีจริงที่มีแค่ shim `tsx`
+  - ทุกการเขียนตรวจก่อนว่า parent เป็นไดเรกทอรีจริง (ไม่ใช่ link) และอยู่ใน base ไฟล์ใหม่เปิดด้วย `O_CREAT|O_EXCL|O_NOFOLLOW` ส่วนไฟล์เดิมไฟล์เดียวที่แก้ คือบรรทัด identity ใน checkout ของ clone เอง เขียนทับด้วย `O_WRONLY|O_TRUNC|O_NOFOLLOW`
+  - เทียบ fingerprint ของ ROOT ก่อนและหลัง: link ของ tsx, sha256 ของไฟล์ปลายทาง, รายชื่อใน `.bin` และ `git status`
+  - fixture ปฏิเสธถ้า `scripts/` ใน ROOT มีการแก้ที่ยังไม่ commit เพราะ clone ทดสอบเฉพาะโค้ดที่ commit แล้ว
+- **Network guard (F36, F44, F45, F50, F52):** [netGuard.mjs](../../tests/scripts/fixtures/netGuard.mjs) โหลดด้วย `node --import <guard> --import tsx` จึงทำงานก่อน tsx และก่อน CLI
+  - วัดแล้วพบว่า tsx เรียก esbuild จาก **loader hooks thread** (`spawn <esbuild> --service=<v> --ping` เฉพาะตอน cache ว่าง) guard จึง register ตัวเองเข้า hooks thread ก่อน tsx ด้วย
+  - แทนที่ entry point ระดับ JavaScript ไปยัง network และ process อื่น โดยไม่มี allowlist ของ host (รวม loopback): `net.connect`/`createConnection`, `tls.connect`, `http(s).request`/`get`, `http2.connect`, `fetch`, `WebSocket`, ทุก lookup/resolve/reverse ของ `dns`, `dns.promises` และ Resolver ทั้งสองแบบ (อ่านรายชื่อจาก module เอง จึงไม่พลาดฟังก์ชันที่ Node รุ่นใหม่เพิ่ม — รายการตายตัวเดิมขาด `resolveTlsa`), `dgram.createSocket` และ `dgram.Socket.prototype` `bind`/`connect`/`send`, ทุกฟังก์ชันที่ `child_process` export และ `worker_threads.Worker`
+  - จุดรวม 2 จุดที่ทางอื่นต้องผ่าน: `net.Socket.prototype.connect` (TCP, TLS, Unix socket — รวม `http.ClientRequest` ที่สร้างตรงโดยไม่ผ่าน `http.request`) และ `ChildProcess.prototype.spawn` (spawn, execFile, exec, fork — รันได้เฉพาะภายในการเรียกที่ guard อนุญาต)
+  - บันทึกลง log **ก่อน** throw จึงเห็น attempt แม้ผู้เรียกจะ catch ไว้
+  - ไม่ครอบ native addon และ `process.binding` (audit ไม่ได้ใช้)
+  - child process ที่อนุญาตมีแค่ `git rev-parse HEAD` และ `git status --porcelain --untracked-files=normal` (ผ่าน `execFileSync` เท่านั้น) และ esbuild ของ tsx ตาม real path ใน 2 รูปแบบที่ args ตรงทุกตัว: `spawn … --service=<v> --ping` (async service, Node 24) หรือ `execFileSync … --service=<v>` (sync API, Node 22)
+  - guard ตั้ง `ESBUILD_WORKER_THREADS=0` ก่อนสร้าง hooks thread เพราะบน Node 22 tsx ใช้ `transformSync` ของ esbuild ซึ่งปกติรันใน Worker ที่ guard มองไม่เห็นข้างใน (CI รอบแรกจับได้) ถ้าค่านี้เป็นอย่างอื่นจะ fail closed
+  - socket ภายในเครื่องของ tsx (`<tmpdir>/tsx-<uid>/<ppid>.pipe`, ช่องทางไป tsx CLI parent ซึ่งไม่มีในการรันนี้) ถูกปฏิเสธเช่นกัน แต่บันทึกแยกเป็น `denied-ipc` เพื่อให้ "external attempts = 0" ตรงตัว
+  - ตรวจตัวเองในแต่ละ thread ก่อนโหลด entry: (1) ชุดที่แทนที่ต้องครอบทุกสิ่งที่ module export (completeness) (2) ทุกตัวที่แทนที่ต้องยังอยู่หลัง `syncBuiltinESMExports()` (3) **เรียกทุกตัวที่แทนที่หนึ่งครั้ง** และแต่ละครั้งต้องปฏิเสธและบันทึก log หนึ่งบรรทัดพอดี (Node 24: 88 ตัวต่อ thread) ล้มเมื่อใด exit 97 ก่อน main ทำงาน ความล้มของ hooks thread ส่งกลับมาที่ `register()` แบบ synchronous (วัดแล้ว)
+  - หลักฐานแยกตาม process: `armed.<case>.<role>.<pid>` และ `hooks.<case>.<pid>` (แต่ละไฟล์มีรายชื่อที่ thread นั้น self-test) และ `attempts.<case>.<pid>.jsonl` ที่แยก `self-test` / `denied` / `denied-ipc` / `allowed`
+  - `guardProblems()` ตรวจทุก case ใน M4–M9 กับชุด process ที่คาดไว้พอดี: ทุก process ต้อง armed ทั้ง main และ hooks, self-test ครบตามรายชื่อในทั้งสอง thread, ไม่มี entry จาก process อื่น และไม่มี external attempt pid มาจาก `spawnSync` (CLI ตรง) หรือจาก shim ซึ่งบันทึก pid ของตัวเองก่อน `exec` (wrapper) ไม่ใช้บรรทัดแรกของ stderr เป็นหลักฐาน
+- **ไม่มี test ที่ออกแบบให้ไปถึง network:** CLI จริงที่ pin แบบสังเคราะห์หยุดที่ stdin ซึ่งว่างหรือไม่ใช่ token (`STDIN_EMPTY` / `STDIN_NOT_A_TOKEN`) ก่อน tokeninfo เส้นทางหลังจากนั้นพิสูจน์ด้วย transport harness เดิม จึงตัด OS isolation ออกจาก scope (Codex อนุมัติในรอบ 3)
+- **Fake gcloud (F51):** PATH ของ wrapper test คือ**ไดเรกทอรีของ test ไดเรกทอรีเดียว** มี fake gcloud และ link ไปยัง node กับเครื่องมือที่ wrapper, fake และ audit เรียกจริง (bash, ls, awk, od, mktemp, pkill, git ฯลฯ) ไม่มี `/usr/bin` เพราะ runner ของ GitHub มี gcloud จริงอยู่ที่ `/usr/bin/gcloud` (CI รอบแรกจับได้) test ยืนยันด้วย `type -ap gcloud` ว่าเจอแค่ตัวปลอม `print-access-token` มีโหมด `empty` / `invalid` (exit 0) สำหรับ CLI จริง ส่วน token สังเคราะห์เดิมใช้กับ fixture เท่านั้น
+- **Acceptance matrix:** M1 identity ใน repo (`productionAuth`), M2 inject `null` (`productionRun`), M3 transport offline (`productionTransport`), M4–M9 ใน [productionIsolated.test.ts](../../tests/scripts/productionIsolated.test.ts), M10 fixture wrapper (`productionWrapper`), M11 guard controls ใน [netGuard.test.ts](../../tests/scripts/netGuard.test.ts) ตารางเต็มพร้อม exit code, stage, สถานะรายงาน, gcloud calls, marker และ network attempts อยู่ใน Draft PR
+- **M1 (F58):** ค่าที่คาดไว้อยู่ใน literal เดียว `EXPECTED_UNIQUE_ID` ใน `productionAuth.test.ts` PR-0c.2b แก้แค่บรรทัดนั้น
+- **หลักฐานว่า test ไม่ว่างเปล่า (mutation ชั่วคราว คืนไฟล์ทุกครั้ง):** (1) ถอด guard ออกจาก CLI ที่รันตรง แล้ว M4–M6 กับ cold/warm ล้มทั้ง 9 กรณี (2) ถอด guard ออกจาก shim แล้ว M7–M9 ล้มทั้ง 9 กรณี (3) ลบตัวแทนที่ `dgram.Socket.prototype` แล้ว M11a ล้ม (listener ได้รับ UDP) และ completeness test ระบุชื่อ 3 ตัวที่ขาด ส่วน M11b ที่ไม่มี guard ไปถึง listener บน 127.0.0.1 จริง
+- **ข้อจำกัดที่เหลือ:** guard อยู่ระดับ JavaScript จึงไม่ครอบ native addon หรือ `process.binding` (ไม่มีโค้ดใน audit ที่ใช้) และ clone ทดสอบเฉพาะโค้ดที่ commit แล้ว หลักฐานจึงต้องรันบน head ของ PR ที่ tree สะอาด
+
+แก้ตามรีวิว PR รอบ 1 (Request Changes บน head `3f6f755`)
+
+- **F57:** ทุก case ของ M4–M9 ตรวจหลักฐานของ guard ครบทุก process ผ่าน `guardProblems()` (เดิม M5 report และ M6 ไม่ได้ตรวจ marker) และเพิ่ม mutation ถอด guard ออกจาก CLI ที่รันตรง ผลคือ M4–M6 ล้มทุกกรณี
+- **F58:** M1 ใช้ literal เดียว `EXPECTED_UNIQUE_ID` PR-0c.2b จึงเปลี่ยนแค่บรรทัดนั้น
+- **F59:** cold/warm ตรวจทั้งสองรอบเท่ากัน: exit, stage `STDIN`, ไม่มีไฟล์รายงาน, git 2 ครั้งต่อ process, หลักฐาน guard ครบ และ esbuild เฉพาะรอบ cold
+- **F60:** guard ลงทะเบียนตัวแทนที่ทุกตัวพร้อม probe self-test เรียกครบทุกตัว (เดิมเรียก 13 จุดจากที่แทนที่ไว้มากกว่านั้น) ตรวจ completeness เทียบกับ export ของ module (รายการ dns ตายตัวเดิมขาด `resolveTlsa`) และเพิ่มจุดรวม `ChildProcess.prototype.spawn` กับ `dgram.Socket.prototype` probe ของ M11 เพิ่มทางที่ข้าม entry point (`http.ClientRequest`, `dgram.Socket`, `ChildProcess`) ส่วนคำอธิบายในไฟล์แก้ให้ตรงกับสิ่งที่ครอบจริง ไม่อ้างว่าครอบ "ทุกทาง" บน Node 22 `http.ClientRequest` ถูกปฏิเสธด้วย label ต่างจาก Node 24 (CI บน `380150f` จับได้ listener ยังไม่ได้รับ connection) M11a จึงนับ TCP connect ที่ถูกปฏิเสธจากทั้ง 3 label (`net.connect`, `net.createConnection`, `Socket#connect`) ต้อง ≥ 3 และพิมพ์รายการ denial ทั้งหมดเมื่อล้ม
+- **F61:** แก้เอกสารเรื่อง PATH (ไม่มี `/usr/bin` แล้ว), `O_TRUNC` ของไฟล์ identity ใน clone และสถานะ D7-A0 (ดำเนินการแล้ว ข้อสังเกตยังเปิด)
 
 ### มติที่ใช้แทนข้อเสนอเดิม
 

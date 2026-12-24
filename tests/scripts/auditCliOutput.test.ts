@@ -5,9 +5,7 @@
  */
 
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { resolve } from 'node:path'
 import { describe, it, expect } from 'vitest'
 
 const ROOT = resolve(import.meta.dirname, '../..')
@@ -44,28 +42,7 @@ describe('audit CLI output never echoes unknown input', () => {
   })
 })
 
-describe('production is closed in PR-0c.1 — the real CLI, outside Vitest\'s guard (F19)', () => {
-  it.each([
-    ['a report run', (out: string) => ['--out', join(out, 'r.json')]],
-    ['a preflight', () => ['--preflight']],
-  ])('%s is refused with AUDIT_IDENTITY_NOT_PINNED, creating no file', (_name, extra) => {
-    const out = mkdtempSync(join(tmpdir(), 'audit-closed-'))
-    try {
-      // No VITEST or CI here, so the argument and environment guard passes;
-      // the identity check is what refuses.
-      const r = spawnSync(TSX, [CLI, '--target', 'production', '--project', 'streamhub-1c27a', '--confirm-production-read', '--json', ...extra(out)], {
-        cwd: ROOT,
-        env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '' },
-        input: `ya29.${'C'.repeat(40)}\n`,
-        encoding: 'utf8',
-        timeout: 30_000,
-      })
-      expect(r.status).toBe(1)
-      expect(`${r.stdout}${r.stderr}`).toContain('AUDIT_IDENTITY_NOT_PINNED')
-      expect(`${r.stdout}${r.stderr}`).not.toContain('CCCC')
-      expect(readdirSync(out)).toEqual([])
-    } finally {
-      rmSync(out, { recursive: true, force: true })
-    }
-  })
-})
+// The real CLI with production arguments outside Vitest's guard (F19) runs
+// only in isolated clones under the network guard, unpinned and with a
+// synthetic pin: productionIsolated.test.ts (M4, M5). Run from this
+// repository it would depend on what is pinned here (PR-0c.2a F46).

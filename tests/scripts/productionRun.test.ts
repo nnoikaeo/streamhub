@@ -10,7 +10,6 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { runProductionAudit, type ProductionDeps } from '../../scripts/audit/productionRun'
-import { pinnedIdentity } from '../../scripts/audit/productionIdentity'
 import type { FetchLike, TokenStdin } from '../../scripts/audit/tokenCheck'
 
 const ROOT = resolve(import.meta.dirname, '../..')
@@ -70,9 +69,10 @@ function world(over: Partial<ProductionDeps> = {}, tokeninfo?: object) {
   return { deps, log, lines }
 }
 
-describe('runProductionAudit — closed in PR-0c.1 (F19)', () => {
+describe('runProductionAudit — no identity (F19, M2)', () => {
+  // Injected, not read from the repository: this holds whatever is pinned there (PR-0c.2a F46)
   it.each([false, true])('no pinned identity: AUDIT_IDENTITY_NOT_PINNED before stdin, file or network (preflight=%s)', async (preflight) => {
-    const { deps, log, lines } = world({ identity: pinnedIdentity() })
+    const { deps, log, lines } = world({ identity: null })
     const out = join(outDir, 'r.json')
     expect(await runProductionAudit({ preflight, outPath: out }, deps)).toBe(1)
     expect(log).toEqual([])

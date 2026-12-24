@@ -1,17 +1,22 @@
 /**
  * scripts/run-production-audit.sh — the owner's wrapper (P0-1 PR-0c.1, review
- * F13, F22, F27, F28, F29, F32). Never calls the real gcloud: a fake one is
- * first on PATH and records every call.
+ * F13, F22, F27, F28, F29, F32; PR-0c.2a F46, F51). Never calls the real
+ * gcloud: the PATH holds only the test's own directory (the fake gcloud, node,
+ * git) and /usr/bin, /bin — checked in every setup below.
  *
- * Two setups:
- * - The REAL repository's wrapper. Production is closed (identity not
- *   pinned), so it must refuse before any directory or gcloud call (F28).
+ * Here:
+ * - The REAL repository's wrapper, for what does not depend on the pinned
+ *   identity: argument checks, which stop before anything else.
  * - A FIXTURE: a temporary root holding a copy of the wrapper and a fake
  *   `node_modules/.bin/tsx` that stands in for the identity check and the
  *   audit CLI. That reaches the paths the closed production cannot — audit
  *   success with a failed revoke (exit 70), interruptions, a directory swapped
  *   under the wrapper — without any bypass in the real code (F32). The copy is
  *   checked byte for byte against the real script.
+ *
+ * The real wrapper with the real identity check and the real audit CLI —
+ * unpinned (F28) and with a synthetic pin — runs in isolated git clones under
+ * the network guard: productionIsolated.test.ts (M7–M9).
  */
 
 import { spawn, spawnSync } from 'node:child_process'
@@ -19,42 +24,11 @@ import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync,
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { SNAPSHOT_FN, gcloudOnPath, makeTestBin, testPath } from './fixtures/wrapperFakes'
 
 const ROOT = resolve(import.meta.dirname, '../..')
 const REAL_WRAPPER = resolve(ROOT, 'scripts/run-production-audit.sh')
 const SA = 'streamhub-audit-ro@streamhub-1c27a.iam.gserviceaccount.com'
-
-const SNAPSHOT_FN = `# Records what the replaced directory holds, for the test to compare after the run
-snapshot() {
-  ( cd "$CLOUDSDK_CONFIG" && for f in $(ls -A | sort); do
-      if [ -L "$f" ]; then echo "$f -> $(readlink "$f")"; else echo "$f: $(cat "$f")"; fi
-    done ) > "$FAKE_LOG.before"
-}
-`
-
-const FAKE_GCLOUD = `#!/usr/bin/env bash
-${SNAPSHOT_FN}
-echo "gcloud|$CLOUDSDK_CONFIG|$*" >> "$FAKE_LOG"
-case "$1 $2" in
-  "auth login")
-    [ "\${FAKE_LOGIN:-ok}" = fail ] && exit 1
-    touch "$CLOUDSDK_CONFIG/credentials.db"; exit 0 ;;
-  "auth print-access-token")
-    echo "ya29.WRAPPERSYNTHETIC0123456789abcdef"; exit 0 ;;
-  "auth revoke")
-    [ "\${FAKE_REVOKE:-ok}" = fail ] && exit 1
-    if [ "\${FAKE_REVOKE:-ok}" = swap ] || [ "\${FAKE_REVOKE:-ok}" = swap-fail ]; then
-      # The directory is replaced while revoke runs; swap-fail then also fails the revoke
-      rm -rf "$CLOUDSDK_CONFIG"; mkdir -m 700 "$CLOUDSDK_CONFIG"; printf 'during-revoke' > "$CLOUDSDK_CONFIG/keep.txt"
-      [ -n "\${FAKE_SENTINEL:-}" ] && ln -s "$FAKE_SENTINEL" "$CLOUDSDK_CONFIG/credentials.db"
-      snapshot
-      [ "\${FAKE_REVOKE}" = swap-fail ] && exit 1
-      exit 0
-    fi
-    rm -f "$CLOUDSDK_CONFIG/credentials.db"; exit 0 ;;
-esac
-exit 9
-`
 
 // Fixture only: stands in for scripts/audit-identity-check.ts and the audit CLI
 const FAKE_TSX = `#!/usr/bin/env bash
@@ -100,8 +74,7 @@ beforeEach(() => {
   tmp = join(base, 'tmp')
   home = join(base, 'home')
   for (const d of [bin, tmp, home]) mkdirSync(d)
-  writeFileSync(join(bin, 'gcloud'), FAKE_GCLOUD)
-  chmodSync(join(bin, 'gcloud'), 0o755)
+  makeTestBin(bin)
   log = join(base, 'calls.log')
   writeFileSync(log, '')
 
@@ -126,7 +99,7 @@ interface Result {
 function run(wrapper: string, args: string[], fake: Record<string, string> = {}, signal?: NodeJS.Signals): Promise<Result> {
   return new Promise((done) => {
     const child = spawn('bash', [wrapper, ...args], {
-      env: { PATH: `${bin}:${process.env.PATH ?? ''}`, HOME: home, TMPDIR: tmp, FAKE_LOG: log, ...fake },
+      env: { PATH: testPath(bin), HOME: home, TMPDIR: tmp, FAKE_LOG: log, ...fake },
     })
     let stdout = ''
     let stderr = ''
@@ -161,18 +134,9 @@ const fixture = (args: string[], fake: Record<string, string> = {}, signal?: Nod
 const auditDirs = () => readdirSync(tmp).filter(n => n.startsWith('streamhub-audit.'))
 const gcloudCalls = (r: Result) => r.calls.filter(c => c.tool === 'gcloud').map(c => c.args)
 
-describe('run-production-audit.sh — the real wrapper, production closed (F28)', { timeout: 60_000 }, () => {
-  it.each([['preflight', ['preflight']], ['run', ['run', '/private/audit/never.json']]])('%s: refused with AUDIT_IDENTITY_NOT_PINNED — no directory, no gcloud call, no report', async (_n, args) => {
-    const outDir = join(base, 'out')
-    mkdirSync(outDir, { mode: 0o700 })
-    const r = await real(args[0] === 'run' ? ['run', join(outDir, 'r.json')] : args)
-    expect(r.code).toBe(1)
-    expect(r.stderr).toContain('AUDIT_IDENTITY_NOT_PINNED')
-    expect(r.stdout).toContain('AUDIT_RESULT=not-run (identity not pinned)')
-    expect(gcloudCalls(r)).toEqual([])
-    expect(auditDirs()).toEqual([])
-    expect(readdirSync(outDir)).toEqual([])
-    expect(existsSync(join(home, '.config/gcloud'))).toBe(false)
+describe('run-production-audit.sh — the real wrapper, before the identity check', { timeout: 60_000 }, () => {
+  it('the only gcloud on the test PATH is the fake (F51)', () => {
+    expect(gcloudOnPath(bin)).toEqual([join(bin, 'gcloud')])
   })
 
   it('refuses a malformed invocation before anything else', async () => {
@@ -240,7 +204,7 @@ describe('run-production-audit.sh — fixture with a fake audit CLI (F32)', { ti
 
     // The printed recovery works against the directory that still exists
     const line = r.stderr.split('\n').find(l => l.includes('gcloud auth revoke --all &&'))!.trim()
-    const rec = spawnSync('bash', ['-c', line], { env: { PATH: `${bin}:${process.env.PATH ?? ''}`, FAKE_LOG: log }, encoding: 'utf8' })
+    const rec = spawnSync('bash', ['-c', line], { env: { PATH: testPath(bin), FAKE_LOG: log }, encoding: 'utf8' })
     expect(rec.status).toBe(0)
     expect(existsSync(dir)).toBe(false)
     expect(readFileSync(log, 'utf8')).toContain(`gcloud|${dir}|auth revoke --all`)
