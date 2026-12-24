@@ -103,8 +103,11 @@ describe('netGuard (M11)', { timeout: 120_000 }, () => {
     for (const label of ['net.connect 127.0.0.1', 'socket.connect 127.0.0.1', 'tls.connect 127.0.0.1', 'http.get', 'https.get', 'http2.connect', 'fetch http://127.0.0.1', 'dns.lookup localhost', 'Resolver.resolveTxt', 'dgram.createSocket', 'dgram.send', 'ChildProcess.spawn /bin/echo', 'child_process.execFileSync /bin/echo', `child_process.spawnSync ${ESBUILD}`, 'worker_threads.Worker']) {
       expect(denied.some(w => w.startsWith(label)), label).toBe(true)
     }
-    // http.ClientRequest skips http.request; it is stopped where every TCP path ends
-    expect(denied.filter(w => w.startsWith('socket.connect 127.0.0.1')).length).toBeGreaterThanOrEqual(2)
+    // net.connect, net.Socket#connect and http.ClientRequest (which skips http.request) each end
+    // in a refused TCP connect: logged at net.connect, net.createConnection or Socket#connect,
+    // depending on the Node version's http agent
+    const tcp = denied.filter(w => /^(socket\.connect|net\.connect|net\.createConnection) 127\.0\.0\.1:/.test(w))
+    expect(tcp.length, JSON.stringify(denied)).toBeGreaterThanOrEqual(3)
     expect(allowedCalls(r.guard)).toEqual([])
   })
 
