@@ -226,7 +226,7 @@ Residual risks ที่ Emulator และข้อมูลสังเคร�
 
 ### D7-A0 result
 
-- **สถานะ:** เจ้าของทำใน Google Cloud Console เมื่อ 24 ธ.ค. 2569 Codex ตรวจหลักฐาน V1–V8 แล้ว: **PASS with observations**
+- **สถานะ:** เจ้าของดำเนินการใน Google Cloud Console เมื่อ 24 ธ.ค. 2569 และ Codex ตรวจหลักฐาน V1–V8 แล้ว ผลคือ **PASS with observations** ข้อสังเกตด้านล่าง**ยังเปิดอยู่** และจะปิดด้วยการประเมินก่อน D7-A ไม่ได้ปิดด้วย D7-A0
 - **SA:** `streamhub-audit-ro@streamhub-1c27a.iam.gserviceaccount.com` display name "StreamHub audit (read-only)" สถานะ Disabled ไม่มี organization
 - **Unique ID:** `"110469128178397293320"` เก็บเป็น **string** เท่านั้น (ค่าเกิน 2^53 ถ้าเป็น number ของ JS จะเพี้ยน) ช่องที่ติดป้าย Unique ID มีจริง และตรงกับ `unique_id` ใน CreateServiceAccount รอบนี้ `oauth2_client_id` มีค่าเดียวกัน แต่ token check ยังเทียบ `azp` กับ unique ID ตาม design
 - **V3:** resourceName ของ DisableServiceAccount คือ `projects/-/serviceAccounts/110469128178397293320` ตรงกับ V2
@@ -249,21 +249,36 @@ Residual risks ที่ Emulator และข้อมูลสังเคร�
 - **Isolated clone (F37, F43, F46):** [isolatedClone.ts](../../tests/scripts/fixtures/isolatedClone.ts)
   - `git clone --shared` จาก HEAD ที่ commit แล้ว ไปไว้ใต้ temp base แล้ว**บังคับเขียน**บรรทัด identity เป็น `null` (U) หรือ unique ID สังเคราะห์ (P) แล้ว commit ใน clone tree จึงสะอาดและผ่าน `toolRevision`
   - ไม่ขึ้นกับค่าที่ repo pin ไว้: หลัง 2b merge แล้ว U ยังทดสอบกรณีไม่ pin ได้
-  - `node_modules` ของ clone เป็นไดเรกทอรีจริงที่มี link ราย package ไปยัง ROOT ส่วน `.bin/` เป็นไดเรกทอรีจริงที่มีแค่ shim `tsx` ทุกการเขียนเปิดด้วย `O_EXCL|O_NOFOLLOW` และตรวจว่า parent ไม่ใช่ link และอยู่ใน base
+  - `node_modules` ของ clone เป็นไดเรกทอรีจริงที่มี link ราย package ไปยัง ROOT ส่วน `.bin/` เป็นไดเรกทอรีจริงที่มีแค่ shim `tsx`
+  - ทุกการเขียนตรวจก่อนว่า parent เป็นไดเรกทอรีจริง (ไม่ใช่ link) และอยู่ใน base ไฟล์ใหม่เปิดด้วย `O_CREAT|O_EXCL|O_NOFOLLOW` ส่วนไฟล์เดิมไฟล์เดียวที่แก้ คือบรรทัด identity ใน checkout ของ clone เอง เขียนทับด้วย `O_WRONLY|O_TRUNC|O_NOFOLLOW`
   - เทียบ fingerprint ของ ROOT ก่อนและหลัง: link ของ tsx, sha256 ของไฟล์ปลายทาง, รายชื่อใน `.bin` และ `git status`
   - fixture ปฏิเสธถ้า `scripts/` ใน ROOT มีการแก้ที่ยังไม่ commit เพราะ clone ทดสอบเฉพาะโค้ดที่ commit แล้ว
 - **Network guard (F36, F44, F45, F50, F52):** [netGuard.mjs](../../tests/scripts/fixtures/netGuard.mjs) โหลดด้วย `node --import <guard> --import tsx` จึงทำงานก่อน tsx และก่อน CLI
   - วัดแล้วพบว่า tsx เรียก esbuild จาก **loader hooks thread** (`spawn <esbuild> --service=<v> --ping` เฉพาะตอน cache ว่าง) guard จึง register ตัวเองเข้า hooks thread ก่อน tsx ด้วย
-  - ปิดทุกช่องทางโดยไม่มี allowlist ของ host (รวม loopback): net, tls, http, https, http2, fetch, WebSocket, dns ทุกแบบ, dgram, child_process และ worker_threads บันทึกลง log **ก่อน** throw จึงเห็น attempt แม้ผู้เรียกจะ catch ไว้
-  - child process ที่อนุญาตมีแค่ `git rev-parse HEAD`, `git status --porcelain --untracked-files=normal` และ esbuild ของ tsx ตาม real path ด้วย args `--service=<version>`, `--ping` ตรงทุกตัว
+  - แทนที่ entry point ระดับ JavaScript ไปยัง network และ process อื่น โดยไม่มี allowlist ของ host (รวม loopback): `net.connect`/`createConnection`, `tls.connect`, `http(s).request`/`get`, `http2.connect`, `fetch`, `WebSocket`, ทุก lookup/resolve/reverse ของ `dns`, `dns.promises` และ Resolver ทั้งสองแบบ (อ่านรายชื่อจาก module เอง จึงไม่พลาดฟังก์ชันที่ Node รุ่นใหม่เพิ่ม — รายการตายตัวเดิมขาด `resolveTlsa`), `dgram.createSocket` และ `dgram.Socket.prototype` `bind`/`connect`/`send`, ทุกฟังก์ชันที่ `child_process` export และ `worker_threads.Worker`
+  - จุดรวม 2 จุดที่ทางอื่นต้องผ่าน: `net.Socket.prototype.connect` (TCP, TLS, Unix socket — รวม `http.ClientRequest` ที่สร้างตรงโดยไม่ผ่าน `http.request`) และ `ChildProcess.prototype.spawn` (spawn, execFile, exec, fork — รันได้เฉพาะภายในการเรียกที่ guard อนุญาต)
+  - บันทึกลง log **ก่อน** throw จึงเห็น attempt แม้ผู้เรียกจะ catch ไว้
+  - ไม่ครอบ native addon และ `process.binding` (audit ไม่ได้ใช้)
+  - child process ที่อนุญาตมีแค่ `git rev-parse HEAD` และ `git status --porcelain --untracked-files=normal` (ผ่าน `execFileSync` เท่านั้น) และ esbuild ของ tsx ตาม real path ใน 2 รูปแบบที่ args ตรงทุกตัว: `spawn … --service=<v> --ping` (async service, Node 24) หรือ `execFileSync … --service=<v>` (sync API, Node 22)
+  - guard ตั้ง `ESBUILD_WORKER_THREADS=0` ก่อนสร้าง hooks thread เพราะบน Node 22 tsx ใช้ `transformSync` ของ esbuild ซึ่งปกติรันใน Worker ที่ guard มองไม่เห็นข้างใน (CI รอบแรกจับได้) ถ้าค่านี้เป็นอย่างอื่นจะ fail closed
   - socket ภายในเครื่องของ tsx (`<tmpdir>/tsx-<uid>/<ppid>.pipe`, ช่องทางไป tsx CLI parent ซึ่งไม่มีในการรันนี้) ถูกปฏิเสธเช่นกัน แต่บันทึกแยกเป็น `denied-ipc` เพื่อให้ "external attempts = 0" ตรงตัว
-  - self-test ในทั้งสอง thread ก่อนโหลด entry; ล้มเมื่อใด exit 97 ก่อน main ทำงาน ความล้มของ hooks thread ส่งกลับมาที่ `register()` แบบ synchronous (วัดแล้ว)
-  - หลักฐานแยกตาม process: `armed.<case>.<role>.<pid>`, `hooks.<case>.<pid>` และ `attempts.<case>.<pid>.jsonl` ที่แยก `self-test` / `denied` / `denied-ipc` / `allowed` ใน wrapper test ตัว shim บันทึก pid ของตัวเองและ `exec` ต่อ จึงจับคู่ marker กับการเรียกแต่ละครั้งได้ ไม่ใช้บรรทัดแรกของ stderr เป็นหลักฐาน
+  - ตรวจตัวเองในแต่ละ thread ก่อนโหลด entry: (1) ชุดที่แทนที่ต้องครอบทุกสิ่งที่ module export (completeness) (2) ทุกตัวที่แทนที่ต้องยังอยู่หลัง `syncBuiltinESMExports()` (3) **เรียกทุกตัวที่แทนที่หนึ่งครั้ง** และแต่ละครั้งต้องปฏิเสธและบันทึก log หนึ่งบรรทัดพอดี (Node 24: 88 ตัวต่อ thread) ล้มเมื่อใด exit 97 ก่อน main ทำงาน ความล้มของ hooks thread ส่งกลับมาที่ `register()` แบบ synchronous (วัดแล้ว)
+  - หลักฐานแยกตาม process: `armed.<case>.<role>.<pid>` และ `hooks.<case>.<pid>` (แต่ละไฟล์มีรายชื่อที่ thread นั้น self-test) และ `attempts.<case>.<pid>.jsonl` ที่แยก `self-test` / `denied` / `denied-ipc` / `allowed`
+  - `guardProblems()` ตรวจทุก case ใน M4–M9 กับชุด process ที่คาดไว้พอดี: ทุก process ต้อง armed ทั้ง main และ hooks, self-test ครบตามรายชื่อในทั้งสอง thread, ไม่มี entry จาก process อื่น และไม่มี external attempt pid มาจาก `spawnSync` (CLI ตรง) หรือจาก shim ซึ่งบันทึก pid ของตัวเองก่อน `exec` (wrapper) ไม่ใช้บรรทัดแรกของ stderr เป็นหลักฐาน
 - **ไม่มี test ที่ออกแบบให้ไปถึง network:** CLI จริงที่ pin แบบสังเคราะห์หยุดที่ stdin ซึ่งว่างหรือไม่ใช่ token (`STDIN_EMPTY` / `STDIN_NOT_A_TOKEN`) ก่อน tokeninfo เส้นทางหลังจากนั้นพิสูจน์ด้วย transport harness เดิม จึงตัด OS isolation ออกจาก scope (Codex อนุมัติในรอบ 3)
-- **Fake gcloud (F51):** PATH ของ wrapper test มีแค่ไดเรกทอรีของ test (fake gcloud, link ไป node และ git) ต่อด้วย `/usr/bin` และ `/bin` และ test ยืนยันด้วย `type -ap gcloud` ว่าเจอแค่ตัวปลอม `print-access-token` มีโหมด `empty` / `invalid` (exit 0) สำหรับ CLI จริง ส่วน token สังเคราะห์เดิมใช้กับ fixture เท่านั้น
+- **Fake gcloud (F51):** PATH ของ wrapper test คือ**ไดเรกทอรีของ test ไดเรกทอรีเดียว** มี fake gcloud และ link ไปยัง node กับเครื่องมือที่ wrapper, fake และ audit เรียกจริง (bash, ls, awk, od, mktemp, pkill, git ฯลฯ) ไม่มี `/usr/bin` เพราะ runner ของ GitHub มี gcloud จริงอยู่ที่ `/usr/bin/gcloud` (CI รอบแรกจับได้) test ยืนยันด้วย `type -ap gcloud` ว่าเจอแค่ตัวปลอม `print-access-token` มีโหมด `empty` / `invalid` (exit 0) สำหรับ CLI จริง ส่วน token สังเคราะห์เดิมใช้กับ fixture เท่านั้น
 - **Acceptance matrix:** M1 identity ใน repo (`productionAuth`), M2 inject `null` (`productionRun`), M3 transport offline (`productionTransport`), M4–M9 ใน [productionIsolated.test.ts](../../tests/scripts/productionIsolated.test.ts), M10 fixture wrapper (`productionWrapper`), M11 guard controls ใน [netGuard.test.ts](../../tests/scripts/netGuard.test.ts) ตารางเต็มพร้อม exit code, stage, สถานะรายงาน, gcloud calls, marker และ network attempts อยู่ใน Draft PR
-- **หลักฐานว่า test ไม่ว่างเปล่า:** ถอด guard ออกจาก shim ชั่วคราวแล้ว M7–M9 ทั้ง 9 กรณีล้ม ส่วน M11b ที่ไม่มี guard ไปถึง listener บน 127.0.0.1 จริง
+- **M1 (F58):** ค่าที่คาดไว้อยู่ใน literal เดียว `EXPECTED_UNIQUE_ID` ใน `productionAuth.test.ts` PR-0c.2b แก้แค่บรรทัดนั้น
+- **หลักฐานว่า test ไม่ว่างเปล่า (mutation ชั่วคราว คืนไฟล์ทุกครั้ง):** (1) ถอด guard ออกจาก CLI ที่รันตรง แล้ว M4–M6 กับ cold/warm ล้มทั้ง 9 กรณี (2) ถอด guard ออกจาก shim แล้ว M7–M9 ล้มทั้ง 9 กรณี (3) ลบตัวแทนที่ `dgram.Socket.prototype` แล้ว M11a ล้ม (listener ได้รับ UDP) และ completeness test ระบุชื่อ 3 ตัวที่ขาด ส่วน M11b ที่ไม่มี guard ไปถึง listener บน 127.0.0.1 จริง
 - **ข้อจำกัดที่เหลือ:** guard อยู่ระดับ JavaScript จึงไม่ครอบ native addon หรือ `process.binding` (ไม่มีโค้ดใน audit ที่ใช้) และ clone ทดสอบเฉพาะโค้ดที่ commit แล้ว หลักฐานจึงต้องรันบน head ของ PR ที่ tree สะอาด
+
+แก้ตามรีวิว PR รอบ 1 (Request Changes บน head `3f6f755`)
+
+- **F57:** ทุก case ของ M4–M9 ตรวจหลักฐานของ guard ครบทุก process ผ่าน `guardProblems()` (เดิม M5 report และ M6 ไม่ได้ตรวจ marker) และเพิ่ม mutation ถอด guard ออกจาก CLI ที่รันตรง ผลคือ M4–M6 ล้มทุกกรณี
+- **F58:** M1 ใช้ literal เดียว `EXPECTED_UNIQUE_ID` PR-0c.2b จึงเปลี่ยนแค่บรรทัดนั้น
+- **F59:** cold/warm ตรวจทั้งสองรอบเท่ากัน: exit, stage `STDIN`, ไม่มีไฟล์รายงาน, git 2 ครั้งต่อ process, หลักฐาน guard ครบ และ esbuild เฉพาะรอบ cold
+- **F60:** guard ลงทะเบียนตัวแทนที่ทุกตัวพร้อม probe self-test เรียกครบทุกตัว (เดิมเรียก 13 จุดจากที่แทนที่ไว้มากกว่านั้น) ตรวจ completeness เทียบกับ export ของ module (รายการ dns ตายตัวเดิมขาด `resolveTlsa`) และเพิ่มจุดรวม `ChildProcess.prototype.spawn` กับ `dgram.Socket.prototype` probe ของ M11 เพิ่มทางที่ข้าม entry point (`http.ClientRequest`, `dgram.Socket`, `ChildProcess`) ส่วนคำอธิบายในไฟล์แก้ให้ตรงกับสิ่งที่ครอบจริง ไม่อ้างว่าครอบ "ทุกทาง"
+- **F61:** แก้เอกสารเรื่อง PATH (ไม่มี `/usr/bin` แล้ว), `O_TRUNC` ของไฟล์ identity ใน clone และสถานะ D7-A0 (ดำเนินการแล้ว ข้อสังเกตยังเปิด)
 
 ### มติที่ใช้แทนข้อเสนอเดิม
 

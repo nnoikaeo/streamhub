@@ -65,6 +65,22 @@ const tries = {
       f()
     })
   },
+  // Past the entry points: these reach Socket.prototype.connect,
+  // dgram.Socket.prototype.send and ChildProcess.prototype.spawn directly
+  'http.ClientRequest': f => new http.ClientRequest(`http://${HOST}:${TCP}/`).on('error', f).on('close', f).end(),
+  'dgram.Socket.send': (f) => {
+    const s = new dgram.Socket('udp4')
+    s.send('probe', UDP, HOST, () => {
+      s.close()
+      f()
+    })
+  },
+  'ChildProcess.spawn': (f) => {
+    const c = new childProcess.ChildProcess()
+    c.on('exit', f)
+    c.on('error', f)
+    c.spawn({ file: '/bin/echo', args: ['echo', 'probe'], stdio: 'ignore' })
+  },
   'fetch': f => fetch(`http://${HOST}:${TCP}/`, { signal: AbortSignal.timeout(1000) }).then(f, f),
   'dns.lookup': f => dns.lookup('localhost', f),
   'Resolver.resolveTxt': (f) => {

@@ -11,9 +11,11 @@
  *   own. Nothing is written under ROOT.
  * - node_modules is a REAL directory in the clone holding one link per
  *   package to ROOT/node_modules — never a link to ROOT/node_modules itself —
- *   and a real `.bin/` holding only what the test writes. Every write goes
- *   through `writeNew`, which refuses a path whose parent is a link or
- *   resolves outside the base, and never follows or replaces a file.
+ *   and a real `.bin/` holding only what the test writes. Every write
+ *   checks that its parent is a real directory inside the base. A new file is
+ *   opened O_CREAT|O_EXCL|O_NOFOLLOW (`writeNew`); the one existing file it
+ *   changes — the identity line in the clone's own checkout — is rewritten
+ *   O_WRONLY|O_TRUNC|O_NOFOLLOW after the same check.
  * - `rootFingerprint()` is compared before and after: tsx's link and the hash
  *   of what it points to, the names in ROOT/node_modules/.bin, and
  *   `git status` of ROOT.
@@ -149,28 +151,58 @@ export function rootFingerprint(): RootFingerprint {
 
 export interface GuardEntry { pid: number, thread: 'main' | 'hooks', kind: 'self-test' | 'denied' | 'denied-ipc' | 'allowed', what: string }
 export interface GuardEvidence {
-  /** role → pids that armed */
-  armed: Array<{ role: string, pid: number }>
-  hooksArmed: number[]
+  /** Every process whose main thread armed, with what it self-tested */
+  armed: Array<{ role: string, pid: number, selfTested: string[] }>
+  /** Every process whose hooks thread armed, with what it self-tested */
+  hooks: Array<{ pid: number, selfTested: string[] }>
   entries: GuardEntry[]
 }
 
 export function readGuard(dir: string, caseId: string): GuardEvidence {
   const armed: GuardEvidence['armed'] = []
-  const hooksArmed: number[] = []
+  const hooks: GuardEvidence['hooks'] = []
   const entries: GuardEntry[] = []
+  const selfTested = (f: string) => (JSON.parse(readFileSync(join(dir, f), 'utf8')) as { selfTested: string[] }).selfTested
   for (const f of readdirSync(dir)) {
     const parts = f.split('.')
-    if (f.startsWith(`armed.${caseId}.`)) armed.push({ role: parts[parts.length - 2]!, pid: Number(parts[parts.length - 1]) })
-    else if (f.startsWith(`hooks.${caseId}.`)) hooksArmed.push(Number(parts[parts.length - 1]))
+    if (f.startsWith(`armed.${caseId}.`)) armed.push({ role: parts[2]!, pid: Number(parts[3]), selfTested: selfTested(f) })
+    else if (f.startsWith(`hooks.${caseId}.`)) hooks.push({ pid: Number(parts[2]), selfTested: selfTested(f) })
     else if (f.startsWith(`attempts.${caseId}.`)) {
-      const pid = Number(parts[parts.length - 2])
+      const pid = Number(parts[2])
       for (const l of readFileSync(join(dir, f), 'utf8').split('\n').filter(Boolean)) entries.push({ pid, ...(JSON.parse(l) as Omit<GuardEntry, 'pid'>) })
     }
   }
-  return { armed, hooksArmed, entries }
+  armed.sort((a, b) => a.pid - b.pid)
+  hooks.sort((a, b) => a.pid - b.pid)
+  return { armed, hooks, entries }
 }
 
 /** Refused attempts the application made — self-test and tsx's own local socket excluded. */
 export const externalAttempts = (g: GuardEvidence) => g.entries.filter(e => e.kind === 'denied')
-export const allowedCalls = (g: GuardEvidence) => g.entries.filter(e => e.kind === 'allowed').map(e => e.what)
+export const allowedCalls = (g: GuardEvidence, pid?: number) =>
+  g.entries.filter(e => e.kind === 'allowed' && (pid === undefined || e.pid === pid)).map(e => e.what)
+
+/**
+ * The guard's evidence is complete for exactly these processes (F57): each
+ * armed in its main and its hooks thread, each self-tested every replacement
+ * once in each thread, no entry from any other process, and no external
+ * attempt.
+ */
+export function guardProblems(g: GuardEvidence, expected: Array<{ role: string, pid: number }>): string[] {
+  const problems: string[] = []
+  const want = [...expected].sort((a, b) => a.pid - b.pid)
+  const pids = want.map(p => p.pid)
+  if (JSON.stringify(g.armed.map(a => ({ role: a.role, pid: a.pid }))) !== JSON.stringify(want)) problems.push(`armed ${JSON.stringify(g.armed.map(a => [a.role, a.pid]))} ≠ ${JSON.stringify(want.map(a => [a.role, a.pid]))}`)
+  if (JSON.stringify(g.hooks.map(h => h.pid)) !== JSON.stringify(pids)) problems.push(`hooks ${JSON.stringify(g.hooks.map(h => h.pid))} ≠ ${JSON.stringify(pids)}`)
+  for (const e of g.entries) if (!pids.includes(e.pid)) problems.push(`entry from an unexpected process ${e.pid}`)
+  for (const a of g.armed) {
+    const h = g.hooks.find(x => x.pid === a.pid)
+    for (const [thread, list] of [['main', a.selfTested], ['hooks', h?.selfTested ?? []]] as const) {
+      const logged = g.entries.filter(e => e.pid === a.pid && e.thread === thread && e.kind === 'self-test').length
+      if (list.length === 0 || logged !== list.length) problems.push(`pid ${a.pid} ${thread}: self-test logged ${logged} of ${list.length}`)
+    }
+  }
+  const ext = externalAttempts(g)
+  if (ext.length) problems.push(`external attempts: ${ext.map(e => e.what).join('; ')}`)
+  return problems
+}

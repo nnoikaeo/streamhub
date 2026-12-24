@@ -19,7 +19,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { createRequire } from 'node:module'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { NET_GUARD, ROOT, readGuard, rootFingerprint, externalAttempts, allowedCalls, type RootFingerprint } from './fixtures/isolatedClone'
+import { NET_GUARD, ROOT, readGuard, rootFingerprint, externalAttempts, allowedCalls, guardProblems, type RootFingerprint } from './fixtures/isolatedClone'
 
 const PROBE = resolve(import.meta.dirname, 'fixtures/netGuardProbe.mjs')
 const ESBUILD = (() => {
@@ -93,19 +93,48 @@ describe('netGuard (M11)', { timeout: 120_000 }, () => {
     await drained()
     expect(r.status).toBe(0)
     expect(r.ran).toBe(true)
-    expect(r.guard.armed).toEqual([{ role: 'netGuardProbe', pid: expect.any(Number) }])
-    expect(r.guard.hooksArmed).toEqual([r.guard.armed[0]!.pid])
+    expect(r.guard.armed.map(a => a.role)).toEqual(['netGuardProbe'])
+    // Armed in both threads, every replacement self-tested once in each, no external... except what the probe did
+    const problems = guardProblems(r.guard, [{ role: 'netGuardProbe', pid: r.guard.armed[0]!.pid }])
+    expect(problems.filter(p => !p.startsWith('external attempts'))).toEqual([])
     expect(tcpSeen).toBe(0)
     expect(udpSeen).toBe(0)
     const denied = externalAttempts(r.guard).map(e => e.what)
-    for (const label of ['net.connect 127.0.0.1', 'socket.connect 127.0.0.1', 'tls.connect 127.0.0.1', 'http.get', 'https.get', 'http2.connect', 'fetch http://127.0.0.1', 'dns.lookup localhost', 'Resolver.resolveTxt', 'dgram.createSocket', 'child_process.execFileSync /bin/echo', `child_process.spawnSync ${ESBUILD}`, 'worker_threads.Worker']) {
+    for (const label of ['net.connect 127.0.0.1', 'socket.connect 127.0.0.1', 'tls.connect 127.0.0.1', 'http.get', 'https.get', 'http2.connect', 'fetch http://127.0.0.1', 'dns.lookup localhost', 'Resolver.resolveTxt', 'dgram.createSocket', 'dgram.send', 'ChildProcess.spawn /bin/echo', 'child_process.execFileSync /bin/echo', `child_process.spawnSync ${ESBUILD}`, 'worker_threads.Worker']) {
       expect(denied.some(w => w.startsWith(label)), label).toBe(true)
     }
-    // The application's attempts are apart from the guard's self-test, which ran in both threads
-    const self = r.guard.entries.filter(e => e.kind === 'self-test')
-    expect(self.filter(e => e.thread === 'main').length).toBeGreaterThanOrEqual(13)
-    expect(self.filter(e => e.thread === 'hooks').length).toBeGreaterThanOrEqual(13)
+    // http.ClientRequest skips http.request; it is stopped where every TCP path ends
+    expect(denied.filter(w => w.startsWith('socket.connect 127.0.0.1')).length).toBeGreaterThanOrEqual(2)
     expect(allowedCalls(r.guard)).toEqual([])
+  })
+
+  it('M11a completeness: the replaced set covers what each module exports, and each thread self-tested all of it (F60)', async () => {
+    const r = probe('m11comp', true)
+    const [armed] = r.guard.armed
+    const [hooks] = r.guard.hooks
+    expect(armed!.selfTested).toEqual(hooks!.selfTested)
+    const names = new Set(armed!.selfTested)
+    const childProcess = await import('node:child_process')
+    const dns = await import('node:dns')
+    const dnsName = /^(lookup|resolve|reverse)/
+    const required = [
+      ...Object.keys(childProcess.default).filter(k => typeof (childProcess.default as Record<string, unknown>)[k] === 'function' && k !== 'ChildProcess' && k !== '_forkChild').map(k => `child_process.${k}`),
+      'child_process.ChildProcess.prototype.spawn',
+      ...Object.getOwnPropertyNames(dns.default).filter(k => dnsName.test(k)).map(k => `dns.${k}`),
+      ...Object.getOwnPropertyNames(dns.promises).filter(k => dnsName.test(k)).map(k => `dns.promises.${k}`),
+      ...Object.getOwnPropertyNames(dns.Resolver.prototype).filter(k => dnsName.test(k)).map(k => `dns.Resolver.${k}`),
+      ...Object.getOwnPropertyNames(dns.promises.Resolver.prototype).filter(k => dnsName.test(k)).map(k => `dns.promises.Resolver.${k}`),
+      'net.Socket.prototype.connect', 'net.connect', 'net.createConnection', 'tls.connect', 'http2.connect',
+      'http.request', 'http.get', 'https.request', 'https.get', 'fetch', 'WebSocket',
+      'dgram.createSocket', 'dgram.Socket.prototype.bind', 'dgram.Socket.prototype.connect', 'dgram.Socket.prototype.send',
+      'worker_threads.Worker',
+    ]
+    expect(required.filter(n => !names.has(n))).toEqual([])
+    for (const thread of ['main', 'hooks'] as const) {
+      const logged = r.guard.entries.filter(e => e.thread === thread && e.kind === 'self-test').length
+      expect(logged, thread).toBe(names.size)
+    }
+    expect(r.status).toBe(0)
   })
 
   it('M11b negative: the same probe without the guard reaches the local listeners', async () => {
@@ -113,8 +142,8 @@ describe('netGuard (M11)', { timeout: 120_000 }, () => {
     await drained()
     expect(r.status).toBe(0)
     expect(r.ran).toBe(true)
-    expect(tcpSeen).toBeGreaterThanOrEqual(6)
-    expect(udpSeen).toBeGreaterThanOrEqual(2)
+    expect(tcpSeen).toBeGreaterThanOrEqual(7)
+    expect(udpSeen).toBeGreaterThanOrEqual(3)
     expect(r.guard.entries).toEqual([])
   })
 

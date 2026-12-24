@@ -211,9 +211,10 @@ evidence are in [Technical Design v2 § PR-0c.1](technical-design-v2.md#pr-0c1-a
 ### Order of approvals
 
 1. **PR-0c.1** (this code): the production path, closed.
-2. **D7-A0** (done 2026-12-24): the owner created the service account
+2. **D7-A0** (executed 2026-12-24): the owner created the service account
    `streamhub-audit-ro` in the Console, with no key and no role binding, and
-   disabled it. Codex reviewed the evidence: pass with observations
+   disabled it. Codex reviewed the evidence: pass with observations, which
+   stay open until the assessment before D7-A closes them
    ([Technical Design v2 § D7-A0](technical-design-v2.md#d7-a0-result)).
 3. **PR-0c.2a** (tests only): the real CLI and wrapper are tested in isolated
    clones that force each identity state, under a network guard, so no test

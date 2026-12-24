@@ -24,7 +24,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import {
-  NET_GUARD, ROOT, SYNTHETIC_UNIQUE_ID, allowedCalls, createIsolatedClone, externalAttempts, readGuard, rootFingerprint,
+  NET_GUARD, ROOT, SYNTHETIC_UNIQUE_ID, allowedCalls, createIsolatedClone, guardProblems, readGuard, rootFingerprint,
   type GuardEvidence, type IsolatedClone, type RootFingerprint,
 } from './fixtures/isolatedClone'
 import { gcloudOnPath, makeTestBin, testPath } from './fixtures/wrapperFakes'
@@ -65,7 +65,6 @@ function newCase(name: string): Case {
   return c
 }
 const guardOf = (c: Case): GuardEvidence => readGuard(c.dir, c.id)
-const pidsOf = (g: GuardEvidence, role: string) => g.armed.filter(a => a.role === role).map(a => a.pid).sort()
 
 /** The real CLI, started directly: node --import <guard> --import tsx <cli> (M4–M6) */
 function cli(cwd: string, c: Case, args: string[], stdin: string, env: Record<string, string> = {}) {
@@ -77,7 +76,7 @@ function cli(cwd: string, c: Case, args: string[], stdin: string, env: Record<st
     encoding: 'utf8',
     timeout: 60_000,
   })
-  return { code: r.status, stdout: r.stdout, stderr: r.stderr, out: `${r.stdout}${r.stderr}` }
+  return { code: r.status, pid: r.pid, stdout: r.stdout, stderr: r.stderr, out: `${r.stdout}${r.stderr}` }
 }
 
 interface WrapperResult { code: number | null, stdout: string, stderr: string, gcloud: string[], shim: Array<{ pid: number, args: string }> }
@@ -176,8 +175,7 @@ describe('M4 — real CLI, unpinned (U) (F19)', { timeout: 120_000 }, () => {
     expect(r.out).not.toContain('CCCC')
     expect(readdirSync(c.out)).toEqual([])
     const g = guardOf(c)
-    expect(g.armed.map(a => a.role)).toEqual(['audit-cli'])
-    expect(externalAttempts(g)).toEqual([])
+    expect(guardProblems(g, [{ role: 'audit-cli', pid: r.pid! }])).toEqual([])
     // Identity comes first: not even git ran
     expect(allowedCalls(g).filter(w => w.startsWith('git'))).toEqual([])
   })
@@ -185,9 +183,9 @@ describe('M4 — real CLI, unpinned (U) (F19)', { timeout: 120_000 }, () => {
 
 describe('M5 — real CLI, synthetic pin (P): stops at stdin, before tokeninfo', { timeout: 120_000 }, () => {
   it.each([
-    ['empty', '', 'STDIN_EMPTY'],
-    ['not a token', 'ya29.not a token!\n', 'STDIN_NOT_A_TOKEN'],
-  ])('preflight, stdin %s → %s, no file', (_n, stdin, code) => {
+    ['empty', 'STDIN_EMPTY', ''],
+    ['not a token', 'STDIN_NOT_A_TOKEN', 'ya29.not a token!\n'],
+  ])('preflight, stdin %s → %s, no file', (_n, code, stdin) => {
     const c = newCase('m5p')
     const r = cli(P.root, c, [...PROD_ARGS, '--preflight'], stdin)
     expect(r.code).toBe(1)
@@ -196,15 +194,15 @@ describe('M5 — real CLI, synthetic pin (P): stops at stdin, before tokeninfo',
     expect(r.out).not.toContain('not a token!')
     expect(readdirSync(c.out)).toEqual([])
     const g = guardOf(c)
-    expect(externalAttempts(g)).toEqual([])
+    expect(guardProblems(g, [{ role: 'audit-cli', pid: r.pid! }])).toEqual([])
     // Past the identity: git ran, exactly the two measured calls
     expect(allowedCalls(g).filter(w => !isEsbuild(w))).toEqual(GIT_CALLS)
   })
 
   it.each([
-    ['empty', '', 'STDIN_EMPTY'],
-    ['not a token', 'ya29.not a token!\n', 'STDIN_NOT_A_TOKEN'],
-  ])('report, stdin %s → %s, failure record written, no .partial left', (_n, stdin, code) => {
+    ['empty', 'STDIN_EMPTY', ''],
+    ['not a token', 'STDIN_NOT_A_TOKEN', 'ya29.not a token!\n'],
+  ])('report, stdin %s → %s, failure record written, no .partial left', (_n, code, stdin) => {
     const c = newCase('m5r')
     const out = join(c.out, 'r.json')
     const r = cli(P.root, c, [...PROD_ARGS, '--out', out], stdin)
@@ -213,29 +211,29 @@ describe('M5 — real CLI, synthetic pin (P): stops at stdin, before tokeninfo',
     expect(readdirSync(c.out)).toEqual(['r.json'])
     expectStdinFailureRecord(out, code, P)
     expect(readFileSync(out, 'utf8')).not.toContain('not a token!')
-    expect(externalAttempts(guardOf(c))).toEqual([])
+    const g = guardOf(c)
+    expect(guardProblems(g, [{ role: 'audit-cli', pid: r.pid! }])).toEqual([])
+    expect(allowedCalls(g).filter(w => !isEsbuild(w))).toEqual(GIT_CALLS)
   })
 
-  it('cold then warm tsx cache: esbuild is started only through an allowlisted shape, and only when cold (F50)', () => {
+  it('cold then warm tsx cache: the same stop and evidence both times; esbuild only through an allowlisted shape, only when cold (F50, F59)', () => {
     const c = newCase('m5cache')
-    const run = () => cli(P.root, c, [...PROD_ARGS, '--preflight'], '')
-    const cold = run()
-    const afterCold = guardOf(c)
-    const warm = run()
-    const afterWarm = guardOf(c)
-    expect(cold.code).toBe(1)
-    expect(warm.code).toBe(1)
-    expect(afterCold.armed).toHaveLength(1)
-    expect(afterWarm.armed).toHaveLength(2)
-    const coldPid = afterCold.armed[0]!.pid
-    const warmPid = afterWarm.armed.find(a => a.pid !== coldPid)!.pid
-    const coldEsbuild = afterWarm.entries.filter(e => e.pid === coldPid && e.kind === 'allowed' && isEsbuild(e.what))
-    const warmEsbuild = afterWarm.entries.filter(e => e.pid === warmPid && e.kind === 'allowed' && isEsbuild(e.what))
-    expect(coldEsbuild.length).toBeGreaterThanOrEqual(1)
-    expect(warmEsbuild).toEqual([])
-    expect(externalAttempts(afterWarm)).toEqual([])
-    // Nothing else was let through: only esbuild and the two git calls
-    expect(afterWarm.entries.filter(e => e.kind === 'allowed').every(e => isEsbuild(e.what) || GIT_CALLS.includes(e.what))).toBe(true)
+    const runs = [0, 1].map(() => cli(P.root, c, [...PROD_ARGS, '--preflight'], ''))
+    for (const r of runs) {
+      expect(r.code).toBe(1)
+      expect(r.out).toContain('[STDIN_EMPTY, stage STDIN]')
+      expect(r.out).toContain('no report file was created')
+    }
+    expect(readdirSync(c.out)).toEqual([])
+    const g = guardOf(c)
+    const [cold, warm] = runs.map(r => r.pid!)
+    expect(guardProblems(g, [{ role: 'audit-cli', pid: cold! }, { role: 'audit-cli', pid: warm! }])).toEqual([])
+    for (const pid of [cold!, warm!]) {
+      // Each run passed the identity, then exactly the two git calls, nothing else but esbuild
+      expect(allowedCalls(g, pid).filter(w => !isEsbuild(w))).toEqual(GIT_CALLS)
+    }
+    expect(allowedCalls(g, cold).filter(isEsbuild).length).toBeGreaterThanOrEqual(1)
+    expect(allowedCalls(g, warm).filter(isEsbuild)).toEqual([])
   })
 })
 
@@ -250,7 +248,7 @@ describe('M6 — environment guard, real CLI in this repository', { timeout: 120
     expect(r.out).toContain(`Refusing to run: Refusing production while these variables are set: ${name}`)
     expect(r.out).not.toContain('CCCC')
     const g = guardOf(c)
-    expect(externalAttempts(g)).toEqual([])
+    expect(guardProblems(g, [{ role: 'audit-cli', pid: r.pid! }])).toEqual([])
     expect(allowedCalls(g).filter(w => w.startsWith('git'))).toEqual([])
   })
 })
@@ -268,11 +266,8 @@ describe('M7–M9 — the real wrapper in a clone, fake gcloud, guarded tsx', { 
     expect(auditDirs(c)).toEqual([])
     expect(readdirSync(c.out)).toEqual([])
     expect(existsSync(join(c.home, '.config/gcloud'))).toBe(false)
-    const g = guardOf(c)
     expect(r.shim.map(s => s.args)).toEqual(['scripts/audit-identity-check.ts'])
-    expect(pidsOf(g, 'identity-check')).toEqual(r.shim.map(s => s.pid))
-    expect(pidsOf(g, 'audit-cli')).toEqual([])
-    expect(externalAttempts(g)).toEqual([])
+    expect(guardProblems(guardOf(c), [{ role: 'identity-check', pid: r.shim[0]!.pid }])).toEqual([])
   })
 
   it.each([['preflight'], ['run']])('M8 synthetic pin (P), %s, gcloud login fails: stops before any token is minted', async (mode) => {
@@ -284,11 +279,8 @@ describe('M7–M9 — the real wrapper in a clone, fake gcloud, guarded tsx', { 
     expect(r.gcloud).toEqual(['auth login --quiet'])
     expect(auditDirs(c)).toEqual([])
     expect(readdirSync(c.out)).toEqual([])
-    const g = guardOf(c)
     expect(r.shim.map(s => s.args)).toEqual(['scripts/audit-identity-check.ts'])
-    expect(pidsOf(g, 'identity-check')).toEqual(r.shim.map(s => s.pid))
-    expect(pidsOf(g, 'audit-cli')).toEqual([])
-    expect(externalAttempts(g)).toEqual([])
+    expect(guardProblems(guardOf(c), [{ role: 'identity-check', pid: r.shim[0]!.pid }])).toEqual([])
   })
 
   it.each([
@@ -313,11 +305,11 @@ describe('M7–M9 — the real wrapper in a clone, fake gcloud, guarded tsx', { 
     } else {
       expect(readdirSync(c.out)).toEqual([])
     }
-    const g = guardOf(c)
     expect(r.shim.map(s => s.args.split(' ')[0])).toEqual(['scripts/audit-identity-check.ts', 'scripts/audit-effective-access.ts'])
-    expect(pidsOf(g, 'identity-check')).toEqual([r.shim[0]!.pid])
-    expect(pidsOf(g, 'audit-cli')).toEqual([r.shim[1]!.pid])
-    expect(g.hooksArmed.sort()).toEqual([r.shim[0]!.pid, r.shim[1]!.pid].sort())
-    expect(externalAttempts(g)).toEqual([])
+    const g = guardOf(c)
+    expect(guardProblems(g, [{ role: 'identity-check', pid: r.shim[0]!.pid }, { role: 'audit-cli', pid: r.shim[1]!.pid }])).toEqual([])
+    // The identity check runs no git; the audit CLI exactly the two calls
+    expect(allowedCalls(g, r.shim[0]!.pid).filter(w => !isEsbuild(w))).toEqual([])
+    expect(allowedCalls(g, r.shim[1]!.pid).filter(w => !isEsbuild(w))).toEqual(GIT_CALLS)
   })
 })
