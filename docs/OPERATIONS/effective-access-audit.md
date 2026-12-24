@@ -216,7 +216,7 @@ evidence are in [Technical Design v2 § PR-0c.1](technical-design-v2.md#pr-0c1-a
    disabled it. Codex reviewed the evidence: pass with observations, which
    stay open until the assessment before D7-A closes them
    ([Technical Design v2 § D7-A0](technical-design-v2.md#d7-a0-result)).
-3. **PR-0c.2a** (tests only): the real CLI and wrapper are tested in isolated
+3. **PR-0c.2a** (merged 2026-12-24, #561; tests only): the real CLI and wrapper are tested in isolated
    clones that force each identity state, under a network guard, so no test
    depends on what is pinned here. **PR-0c.2b** (configuration PR) then pins
    the unique ID in
