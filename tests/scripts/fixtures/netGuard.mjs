@@ -25,8 +25,10 @@
  * Child processes are refused too, except two measured, exact shapes:
  * - git rev-parse HEAD / git status --porcelain --untracked-files=normal
  *   (the audit's tool revision, local only);
- * - tsx's own esbuild binary, by real path, with exactly
- *   ['--service=<that esbuild's version>', '--ping'].
+ * - tsx's own esbuild binary, by real path: spawn with exactly
+ *   ['--service=<that esbuild's version>', '--ping'] (the async service,
+ *   Node 24), or execFileSync with exactly ['--service=<version>'] (the sync
+ *   API with worker threads off, Node 22 — see ESBUILD_WORKER_THREADS).
  *
  * Then it tests itself: every replaced entry point must refuse and log. Any
  * failure — a missing variable, a patch that did not take, the hooks thread
@@ -75,6 +77,12 @@ function failClosed(reason) {
 
 if (!DIR || !CASE || !/^[\w-]{1,80}$/.test(CASE)) failClosed('NETGUARD_DIR and NETGUARD_CASE must be set')
 if (env.ESBUILD_BINARY_PATH) failClosed('ESBUILD_BINARY_PATH is set')
+// esbuild's sync API (tsx's path on Node 22, measured in CI) otherwise runs in
+// a Worker of its own, which this guard cannot see into. With worker threads
+// off it calls its binary directly — one more exact shape below. Set here,
+// before the hooks thread exists, so that thread inherits it.
+if (thread === 'main' && env.ESBUILD_WORKER_THREADS === undefined) env.ESBUILD_WORKER_THREADS = '0'
+if (env.ESBUILD_WORKER_THREADS !== '0') failClosed('ESBUILD_WORKER_THREADS is not 0')
 
 const LOG = join(DIR, `attempts.${CASE}.${process.pid}.jsonl`)
 let selfTesting = false
@@ -91,7 +99,8 @@ function esbuildShape() {
   const esbuildPkg = realpathSync(createRequire(tsxPkg).resolve('esbuild/package.json'))
   const version = JSON.parse(readFileSync(esbuildPkg, 'utf8')).version
   const bin = realpathSync(createRequire(esbuildPkg).resolve(`@esbuild/${process.platform}-${process.arch}/bin/esbuild`))
-  return { bin, args: [`--service=${version}`, '--ping'] }
+  // spawn: the async service; execFileSync: the sync API with worker threads off
+  return { bin, spawn: [`--service=${version}`, '--ping'], execFileSync: [`--service=${version}`] }
 }
 let ESBUILD
 try {
@@ -101,18 +110,19 @@ try {
 }
 
 const sameArgs = (a, b) => Array.isArray(a) && a.length === b.length && a.every((x, i) => x === b[i])
+// The audit's tool revision, through execFileSync only
 const GIT_SHAPES = [['rev-parse', 'HEAD'], ['status', '--porcelain', '--untracked-files=normal']]
 
-function allowedChild(file, args) {
-  if (file === 'git' && GIT_SHAPES.some(s => sameArgs(args, s))) return `git ${args.join(' ')}`
-  if (typeof file === 'string' && file.startsWith('/')) {
+function allowedChild(fn, file, args) {
+  if (fn === 'execFileSync' && file === 'git' && GIT_SHAPES.some(s => sameArgs(args, s))) return `git ${args.join(' ')}`
+  if ((fn === 'spawn' || fn === 'execFileSync') && typeof file === 'string' && file.startsWith('/')) {
     let real
     try {
       real = realpathSync(file)
     } catch {
       return null
     }
-    if (real === ESBUILD.bin && sameArgs(args, ESBUILD.args)) return `esbuild ${args.join(' ')}`
+    if (real === ESBUILD.bin && sameArgs(args, ESBUILD[fn])) return `esbuild ${args.join(' ')}`
   }
   return null
 }
@@ -200,7 +210,7 @@ dgram.createSocket = () => {
 for (const name of ['spawn', 'spawnSync', 'execFile', 'execFileSync']) {
   const orig = childProcess[name]
   childProcess[name] = function (file, args, ...rest) {
-    const ok = allowedChild(file, args)
+    const ok = allowedChild(name, file, args)
     if (!ok) throw deny(`child_process.${name} ${String(file)}`)
     record('allowed', ok)
     return orig.call(this, file, args, ...rest)
@@ -273,6 +283,6 @@ if (thread === 'hooks') {
   const role = entry === 'audit-identity-check.ts'
     ? 'identity-check'
     : entry === 'audit-effective-access.ts' ? 'audit-cli' : entry.replace(/\.[cm]?[jt]s$/, '')
-  writeFileSync(join(DIR, `armed.${CASE}.${role}.${process.pid}`), `${JSON.stringify({ case: CASE, role, pid: process.pid, threads: ['main', 'hooks'], node: process.version, esbuild: ESBUILD.args[0] })}\n`, { flag: 'wx' })
+  writeFileSync(join(DIR, `armed.${CASE}.${role}.${process.pid}`), `${JSON.stringify({ case: CASE, role, pid: process.pid, threads: ['main', 'hooks'], node: process.version, esbuild: ESBUILD.execFileSync[0] })}\n`, { flag: 'wx' })
   process.stderr.write(`NETGUARD_ARMED ${CASE} ${role} ${process.pid}\n`)
 }

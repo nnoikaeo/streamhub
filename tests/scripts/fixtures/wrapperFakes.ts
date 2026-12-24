@@ -2,10 +2,11 @@
  * The fake gcloud and the PATH every wrapper test runs under (P0-1 PR-0c.1
  * F32; PR-0c.2a F51). Test code only.
  *
- * The PATH holds one directory the test made — the fake gcloud plus links to
- * this node and git — then /usr/bin and /bin. Nothing from the developer's or
- * the runner's PATH: a gcloud installed there can never be the one the
- * wrapper finds. `gcloudOnPath()` lets every test prove that.
+ * The PATH is ONE directory the test made: the fake gcloud plus links to the
+ * exact tools the wrapper, the fakes and the audit need. Nothing else — not
+ * /usr/bin: GitHub's Ubuntu runner ships a real gcloud there (CI showed
+ * /usr/bin/gcloud and /bin/gcloud behind the fake). `gcloudOnPath()` lets every
+ * test prove the fake is the only one.
  */
 
 import { execFileSync } from 'node:child_process'
@@ -53,17 +54,25 @@ esac
 exit 9
 `
 
-const GIT = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim()
+// What run-production-audit.sh, the fake gcloud, the fixture's fake tsx, the
+// guarded shim and the audit CLI call — and nothing more
+const TOOLS = ['bash', 'sh', 'env', 'dirname', 'ls', 'awk', 'id', 'od', 'tr', 'mktemp', 'cat', 'rm', 'chmod', 'pkill',
+  'touch', 'mkdir', 'ln', 'sort', 'readlink', 'sleep', 'git']
+const resolved = new Map(TOOLS.map((t) => {
+  const path = execFileSync('/bin/sh', ['-c', `command -v ${t}`], { encoding: 'utf8' }).trim()
+  if (!path.startsWith('/')) throw new Error(`test PATH: ${t} not found`)
+  return [t, path]
+}))
 
-/** Fills `bin` with the fake gcloud and links to this node and git. */
+/** Fills `bin` with the fake gcloud and links to node and the tools above. */
 export function makeTestBin(bin: string): void {
   writeFileSync(join(bin, 'gcloud'), FAKE_GCLOUD, { flag: 'wx' })
   chmodSync(join(bin, 'gcloud'), 0o755)
   symlinkSync(process.execPath, join(bin, 'node'))
-  symlinkSync(GIT, join(bin, 'git'))
+  for (const [tool, path] of resolved) symlinkSync(path, join(bin, tool))
 }
 
-export const testPath = (bin: string) => `${bin}:/usr/bin:/bin`
+export const testPath = (bin: string) => bin
 
 /** Every gcloud the wrapper could find on this PATH, in order. */
 export function gcloudOnPath(bin: string): string[] {
