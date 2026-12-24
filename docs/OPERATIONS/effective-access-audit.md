@@ -211,12 +211,18 @@ evidence are in [Technical Design v2 § PR-0c.1](technical-design-v2.md#pr-0c1-a
 ### Order of approvals
 
 1. **PR-0c.1** (this code): the production path, closed.
-2. **D7-A0**: the owner approves creating the service account
-   `streamhub-audit-ro`, with no key and no role binding yet, and passes on
-   its numeric unique ID.
-3. **PR-0c.2** (configuration PR): pins that unique ID in
+2. **D7-A0** (done 2026-12-24): the owner created the service account
+   `streamhub-audit-ro` in the Console, with no key and no role binding, and
+   disabled it. Codex reviewed the evidence: pass with observations
+   ([Technical Design v2 § D7-A0](technical-design-v2.md#d7-a0-result)).
+3. **PR-0c.2a** (tests only): the real CLI and wrapper are tested in isolated
+   clones that force each identity state, under a network guard, so no test
+   depends on what is pinned here. **PR-0c.2b** (configuration PR) then pins
+   the unique ID in
    [productionIdentity.ts](../../scripts/audit/productionIdentity.ts), with
-   the docs. Production is open in code from then on.
+   the docs. Production is open in code from then on — which approves
+   nothing by itself. Before D7-A the owner decides on a read-only security
+   assessment (inherited access to the account, the IAM Credentials logs).
 4. **D7-A**: the owner approves one run. The approval covers the IAM
    bindings and their time window, the preflight, one run at a named commit,
    where the report is kept, and taking the access away afterwards.
@@ -266,6 +272,13 @@ evidence are in [Technical Design v2 § PR-0c.1](technical-design-v2.md#pr-0c1-a
   connection before it is made, and plants decoy ADC files. Each RPC must
   carry exactly one `authorization` value, the validated token. Negative
   controls cover a wrong token, a missing header and a duplicate header.
+- `tests/scripts/productionIsolated.test.ts` runs the real CLI and the real
+  wrapper in isolated git clones — one forced unpinned, one with a synthetic
+  pin — under a fail-closed network guard
+  ([netGuard.mjs](../../tests/scripts/fixtures/netGuard.mjs), its own
+  controls in `netGuard.test.ts`). With the synthetic pin the CLI stops at
+  stdin, before tokeninfo; every gcloud is a fake; every case requires zero
+  network attempts.
 
 ### Order of one run
 

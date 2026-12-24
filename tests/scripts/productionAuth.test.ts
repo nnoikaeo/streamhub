@@ -70,9 +70,28 @@ describe('createBoundAuth', () => {
   })
 })
 
-describe('production identity is not pinned in PR-0c.1 (F19)', () => {
+// M1 — the identity as committed in this repository. Whether production
+// refuses when unpinned is tested elsewhere on an isolated clone that forces
+// each state (productionIsolated.test.ts), never on this value (PR-0c.2a F46).
+describe('production identity in the repository (F19, M1)', () => {
   it('AUDIT_SA_UNIQUE_ID is null, so there is no production identity', () => {
     expect(AUDIT_SA_UNIQUE_ID).toBeNull()
     expect(pinnedIdentity()).toBeNull()
+  })
+
+  it('a pinned unique ID is a decimal string — a number would lose digits past 2^53', () => {
+    const pinned = pinnedIdentity()
+    if (AUDIT_SA_UNIQUE_ID === null) {
+      expect(pinned).toBeNull()
+      return
+    }
+    expect(typeof AUDIT_SA_UNIQUE_ID).toBe('string')
+    expect(AUDIT_SA_UNIQUE_ID).toMatch(/^\d{1,32}$/)
+    expect(pinned).toEqual({
+      projectId: 'streamhub-1c27a',
+      databaseId: '(default)',
+      email: 'streamhub-audit-ro@streamhub-1c27a.iam.gserviceaccount.com',
+      uniqueId: AUDIT_SA_UNIQUE_ID,
+    })
   })
 })
