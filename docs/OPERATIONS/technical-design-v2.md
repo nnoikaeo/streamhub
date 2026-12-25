@@ -282,7 +282,11 @@ Residual risks ที่ Emulator และข้อมูลสังเคร�
 
 ### PR-S1 as built
 
-- **สถานะ:** Draft PR นอกเส้นทาง Go-Live ไม่มี PR อื่นขึ้นกับงานนี้
+- **สถานะ:** merge แล้ว 25 ธ.ค. 2569 23:53:37 ICT (#563, squash `ea74928`) tree ตรงกับ head ที่อนุมัติ `2b3be0c` F72, F80, F91, F92 และ F101 ปิดครบในรีวิวรอบ 3 งานนี้อยู่นอกเส้นทาง Go-Live และไม่มี PR อื่นขึ้นกับงานนี้ เวลาจริงอยู่ใน [roadmap.md](roadmap.md)
+- **สถานะแยกตามที่อยู่ของโค้ด (25 ธ.ค. 2569):**
+  - `develop`: มี script ใหม่แล้วที่ `ea74928`
+  - `main`: ยังเป็น `f3ffecc` (release #553) และยังมี script เดิมที่โหลด `.env.local` จึงห้ามรัน `npm run seed:firestore*` จาก `main` หรือ branch ที่แตกก่อน merge นี้
+  - Deployment: การ merge เข้า `develop` ไม่ deploy อะไร และ workflow deploy ไม่ได้รันใหม่ script นี้รันจากเครื่องของผู้พัฒนา ไม่ได้อยู่ใน Hosting หรือ Functions ความเสี่ยงจึงขึ้นกับ branch ที่รัน ไม่ใช่สิ่งที่ deploy อยู่ ข้อสรุปนี้มาจาก Git และประวัติ workflow ไม่ได้ตรวจ production โดยตรง
 - **ปัญหา:** `scripts/seed-firestore.ts` โหลด `.env.local` แล้วเขียนไปยัง project ของ service account นั้น โหมดปกติเขียนทับทั้งเอกสาร (`set` ไม่มี merge) ใน 8 collection ส่วน `--clean` ลบทั้ง 8 collection ก่อน และเมื่อล้มเหลวบางส่วนยังจบด้วย exit 0
 - **ขอบเขต:** script, npm script 3 ตัว, tests และ docs ไม่แตะ lockfile, dependency, app, server, shared, rules หรือ `emulatorProbe.ts`
 - **F72 ทุกโหมด:** ปกติ, `--dry-run` และ `--clean` ผ่าน guard เดียวกันก่อนเปิด Admin SDK ไม่มี flag หรือ env สำหรับข้าม และไม่มีโค้ดอ่าน credential หรือ `.env.local`
@@ -301,7 +305,17 @@ Residual risks ที่ Emulator และข้อมูลสังเคร�
   - แต่ละ batch เป็น atomic แต่ทั้งกระบวนการไม่เป็น ถ้าล้มเหลวกลางทาง batch ที่ commit แล้วจะคงอยู่ และ emulator อาจเหลือข้อมูลบางส่วน script แจ้งข้อนี้เมื่อล้มเหลว
 - **พฤติกรรมอื่นที่เปลี่ยน:** อ่านและตรวจไฟล์ครบก่อนเขียน, หยุดและ exit 1 เมื่อล้มเหลวครั้งแรก, `--clean` แบ่ง batch ละ 500, ปฏิเสธ argument ที่ไม่รู้จัก
 - **Tests:** [seedFirestore.test.ts](../../tests/scripts/seedFirestore.test.ts) รัน script จริงกับ server บน loopback ใต้ preload ที่ปฏิเสธการต่อออกนอกเครื่อง; [seedFirestore.emulator.test.ts](../../tests/emulator/seedFirestore.emulator.test.ts) ตรวจการเขียนจริงบน emulator ใน project ของรอบนั้นเอง ข้อมูลผิดทดสอบด้วยสำเนา script ที่ไม่แก้ไข ([seedCopy.ts](../../tests/scripts/fixtures/seedCopy.ts)) เพราะ script ไม่มี option เปลี่ยนโฟลเดอร์ข้อมูล
-- **ข้อจำกัด:** emulator ไม่รายงานว่าเปิดให้ project ใด (ข้อจำกัดเดิมของ probe) และ guard กันความผิดพลาด ไม่ได้กันคนที่แก้ script เอง
+- **ผลทดสอบบน head `2b3be0c`:**
+  - Vitest ทั้งชุด 1470 passed, 2 skipped; `seedFirestore.test.ts` 53 passed; eslint, typecheck 3 ชุด และ docs 2 ชุดเป็น 0; CI ผ่าน 3/3
+  - `seedFirestore.emulator.test.ts` 5 passed รันในเครื่องเท่านั้น ไม่อยู่ใน CI
+  - Mutation 22 แบบถูกจับครบ และ control ที่ไม่แก้โค้ดผ่าน
+  - Codex รายงานว่ารัน regression อิสระผ่าน 44/44
+- **ข้อจำกัดที่ยังมี:**
+  - emulator ไม่รายงานว่าเปิดให้ project ใด (ข้อจำกัดเดิมของ probe)
+  - การตรวจปลายทางอ่าน private field ของ SDK ถ้า SDK เปลี่ยนชื่อ field script จะปฏิเสธการรันจนกว่าจะแก้
+  - `--clean` ไม่ลบ subcollection และทั้งกระบวนการไม่ atomic (F92)
+  - การทดสอบบน emulator จริงต้องรันเอง CI จึงไม่จับ regression ของการเขียนจริง
+  - guard กันความผิดพลาด ไม่ได้กันคนที่แก้ script เอง
 
 ### มติที่ใช้แทนข้อเสนอเดิม
 
