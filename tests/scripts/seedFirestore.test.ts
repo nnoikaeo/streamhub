@@ -16,6 +16,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parseEnv } from 'node:util'
+import { copySeedScript, readMockRows, SEED_ID_FIELDS, type SeedRows } from './fixtures/seedCopy'
 
 const ROOT = resolve(__dirname, '../..')
 const PRELOAD = resolve(__dirname, 'fixtures/loopbackOnly.mjs')
@@ -41,6 +42,11 @@ async function fake(answer: (url: string, res: ServerResponse) => void): Promise
   const server = createServer((req, res) => {
     f.requests.push(`${req.method} ${req.url}`)
     answer(req.url ?? '', res)
+  })
+  // The SDK speaks HTTP/2, which this server cannot parse: make it visible too
+  server.on('clientError', (_e, s) => {
+    f.requests.push('not HTTP/1')
+    s.destroy()
   })
   server.on('connection', (s) => {
     f.connections++
@@ -77,11 +83,11 @@ const goodEnv = (host: string): Record<string, string> => ({
 let runs = 0
 interface Run { code: number | null, killed: boolean, out: string, connects: string[] }
 
-function run(args: string[], env: Record<string, string>): Promise<Run> {
+function run(args: string[], env: Record<string, string>, cwd = ROOT): Promise<Run> {
   const log = join(tmp, `connects-${++runs}`)
   return new Promise((done) => {
     const child = spawn(process.execPath, ['--import', PRELOAD, '--import', 'tsx', 'scripts/seed-firestore.ts', ...args], {
-      cwd: ROOT,
+      cwd,
       // Nothing inherited but PATH; an empty HOME, so no gcloud login can be found
       env: { PATH: process.env.PATH ?? '', HOME: tmp, TMPDIR: tmp, METADATA_SERVER_DETECTION: 'none', CONNECT_LOG: log, ...env },
     })
@@ -197,6 +203,77 @@ describe('destination: the SDK must resolve to the probed host (F80)', () => {
     expect(probed.requests).toHaveLength(9)
     // …and the other host was never contacted
     expect(other.connections).toBe(0)
+  }, 40_000)
+})
+
+describe('document ids: every collection is checked before the first delete or write (F91)', () => {
+  const PROBE = ['GET /', 'GET /emulator/v1/projects/demo-streamhub/config', 'GET /emulator/v1/projects/demo-streamhub:ruleCoverage']
+  const last = Object.keys(SEED_ID_FIELDS).at(-1)!
+  const idField = SEED_ID_FIELDS[last]!
+
+  /** The real script, byte for byte, beside mock files of the test's own */
+  const everyModeWith = async (rows: SeedRows, check: (r: Run) => void) => {
+    const root = copySeedScript(join(tmp, `copy-${++runs}`), rows)
+    const emulators = await fake(asEmulators)
+    for (const args of MODES) {
+      emulators.requests.length = 0
+      check(await run(args, goodEnv(emulators.host), root))
+      // The probe and nothing else: no list, no delete, no write
+      expect([...emulators.requests].sort()).toEqual([...PROBE].sort())
+    }
+  }
+
+  it('the last collection is tags, so the seven before it are the ones at risk', () => {
+    expect(last).toBe('tags')
+  })
+
+  const bad: [string, unknown, RegExp][] = [
+    ['a/b, which doc() rejects', 'a/b', /contains "\/"/],
+    ['a/b/c, which doc() takes as a subcollection path', 'a/b/c', /contains "\/"/],
+    ['a leading slash', '/a', /contains "\/"/],
+    ['a trailing slash', 'a/', /contains "\/"/],
+    ['one dot', '.', /is "\." or "\.\."/],
+    ['two dots', '..', /is "\." or "\.\."/],
+    ['a reserved id', '__tag__', /is reserved/],
+    ['a reserved id over two lines', '__a\nb__', /is reserved/],
+    ['1501 bytes in 501 characters', `${'ก'.repeat(500)}a`, /longer than 1500 bytes/],
+    ['half a surrogate pair', 'a\ud800', /not valid Unicode/],
+    ['empty', '', /missing or not a string/],
+    ['a number', 7, /missing or not a string/],
+    ['missing', undefined, /missing or not a string/],
+  ]
+  it.each(bad)('%s in the last collection', async (_name, id, reason) => {
+    const rows = [...readMockRows(last), { name: 'bad', [idField]: id }]
+    await everyModeWith({ [last]: rows }, (r) => {
+      expectRefused(r, reason)
+      expect(r.out).toContain(`${last}.json row ${rows.length - 1}: ${idField} `)
+    })
+  }, 60_000)
+
+  it('the same id twice in the last collection', async () => {
+    const rows = readMockRows(last)
+    await everyModeWith({ [last]: [...rows, { ...rows[0], name: 'again' }] }, (r) => {
+      expectRefused(r, new RegExp(`${last}\\.json row ${rows.length}: ${idField} is the same as in row 0`))
+    })
+  }, 60_000)
+
+  it.each(Object.entries(SEED_ID_FIELDS))('%s is checked too, on its own id field (%s)', async (name, field) => {
+    const root = copySeedScript(join(tmp, `copy-${++runs}`), { [name]: [{ [field]: 'a/b/c' }] })
+    const emulators = await fake(asEmulators)
+    const r = await run(['--clean'], goodEnv(emulators.host), root)
+    expectRefused(r, new RegExp(`${name}\\.json row 0: ${field} contains "/"`))
+    expect([...emulators.requests].sort()).toEqual([...PROBE].sort())
+  }, 40_000)
+
+  it('control: ids Firestore allows pass, and so does one id in two collections', async () => {
+    const root = copySeedScript(join(tmp, `copy-${++runs}`), {
+      groups: [{ id: 'shared' }],
+      tags: ['shared', '...', '__a', 'a.b', 'ก'.repeat(500), '😀', '__proto_', 'constructor'].map(id => ({ id })),
+    })
+    const emulators = await fake(asEmulators)
+    const r = await run(['--dry-run'], goodEnv(emulators.host), root)
+    expect(r.code, r.out).toBe(0)
+    expect(r.out).toMatch(/tags: 8 would be written/)
   }, 40_000)
 })
 

@@ -4,7 +4,7 @@
  *   npm run emulators              # terminal 1
  *   npm run seed:firestore         # terminal 2 — overwrites documents with the same id
  *   npm run seed:firestore:dry     # prints what would be written
- *   npm run seed:firestore:clean   # deletes the eight collections first
+ *   npm run seed:firestore:clean   # deletes the documents of the eight collections first
  *
  * EMULATOR ONLY, in every mode, --dry-run included (P0-1 PR-S1, F72/F80). This
  * script used to load .env.local and write to whatever project its service
@@ -17,9 +17,20 @@
  *   2. environment (checkEnvironment): demo-* project, loopback IP hosts, and
  *      nothing set that names another project, a credential or a proxy
  *   3. probe: both hosts answer as the emulators, each request under a timeout
- *   4. data: every file is read and checked before anything is written
+ *   4. data: every file is read, and every document id checked (documentIdProblem),
+ *      before anything is written or deleted
  *   5. destination (checkDestination): the host, port and project the SDK
  *      really resolved are the ones that were probed
+ *
+ * Two limits of what it does to the emulator (F92):
+ *
+ *   - --clean deletes top-level documents only. A subcollection under one of
+ *     them stays, even though its parent document is gone.
+ *   - A run is many batches, not one transaction. Each batch is all or nothing;
+ *     the run is not. If it fails part-way, what was already committed stays:
+ *     some collections emptied or seeded, others not.
+ *
+ * To start from nothing, restart the emulators: they keep no data on disk.
  *
  * The accounts for manual sign-in tests come from seed-emulator.mjs, not here.
  */
@@ -170,13 +181,37 @@ function convertDatesToTimestamps(obj: object): Record<string, unknown> {
 
 interface SeedDoc { id: string, data: Record<string, unknown> }
 
+/**
+ * What is wrong with this document id, or null. `doc(id)` takes a path, not an
+ * id: "a/b" throws, and "a/b/c" is a valid path that writes to a subcollection
+ * the seed knows nothing about (F91). The rest are Firestore's own limits,
+ * which would otherwise fail only once earlier batches are committed.
+ */
+function documentIdProblem(id: unknown): string | null {
+  if (typeof id !== 'string' || !id) return 'is missing or not a string'
+  if (id.includes('/')) return 'contains "/"'
+  if (id === '.' || id === '..') return 'is "." or ".."'
+  if (/^__.*__$/s.test(id)) return 'is reserved (__…__)'
+  const bytes = Buffer.from(id, 'utf8')
+  if (bytes.toString('utf8') !== id) return 'is not valid Unicode'
+  if (bytes.length > 1500) return 'is longer than 1500 bytes'
+  return null
+}
+
 /** Reads and checks one file. Throws on a bad one, before anything is written. */
 function loadCollection({ file, idField }: { file: string, idField: string }): SeedDoc[] {
   const rows: unknown = JSON.parse(readFileSync(resolve(DATA_DIR, file), 'utf-8'))
   if (!Array.isArray(rows)) throw new Error(`${file} is not a list`)
+  const firstRow = new Map<string, number>()
   return rows.map((row: unknown, i) => {
-    const id = typeof row === 'object' && row !== null ? (row as Record<string, unknown>)[idField] : undefined
-    if (typeof id !== 'string' || !id) throw new Error(`${file} row ${i} has no ${idField}`)
+    const value = typeof row === 'object' && row !== null ? (row as Record<string, unknown>)[idField] : undefined
+    const problem = documentIdProblem(value)
+    if (problem) throw new Error(`${file} row ${i}: ${idField} ${problem}`)
+    const id = value as string
+    // Two rows with one id: the later would silently replace the earlier
+    const earlier = firstRow.get(id)
+    if (earlier !== undefined) throw new Error(`${file} row ${i}: ${idField} is the same as in row ${earlier}`)
+    firstRow.set(id, i)
     // The id field stays in the document too, as the app stores it
     return { id, data: convertDatesToTimestamps(row as object) }
   })
@@ -195,6 +230,18 @@ function chunks<T>(items: T[]): T[][] {
 // MAIN
 // ============================================================================
 
+/** Every collection, before the first write: a bad row in the last file must stop the first one too */
+function loadAll(): { name: string, docs: SeedDoc[] }[] {
+  try {
+    return Object.entries(COLLECTIONS).map(([name, config]) => ({ name, docs: loadCollection(config) }))
+  } catch (error) {
+    return refuse(getErrorMessage(error))
+  }
+}
+
+/** Set just before the first batch is sent, for the failure message */
+let changesStarted = false
+
 async function main() {
   const args = process.argv.slice(2)
   const unknownArgs = args.filter(a => a !== '--dry-run' && a !== '--clean')
@@ -212,7 +259,7 @@ async function main() {
   })
   if (!probe.ok) refuse(`${probe.reason}. Start the emulators with: npm run emulators`)
 
-  const seed = Object.entries(COLLECTIONS).map(([name, config]) => ({ name, docs: loadCollection(config) }))
+  const seed = loadAll()
 
   // No credential: the emulator needs none. preferRest is given so that
   // FIRESTORE_PREFER_REST in the shell cannot choose the transport.
@@ -222,7 +269,9 @@ async function main() {
 
   console.log(`🔥 Firestore emulator ${target.firestoreHost}, project ${target.projectId}`)
   if (dryRun) console.log('   DRY RUN: nothing is written')
+  if (clean) console.log('   --clean covers top-level documents only; subcollections stay')
 
+  changesStarted = !dryRun
   let total = 0
   for (const { name, docs } of seed) {
     if (clean) {
@@ -252,5 +301,6 @@ async function main() {
 // The first failure stops the run and exits 1; it used to carry on and exit 0
 main().catch((error: unknown) => {
   console.error(`❌ Seeding failed: ${getErrorMessage(error)}`)
+  if (changesStarted) console.error('   Batches committed before this stay: the emulator may hold part of the data. Restart it to start from nothing.')
   process.exit(1)
 })

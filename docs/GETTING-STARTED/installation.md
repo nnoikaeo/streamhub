@@ -122,12 +122,18 @@ Sign in with "ลงชื่อเข้าด้วย Google". The emulator's
 | `target.on@demo.test` / `target.off@demo.test` | user | `true` / `false` |
 | `legacy.noflag@demo.test` | user | field missing |
 
-**Mock data.** `npm run seed:firestore` writes the JSON in `.data/` to the same emulator: eight collections, replacing whole documents with the same id. `seed:firestore:dry` prints what it would write, and `seed:firestore:clean` empties those collections first, which removes the profiles `seed:emulator` made (run `seed:emulator` again for them). It works on the emulator only, in every mode. It exits 1 without writing when:
+**Mock data.** `npm run seed:firestore` writes the JSON in `.data/` to the same emulator: eight collections, replacing whole documents with the same id. `seed:firestore:dry` prints what it would write, and `seed:firestore:clean` deletes the documents in those collections first, which removes the profiles `seed:emulator` made (run `seed:emulator` again for them). It works on the emulator only, in every mode. It exits 1 without writing when:
 
 - the project is not `demo-*`, or a host is not a loopback IP and port (`localhost` is refused, because a name can resolve differently for the check and for the SDK)
 - the shell exports a Google credential, `FIREBASE_CONFIG`, a proxy, or another project id. `--env-file` does not override exported variables, so unset the one it names
 - either host does not answer as the emulator within 3 seconds per request
 - the host or project the Firestore SDK resolved is not the one that was checked
+- any of the eight files holds a document id that is missing, contains `/`, breaks another Firestore id rule, or appears twice in that file. Every file is checked before the first delete or write
+
+Two limits of what it does to the emulator:
+
+- `seed:firestore:clean` deletes top-level documents only. A subcollection under a deleted document stays
+- a run is many batches, not one transaction. If one fails, the batches before it stay, so the emulator may hold part of the data and some collections may be empty. The emulators keep nothing on disk, so restart them to start from nothing
 
 **Rules tests.** `npm run test:rules` needs the same JDK but no running emulator: it starts the Firestore emulator itself, runs [tests/rules/](../../tests/rules/) against `firestore.rules`, and stops it. See [firestore-rules-tests.md](../REFERENCE/firestore-rules-tests.md).
 

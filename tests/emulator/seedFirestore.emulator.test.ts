@@ -10,19 +10,19 @@
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { spawn } from 'node:child_process'
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
 import { initializeApp, deleteApp, type App } from 'firebase-admin/app'
 import { getFirestore, Timestamp, type Firestore } from 'firebase-admin/firestore'
 import { verifyEmulators } from '../../scripts/emulatorProbe'
+import { copySeedScript, readMockRows, SEED_ID_FIELDS as FILES } from '../scripts/fixtures/seedCopy'
 
 const ROOT = resolve(__dirname, '../..')
 const projectId = `demo-seed-${Date.now().toString(36)}`
-const FILES = { users: 'uid', dashboards: 'id', folders: 'id', companies: 'code', regions: 'code', groups: 'id', invitations: 'id', tags: 'id' } as const
-const ids = Object.fromEntries(Object.entries(FILES).map(([name, idField]) => {
-  const rows = JSON.parse(readFileSync(resolve(ROOT, `.data/${name}.json`), 'utf8')) as Record<string, string>[]
-  return [name, rows.map(r => r[idField]!).sort()]
-}))
+const ids = Object.fromEntries(Object.entries(FILES).map(([name, idField]) =>
+  [name, readMockRows(name).map(r => r[idField] as string).sort()]))
+const tmp = mkdtempSync(join(tmpdir(), 'seed-firestore-emulator-'))
 
 let app: App
 let db: Firestore
@@ -40,12 +40,16 @@ beforeAll(async () => {
   app = initializeApp({ projectId }, 'seed-firestore-emulator-test')
   db = getFirestore(app)
 })
-afterAll(async () => { if (app) await deleteApp(app) })
+afterAll(async () => {
+  rmSync(tmp, { recursive: true, force: true })
+  if (app) await deleteApp(app)
+})
 
-function seed(...args: string[]): Promise<{ code: number | null, out: string }> {
+const seed = (...args: string[]) => seedIn(ROOT, ...args)
+function seedIn(cwd: string, ...args: string[]): Promise<{ code: number | null, out: string }> {
   return new Promise((done) => {
     const child = spawn(process.execPath, ['--import', 'tsx', 'scripts/seed-firestore.ts', ...args], {
-      cwd: ROOT,
+      cwd,
       env: {
         PATH: process.env.PATH ?? '',
         NUXT_PUBLIC_USE_EMULATORS: 'true',
@@ -98,5 +102,49 @@ describe('seed-firestore.ts on the emulator', () => {
     const clean = await seed('--clean')
     expect(clean.code, clean.out).toBe(0)
     expect(await stored()).toEqual(ids)
+  })
+
+  it('a bad id in the last collection changes nothing, --clean included (F91)', async () => {
+    expect((await seed('--clean')).code).toBe(0)
+    // Any delete or rewrite of the first collection would remove this
+    const user = db.collection('users').doc(ids.users![0]!)
+    await user.update({ marker: 'still here' })
+    const before = (await user.get()).updateTime
+
+    for (const [name, id] of [['two', 'a/b'], ['three', 'a/b/c'], ['same', ids.tags![0]!]] as const) {
+      const root = copySeedScript(join(tmp, name), { tags: [...readMockRows('tags'), { id }] })
+      for (const args of [[], ['--clean']]) {
+        const r = await seedIn(root, ...args)
+        expect(r.code, r.out).toBe(1)
+        expect(r.out).toMatch(/Refusing to seed: tags\.json row/)
+        expect(await stored()).toEqual(ids)
+        expect((await user.get()).updateTime).toEqual(before)
+        expect((await db.collection('tags/a/b').get()).size).toBe(0)
+      }
+    }
+  })
+
+  it('--clean leaves subcollections in place (F92)', async () => {
+    const parent = db.collection('tags').doc('not-in-the-files')
+    const child = parent.collection('notes').doc('n1')
+    await parent.set({ name: 'x' })
+    await child.set({ text: 'kept' })
+    const r = await seed('--clean')
+    expect(r.code, r.out).toBe(0)
+    expect(r.out).toMatch(/top-level documents only; subcollections stay/)
+    expect((await parent.get()).exists).toBe(false)
+    expect((await child.get()).data()).toEqual({ text: 'kept' })
+    await child.delete()
+  })
+
+  it('a failure part-way leaves the earlier batches in place, and says so (F92)', async () => {
+    // A list inside a list: a valid id, but a value Firestore refuses
+    const root = copySeedScript(join(tmp, 'partial'), { tags: [{ id: 'bad-value', x: [[1]] }] })
+    const r = await seedIn(root, '--clean')
+    expect(r.code, r.out).toBe(1)
+    expect(r.out).toMatch(/Seeding failed/)
+    expect(r.out).toMatch(/may hold part of the data/)
+    // tags was emptied and never refilled; the seven before it are complete
+    expect(await stored()).toEqual({ ...ids, tags: [] })
   })
 })
