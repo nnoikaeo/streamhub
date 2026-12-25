@@ -280,6 +280,29 @@ Residual risks ที่ Emulator และข้อมูลสังเคร�
 - **F60:** guard ลงทะเบียนตัวแทนที่ทุกตัวพร้อม probe self-test เรียกครบทุกตัว (เดิมเรียก 13 จุดจากที่แทนที่ไว้มากกว่านั้น) ตรวจ completeness เทียบกับ export ของ module (รายการ dns ตายตัวเดิมขาด `resolveTlsa`) และเพิ่มจุดรวม `ChildProcess.prototype.spawn` กับ `dgram.Socket.prototype` probe ของ M11 เพิ่มทางที่ข้าม entry point (`http.ClientRequest`, `dgram.Socket`, `ChildProcess`) ส่วนคำอธิบายในไฟล์แก้ให้ตรงกับสิ่งที่ครอบจริง ไม่อ้างว่าครอบ "ทุกทาง" บน Node 22 `http.ClientRequest` ถูกปฏิเสธด้วย label ต่างจาก Node 24 (CI บน `380150f` จับได้ listener ยังไม่ได้รับ connection) M11a จึงนับ TCP connect ที่ถูกปฏิเสธจากทั้ง 3 label (`net.connect`, `net.createConnection`, `Socket#connect`) ต้อง ≥ 3 และพิมพ์รายการ denial ทั้งหมดเมื่อล้ม
 - **F61:** แก้เอกสารเรื่อง PATH (ไม่มี `/usr/bin` แล้ว), `O_TRUNC` ของไฟล์ identity ใน clone และสถานะ D7-A0 (ดำเนินการแล้ว ข้อสังเกตยังเปิด)
 
+### PR-S1 as built
+
+- **สถานะ:** Draft PR นอกเส้นทาง Go-Live ไม่มี PR อื่นขึ้นกับงานนี้
+- **ปัญหา:** `scripts/seed-firestore.ts` โหลด `.env.local` แล้วเขียนไปยัง project ของ service account นั้น โหมดปกติเขียนทับทั้งเอกสาร (`set` ไม่มี merge) ใน 8 collection ส่วน `--clean` ลบทั้ง 8 collection ก่อน และเมื่อล้มเหลวบางส่วนยังจบด้วย exit 0
+- **ขอบเขต:** script, npm script 3 ตัว, tests และ docs ไม่แตะ lockfile, dependency, app, server, shared, rules หรือ `emulatorProbe.ts`
+- **F72 ทุกโหมด:** ปกติ, `--dry-run` และ `--clean` ผ่าน guard เดียวกันก่อนเปิด Admin SDK ไม่มี flag หรือ env สำหรับข้าม และไม่มีโค้ดอ่าน credential หรือ `.env.local`
+- **F80 fail closed:**
+  - **Environment conflict:** `--env-file` ไม่ override ตัวแปรที่ shell export ไว้แล้ว จึงปฏิเสธเมื่อพบ credential, `FIREBASE_CONFIG`, proxy (grpc-js ใช้ proxy แม้ปลายทางเป็น loopback) หรือ project id อื่น พิมพ์เฉพาะชื่อตัวแปร ไม่พิมพ์ค่า
+  - **Host:** ต้องเป็น loopback IP ไม่รับ `localhost` เพราะ probe กับ gRPC อาจ resolve คนละ address
+  - **Probe timeout:** 3 วินาทีต่อ request ครอบ body ส่งผ่าน `fetchImpl` ของ `verifyEmulators`
+  - **SDK destination:** SDK อ่าน `FIRESTORE_EMULATOR_HOST` เองตอนสร้าง client จึงเทียบ host, port, ssl และ project ที่ SDK resolve จริงกับค่าที่ probe แล้ว ก่อนคำสั่งแรก ค่าเหล่านี้เป็น private field ถ้า SDK เปลี่ยนชื่อ จะไม่ตรงและถูกปฏิเสธ
+- **F91 ตรวจ document ID ก่อนลบหรือเขียนครั้งแรก:**
+  - ตรวจครบทั้ง 8 collection ก่อนเปิด Admin SDK ในทุกโหมด รวม `--clean`
+  - ปฏิเสธ ID ที่ไม่มีหรือไม่ใช่ string, มี `/`, เป็น `.` หรือ `..`, เป็นรูปแบบสงวน `__…__`, ไม่ใช่ Unicode ที่ถูกต้อง, ยาวเกิน 1500 bytes หรือซ้ำภายใน collection เดียวกัน (ID เดียวกันข้าม collection ใช้ได้)
+  - เหตุผล: `doc()` รับ path ไม่ใช่ ID ดังนั้น `a/b` จะ error กลางทาง ส่วน `a/b/c` จะเขียนลง subcollection
+- **F101 อ่านไฟล์เป็น UTF-8 แบบ strict:** อ่าน raw bytes แล้ว decode แบบ fatal ก่อน `JSON.parse` เพราะ `readFileSync(path, 'utf-8')` แทน byte ที่เสียด้วย U+FFFD ทำให้ ID ที่เสียผ่านการตรวจของ F91 ส่วน U+FFFD ที่ encode ถูกต้องในไฟล์ยังใช้ได้
+- **F92 ข้อจำกัดของการลบและความเป็น atomic:**
+  - `--clean` ลบเฉพาะเอกสารชั้นบน ไม่ recursive ลง subcollection
+  - แต่ละ batch เป็น atomic แต่ทั้งกระบวนการไม่เป็น ถ้าล้มเหลวกลางทาง batch ที่ commit แล้วจะคงอยู่ และ emulator อาจเหลือข้อมูลบางส่วน script แจ้งข้อนี้เมื่อล้มเหลว
+- **พฤติกรรมอื่นที่เปลี่ยน:** อ่านและตรวจไฟล์ครบก่อนเขียน, หยุดและ exit 1 เมื่อล้มเหลวครั้งแรก, `--clean` แบ่ง batch ละ 500, ปฏิเสธ argument ที่ไม่รู้จัก
+- **Tests:** [seedFirestore.test.ts](../../tests/scripts/seedFirestore.test.ts) รัน script จริงกับ server บน loopback ใต้ preload ที่ปฏิเสธการต่อออกนอกเครื่อง; [seedFirestore.emulator.test.ts](../../tests/emulator/seedFirestore.emulator.test.ts) ตรวจการเขียนจริงบน emulator ใน project ของรอบนั้นเอง ข้อมูลผิดทดสอบด้วยสำเนา script ที่ไม่แก้ไข ([seedCopy.ts](../../tests/scripts/fixtures/seedCopy.ts)) เพราะ script ไม่มี option เปลี่ยนโฟลเดอร์ข้อมูล
+- **ข้อจำกัด:** emulator ไม่รายงานว่าเปิดให้ project ใด (ข้อจำกัดเดิมของ probe) และ guard กันความผิดพลาด ไม่ได้กันคนที่แก้ script เอง
+
 ### มติที่ใช้แทนข้อเสนอเดิม
 
 | หัวข้อเดิม | ข้อกำหนดที่ใช้ |
