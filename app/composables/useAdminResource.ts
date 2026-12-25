@@ -23,6 +23,7 @@
 import { readonly } from 'vue'
 import type { Ref } from 'vue'
 import { collection, getDocs, doc, setDoc, updateDoc, deleteDoc, Timestamp } from 'firebase/firestore'
+import { isHardDeleteClosed } from '../utils/hardDelete'
 
 /**
  * Thrown when a create/update would violate a uniqueness constraint.
@@ -453,9 +454,13 @@ export function useAdminResource<T extends object>(
   }
 
   /**
-   * Delete item by id
+   * Delete item by id. Refused before any request for the collections where
+   * hard delete is closed (users, dashboards, folders — see hardDelete.ts).
    */
   const delete_ = async (id: string | number): Promise<boolean | undefined> => {
+    if (isHardDeleteClosed(resourceName)) {
+      throw new Error(`Hard delete is closed for ${resourceName}`)
+    }
     loading.value = true
     error.value = null
     try {

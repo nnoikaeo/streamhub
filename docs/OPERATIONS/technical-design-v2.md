@@ -317,12 +317,33 @@ Residual risks ที่ Emulator และข้อมูลสังเคร�
   - การทดสอบบน emulator จริงต้องรันเอง CI จึงไม่จับ regression ของการเขียนจริง
   - guard กันความผิดพลาด ไม่ได้กันคนที่แก้ script เอง
 
+### PR-A2 as built
+
+- **สถานะ:** ทำเสร็จแล้ว รอ Independent Review และมติ merge จากเจ้าของ ยังไม่ release ดังนั้น production ยังลบได้ตามเดิมจนกว่าจะ deploy hosting และ rules
+- **ขอบเขต:** ปิด Hard Delete ผ่านแอปและ Firestore client ของ `users`, `dashboards` และ `folders` รวมโฟลเดอร์ว่าง ทุกบทบาท ไม่แตะ server, API, dependency หรือ lockfile
+- **Rules:** `allow delete: if false` ทั้งสาม collection สิทธิ์ read, create และ update คงเดิมทุกช่อง ไม่มี match อื่นหรือ wildcard ที่ให้สิทธิ์ลบซ้ำ
+- **App:**
+  - ถอดปุ่มลบ dialog และโค้ดที่เรียกลบออกจาก `/admin/users`, `/admin/dashboards`, `/admin/folders`, `/admin/explorer` และ `/manage/explorer`
+  - ถอด `deleteDashboard` ออกจาก service ทั้งสามตัว และถอด cascade ของการลบผู้ใช้
+  - การลบทั่วไปใน [useAdminResource.ts](../../app/composables/useAdminResource.ts) ปฏิเสธสาม collection นี้ก่อนส่งคำขอ รายชื่ออยู่ที่ [hardDelete.ts](../../app/utils/hardDelete.ts) ที่เดียว
+  - ทุกหน้าข้างต้นมีข้อความแจ้งว่าการลบปิดชั่วคราว และโฟลเดอร์ว่างจะคงอยู่ไปก่อน
+- **สถานะโฟลเดอร์ (`isActive`):** `/admin/folders` แสดงเป็นป้ายอ่านอย่างเดียว ไม่มีสวิตช์ Inactive คือการเลิกใช้โฟลเดอร์ ไม่ใช่การควบคุมสิทธิ์ และไม่ใช่สิ่งทดแทนการลบ สวิตช์จะกลับมาเมื่อ API และ UI พร้อม, R1 มีผล, ตรวจข้อมูลผ่าน และเจ้าของอนุมัติแยก
+- **สิ่งที่ยังทำงานตามเดิม:** การลบ groups, tags, companies และ regions, cascade ของการลบกลุ่ม, การมอบหมายผู้ดูแลโฟลเดอร์ (ยังเขียนจาก client), การเก็บถาวรและเลิกเก็บถาวร
+- **แท็บเก่าที่เปิดค้าง:** คำสั่งลบถูก rules ปฏิเสธ และ cascade ไม่เริ่ม เพราะโค้ดเดิมรอให้ลบสำเร็จก่อน
+- **Tests:** [hardDelete.rules.test.ts](../../tests/rules/hardDelete.rules.test.ts) บน emulator (ทุก principal, โฟลเดอร์ว่าง, batch และ transaction ต้องถูกปฏิเสธทั้งชุดโดยข้อมูลไม่เปลี่ยน), [hardDeleteClosed.test.ts](../../tests/config/hardDeleteClosed.test.ts) กันเส้นทางลบกลับมาใน source และ [hardDeleteClosed.test.ts](../../tests/composables/hardDeleteClosed.test.ts) ตรวจการปฏิเสธก่อนส่งคำขอ ช่องที่เปลี่ยนใน baseline อยู่ใน [firestore-rules-tests.md](../REFERENCE/firestore-rules-tests.md#r0-baseline)
+- **ข้อจำกัดที่ยังมี:**
+  - Firebase Console และ Admin SDK ไม่อยู่ใต้ client rules จึงยังลบได้ PR นี้ไม่ได้ปิดการลบทุกทาง
+  - client ยังเขียนทับเอกสารแดชบอร์ดและโฟลเดอร์ได้จนถึง R1 รวมถึงเขียนทับด้วยเอกสารว่าง, แก้ `isActive` ของโฟลเดอร์ตรง และบัญชี Admin หรือ Moderator ที่ถูกปิดแล้ว (KR-2)
+  - การเก็บถาวรยังไม่ปิดการเปิดรายงานผ่าน iframe ทุกทาง (PR-1a)
+- **ลำดับ release:** hosting และ functions ก่อน แล้ว rules เป็นอย่างสุดท้าย ตามด้วย `npm run rules:verify` ห้าม rollback rules ไปชุดที่อนุญาตให้ลบ ดู [deployment.md](deployment.md)
+- **อยู่ใน PR ถัดไป:** ย้ายการมอบหมาย Moderator ไป server, API ปิดและเปิดโฟลเดอร์, Moderator archive พร้อม audit, Unarchive เฉพาะ Admin ที่ active
+
 ### มติที่ใช้แทนข้อเสนอเดิม
 
 | หัวข้อเดิม | ข้อกำหนดที่ใช้ |
 |---|---|
 | §4.1–4.4, §7.2, §8 | ยึดลำดับ §7.2 และ A3–A6 ตรวจ freeze กับ run ID ใน transaction ป้องกัน migration ซ้อน และตรวจข้อมูลเดิมราย ID ก่อนปลด freeze ต้องซ้อมและรออนุมัติก่อนดำเนินการจริง |
-| §4.5–4.8, §5 | ช่วงแรกใช้ Archive เป็นหลัก เฉพาะ Admin จัดการ grants ส่วน Moderator archive ได้ในขอบเขตพร้อม audit แต่ยังแก้ restrictions, inheritance หรือย้าย folder ไม่ได้ ย้ายการมอบหมาย Moderator ไป Server และแยก PR ปิด User Delete ชั่วคราวทั้ง UI และ Rules ก่อน R1 |
+| §4.5–4.8, §5 | ช่วงแรกใช้ Archive เป็นหลัก เฉพาะ Admin จัดการ grants ส่วน Moderator archive ได้ในขอบเขตพร้อม audit แต่ยังแก้ restrictions, inheritance หรือย้าย folder ไม่ได้ ย้ายการมอบหมาย Moderator ไป Server และแยก PR ปิด Hard Delete ของ users, dashboards และ folders (รวมโฟลเดอร์ว่าง) ชั่วคราวทั้ง UI และ Rules ก่อน R1 (มติ 24 ธ.ค. 2569 ขยายจากเดิมที่ปิดเฉพาะ User Delete) แทนข้อความ "users delete ยังเป็น client" ใน §4.8, §5 และ V7 |
 | §4.9 | ใช้ A9 สำหรับ session และ token ที่ออกแล้ว รายการ route ที่ตรวจ revocation จะเสนอใน PR-1b |
 | §7, §9–12 | เลือก Full Scope ประเมินกำหนดการใหม่หลัง 5 PR แรก วันที่ในต้นฉบับเป็นเพียงข้อเสนอ Pilot ผู้ใช้จริงข้ามบริษัทต้องรอ B และ R2 |
 

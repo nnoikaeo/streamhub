@@ -5,7 +5,7 @@
  * Handles complex permission structures and dashboard-specific operations
  *
  * Usage:
- * const { items: dashboards, loading, fetch, create, update, delete, getDashboardsByFolder, toggleArchive } = useAdminDashboards()
+ * const { items: dashboards, loading, fetch, create, update, getDashboardsByFolder, toggleArchive } = useAdminDashboards()
  */
 
 import { useAdminResource } from './useAdminResource'
@@ -58,7 +58,6 @@ export function useAdminDashboards() {
     fetchDashboards: resource.fetch,
     createDashboard: resource.create,
     updateDashboard: resource.update,
-    deleteDashboard: resource.delete,
     getDashboardsByFolder,
     toggleArchive,
 

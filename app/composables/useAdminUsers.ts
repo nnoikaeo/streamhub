@@ -4,7 +4,7 @@
  * Wrapper around the generic useAdminResource composable for managing users
  *
  * Usage:
- * const { items: users, loading, fetch, create, update, delete } = useAdminUsers()
+ * const { items: users, loading, fetch, create, update, setUserActive } = useAdminUsers()
  */
 
 import { useAdminResource } from './useAdminResource'
@@ -62,7 +62,6 @@ export function useAdminUsers(options?: { skipCompanyFilter?: boolean }) {
     fetchUsers: resource.fetch,
     createUser: resource.create,
     updateUser: resource.update,
-    deleteUser: resource.delete,
     setUserActive,
   }
 }

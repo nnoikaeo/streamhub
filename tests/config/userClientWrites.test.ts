@@ -1,7 +1,7 @@
 /**
  * The production client's writes to `users/{uid}`, against what
  * firestore.rules now allows (userRules.test.ts): no create, update only with
- * `isActive` untouched, delete by an active admin.
+ * `isActive` untouched, no delete.
  *
  * The writes all go through useAdminResource (`updateDoc` with the given
  * fields plus `updatedAt` — a partial update, never the whole document). This

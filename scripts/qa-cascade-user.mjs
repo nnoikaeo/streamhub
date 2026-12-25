@@ -1,6 +1,10 @@
 /**
  * QA fixture for the user delete-cascade case (TC 3.2.11).
  *
+ * PAUSED since PR-A2: deleting a user through the app is closed, so there is
+ * nothing to test with `seed`. Kept for when a delete comes back; `restore`
+ * still cleans up an earlier seed.
+ *
  * The case needs an account that is referenced from both sides of the cascade —
  * named in a `group.members[]` and in a `folder.assignedModerators[]` — and then
  * deleted through /admin/users, so the confirm dialog can be read ("ถูกอ้างอิงอยู่

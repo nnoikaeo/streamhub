@@ -34,7 +34,7 @@
 - `ExplorerContentsPanel` — แสดง subfolders + dashboards ของ folder ที่เลือก
 - `FolderForm` — Modal สำหรับ create/edit folder (existing)
 - `DashboardForm` — Modal สำหรับ create/edit dashboard (existing)
-- `ConfirmDialog` — Confirmation สำหรับ delete (existing)
+- `HardDeleteNotice` — บอกว่าการลบปิดชั่วคราว (PR-A2)
 
 ---
 
@@ -50,12 +50,12 @@
 │  │  📂 Sales               │  [➕ New Folder] [➕ New Dashboard]│ │
 │  │  ├─ 📂 Regional         │  ─────────────────────────────── │ │
 │  │  │  └─ 📂 East  ← HERE  │  ชื่อ              ประเภท  Actions│ │
-│  │  ├─ 📂 Reports          │  📂 Budget Reports  Folder  ✏️ 🗑️ │ │
-│  │  └─ 📂 Analytics        │  📂 Q1 Summary      Folder  ✏️ 🗑️ │ │
+│  │  ├─ 📂 Reports          │  📂 Budget Reports  Folder  ✏️    │ │
+│  │  └─ 📂 Analytics        │  📂 Q1 Summary      Folder  ✏️    │ │
 │  │                         │  ───────────────────────────── │ │ │
-│  │  📂 Finance             │  📊 Sales East Perf  Dashboard ✏️ 🗑️│ │
-│  │  📂 Operations          │  📊 Regional Map     Dashboard ✏️ 🗑️│ │
-│  │                         │  📊 East Quarterly   Dashboard ✏️ 🗑️│ │
+│  │  📂 Finance             │  📊 Sales East Perf  Dashboard ✏️   │ │
+│  │  📂 Operations          │  📊 Regional Map     Dashboard ✏️   │ │
+│  │                         │  📊 East Quarterly   Dashboard ✏️   │ │
 │  └─────────────────────────┴───────────────────────────────────┘ │
 │                                                                  │
 └──────────────────────────────────────────────────────────────────┘
@@ -95,11 +95,11 @@
 ```text
 ชื่อ                    ประเภท      สถานะ       Actions
 ────────────────────────────────────────────────────────────
-📂 Budget Reports       Folder      Active      [✏️] [🗑️]
-📂 Q1 Summary           Folder      Active      [✏️] [🗑️]
+📂 Budget Reports       Folder      Active      [✏️]
+📂 Q1 Summary           Folder      Active      [✏️]
 ────────────────────────────────────────────────────────────
-📊 Sales East Perf      Dashboard   Active      [✏️] [🗑️]
-📊 Regional Sales Map   Dashboard   Archived    [✏️] [🗑️]
+📊 Sales East Perf      Dashboard   Active      [✏️]
+📊 Regional Sales Map   Dashboard   Archived    [✏️]
 ```
 
 ### Interactions
@@ -109,12 +109,12 @@
 | Single click | Select (highlight) | Select (highlight) |
 | Double click | Navigate เข้า folder | เปิด dashboard view |
 | ✏️ Edit | เปิด FolderForm modal | เปิด DashboardForm modal |
-| 🗑️ Delete | ว่าง → ConfirmDialog → delete / มีเนื้อหา → block dialog | ConfirmDialog → delete |
+| Delete | ไม่มีปุ่ม (ปิดชั่วคราว) | ไม่มีปุ่ม — เก็บถาวรจากหน้าแดชบอร์ดแทน |
 
 > **หมายเหตุ:** Right-click context menu — ยังไม่ implement ในรุ่นนี้
-> ใช้ hover action buttons (✏️ 🗑️) แทน
+> ใช้ hover action buttons แทน
 
-> **Delete guard (BUG-008):** ลบโฟลเดอร์ได้เฉพาะตอนว่างเท่านั้น ถ้ายังมี subfolder หรือ dashboard ข้างใน จะโชว์ block dialog ("ไม่สามารถลบได้" + OK) แทนการลบ — กัน orphan (`folderId`/`parentId` ค้าง) ใช้ทั้ง admin + moderator explorer
+> **ปิดการลบชั่วคราว (PR-A2):** ลบโฟลเดอร์และแดชบอร์ดไม่ได้ทุกบทบาท รวมถึงโฟลเดอร์ว่าง ซึ่งจะคงอยู่ไปก่อน ใต้ toolbar มีข้อความแจ้ง ใช้ทั้ง admin และ moderator explorer ([รายละเอียด](../../GUIDES/roles-and-permissions.md#hard-delete-is-closed)) · guard เดิมที่กันการลบโฟลเดอร์ที่มีเนื้อหา (BUG-008) ถูกถอดไปพร้อมปุ่มลบ
 
 ### Empty State
 

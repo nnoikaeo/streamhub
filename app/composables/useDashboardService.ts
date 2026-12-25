@@ -234,11 +234,6 @@ export interface IDashboardService {
   updateDashboard(dashboard: Dashboard): Promise<Dashboard>
 
   /**
-   * Delete dashboard
-   */
-  deleteDashboard(dashboardId: string): Promise<void>
-
-  /**
    * Archive dashboard (hide from view)
    */
   archiveDashboard(dashboardId: string): Promise<Dashboard>
@@ -345,11 +340,6 @@ export const useDashboardService = (): IDashboardService => {
         async updateDashboard(dashboard: Dashboard) {
           const service = await this.initFirestoreService()
           return service.updateDashboard(dashboard)
-        }
-
-        async deleteDashboard(dashboardId: string) {
-          const service = await this.initFirestoreService()
-          return service.deleteDashboard(dashboardId)
         }
 
         async getDashboardPermissions(dashboardId: string) {
@@ -501,11 +491,6 @@ export const useDashboardService = (): IDashboardService => {
         async updateDashboard(dashboard: Dashboard) {
           const service = await this.initJsonService()
           return service.updateDashboard(dashboard)
-        }
-
-        async deleteDashboard(dashboardId: string) {
-          const service = await this.initJsonService()
-          return service.deleteDashboard(dashboardId)
         }
 
         async getDashboardPermissions(dashboardId: string) {

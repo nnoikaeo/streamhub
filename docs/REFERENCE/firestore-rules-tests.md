@@ -60,10 +60,18 @@ If those settings change, these tests stay green.
 
 ## R0 baseline
 
+> **Changed by PR-A2:** `delete` on `users`, `dashboards` and `folders` is now denied to every principal. Before,
+> it was allowed to `admin` on all three, to `admin_disabled` on dashboards and folders, to `mod_in` on both, and to
+> `mod_disabled` on dashboards. Those 8 cells flipped to deny and lost their KR-2, CH-1 and CH-2 tags. The scenario
+> "`mod_out` creates a sub-folder in somebody else's folder and then deletes it" now ends in a refusal. No other
+> expectation moved: read, create and update are exactly R0.
+
 [r0Matrix.rules.test.ts](../../tests/rules/r0Matrix.rules.test.ts) runs every collection × `get`,
 `list`, `create`, `update` and `delete` × every principal against the rules **as they are today**.
 [r0Scenarios.rules.test.ts](../../tests/rules/r0Scenarios.rules.test.ts) adds the paths that need a
-particular payload. The expected values live in [matrix.ts](../../tests/rules/matrix.ts).
+particular payload. [hardDelete.rules.test.ts](../../tests/rules/hardDelete.rules.test.ts) covers the closed deletes:
+every principal against every user, folder and dashboard, empty folders, and batches and transactions, which must be
+refused whole with nothing changed. The expected values live in [matrix.ts](../../tests/rules/matrix.ts).
 
 **A passing baseline is not an endorsement.** Each cell that is wider than it should be carries a
 known-risk code in its test name, and each cell that P0-1 plans to change for another reason carries a
@@ -81,8 +89,8 @@ change code. The R1 pull request flips those expectations, so its diff shows exa
 
 | Code | Planned change |
 | --- | --- |
-| CH-1 | Client writes to `dashboards` and `folders` move to server routes. R1 denies them for everyone |
-| CH-2 | `users` delete from the client: #540, or a temporary closure while #540 is open |
+| CH-1 | Client creates and updates of `dashboards` and `folders` move to server routes. R1 denies them for everyone. Until then an overwrite with an empty document still passes, and so does a delete plus re-create in one batch, which the rules judge as an overwrite |
+| CH-2 | Done by PR-A2: `users` delete from the client is closed. #540 itself is still open. The code is not reused |
 | CH-3 | Reading an invitation by one's own email. No client uses it, because the accept page calls the API |
 
 The roadmap tracks the P0-1 work these codes feed into:
@@ -103,5 +111,9 @@ The second, made-up company was added afterwards to pin KR-5 directly. This time
 was changed locally from `isAdminOrMod()` to `isAdmin()`. Exactly 9 tests failed: the 6 moderator
 `get`/`list` matrix cells and the 3 cross-company moderator scenarios. The file was then restored.
 
-Counts: 502 emulator cases (450 matrix cells and 52 scenarios) in `npm run test:rules`, plus 32 guard
-unit tests in `npm test`.
+For PR-A2 (2026-12-26) the `dashboards` delete rule was reopened locally as `if isAdmin()`. Exactly 5 tests failed: the
+two admin matrix cells, the two admin runs over every document, and the batch that mixes a tag delete with a dashboard
+delete. The file was then restored.
+
+Counts: 524 emulator cases (450 matrix cells, 52 scenarios and 22 hard-delete cases) in `npm run test:rules`, plus 32
+guard unit tests in `npm test`.

@@ -126,6 +126,10 @@ firebase deploy --only firestore:rules --project streamhub-1c27a
 
 ถ้า deploy rules ก่อน หน้าเวอร์ชันเดิมจะเขียนไม่ผ่านจนกว่า build ใหม่จะขึ้น ส่วนแท็บที่เปิดค้างไว้ตั้งแต่ก่อน deploy ยังรันโค้ดเดิมอยู่ ถ้าหน้านั้นกดแล้วได้ `permission-denied` ให้ reload (แถบเวอร์ชันใหม่ไม่บังคับ reload) — ตัวอย่างล่าสุดคือ `users.isActive` (TC 3.2.19)
 
+**ปิด Hard Delete (PR-A2, TC 3.2.20)** ใช้ลำดับเดียวกัน แท็บเก่าที่ยังมีปุ่มลบจะได้ `permission-denied` ข้อมูลไม่เปลี่ยน และการล้าง reference ของผู้ใช้จะไม่เริ่ม เพราะโค้ดเดิมลบก่อนแล้วจึงล้าง
+
+ถ้าต้องถอย **ห้าม deploy rules ชุดเก่าที่อนุญาตให้ลบกลับขึ้นไป** ให้ออก rules ฉบับแก้ไขแทน ส่วน hosting ย้อนได้ เพราะ rules ยังปฏิเสธการลบอยู่
+
 ### Workflow แดงโดยไม่มี step ไหนรันเลย — ปัญหาฝั่ง GitHub ไม่ใช่โค้ด
 
 อาการ: run เป็น **`startup_failure`** หรือ job ถูก **cancelled** โดยที่ **step count = 0** และ

@@ -6,7 +6,7 @@ import DashboardForm from '~/components/admin/forms/DashboardForm.vue'
  *
  * Features:
  * - Display all dashboards in DataTable
- * - CRUD operations
+ * - Create, read and update. Hard delete is closed (see app/utils/hardDelete.ts)
  * - Filter by folder, owner, archived status
  * - Search by name
  * - Protected by admin middleware
@@ -30,7 +30,7 @@ definePageMeta({
 })
 
 const { breadcrumbs } = useAdminBreadcrumbs()
-const { dashboards, loading, fetchDashboards, createDashboard, updateDashboard, deleteDashboard } = useAdminDashboards()
+const { dashboards, loading, fetchDashboards, createDashboard, updateDashboard } = useAdminDashboards()
 const { folders, fetchFolders, buildFolderTree } = useAdminFolders()
 const { users, fetchUsers } = useAdminUsers()
 const { tags, fetchTags } = useAdminTags()
@@ -38,21 +38,16 @@ const { tags, fetchTags } = useAdminTags()
 // CRUD page state (modal, dialog, handlers)
 const {
   showFormModal: showDashboardModal,
-  showConfirmDialog,
   selectedItem: selectedDashboard,
-  itemToDelete: dashboardToDelete,
   handleAdd: handleAddDashboard,
   handleEdit: handleEditDashboard,
-  handleDelete: handleDeleteDashboard,
   handleSave: handleSaveDashboard,
-  confirmDelete: confirmDeleteDashboard,
   formRef: dashboardFormRef,
 } = useAdminCrudPage<Dashboard>({
   idKey: 'id',
   displayKey: 'name',
   createFn: createDashboard,
   updateFn: updateDashboard,
-  deleteFn: deleteDashboard,
   resourceLabel: 'แดชบอร์ด',
 })
 
@@ -131,12 +126,6 @@ const actions = [
     onClick: handleEditDashboard,
     variant: 'primary' as const,
   },
-  {
-    label: 'ลบ',
-    icon: '🗑️',
-    onClick: handleDeleteDashboard,
-    variant: 'danger' as const,
-  },
 ]
 
 onMounted(async () => {
@@ -164,6 +153,8 @@ const folderTree = computed(() => buildFolderTree(folders.value))
             ➕ เพิ่มแดชบอร์ดใหม่
           </button>
         </div>
+
+        <HardDeleteNotice resource="dashboards" class="delete-notice" />
 
         <!-- Filters -->
         <div class="filters-section">
@@ -231,16 +222,6 @@ const folderTree = computed(() => buildFolderTree(folders.value))
             @submit="handleSaveDashboard"
           />
         </FormModal>
-
-        <!-- Delete Confirmation Dialog -->
-        <ConfirmDialog
-          :is-open="showConfirmDialog"
-          title="ลบแดชบอร์ด"
-          :message="`คุณแน่ใจว่าต้องการลบแดชบอร์ด '${dashboardToDelete?.name}' หรือไม่?`"
-          :loading="loading"
-          @confirm="confirmDeleteDashboard"
-          @cancel="showConfirmDialog = false"
-        />
     </div>
   </PageLayout>
 </template>
@@ -261,6 +242,10 @@ const folderTree = computed(() => buildFolderTree(folders.value))
   align-items: center;
   margin-bottom: var(--spacing-xl, 2rem);
   gap: var(--spacing-md, 1rem);
+}
+
+.delete-notice {
+  margin-bottom: var(--spacing-lg, 1.25rem);
 }
 
 .filters-section {

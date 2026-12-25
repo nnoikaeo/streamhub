@@ -28,17 +28,20 @@ export interface FeaturePermissions {
  * - admin: Full system access (manage users, system settings)
  * - moderator: Can manage dashboards and folders
  * - user: View-only access
+ *
+ * canDeleteDashboard / canDeleteFolder are false for every role: hard delete is
+ * closed (app/utils/hardDelete.ts, firestore.rules).
  */
 const ROLE_PERMISSIONS: Record<string, Partial<FeaturePermissions>> = {
   admin: {
     canViewDashboards: true,
     canCreateDashboard: true,
     canEditDashboard: true,
-    canDeleteDashboard: true,
+    canDeleteDashboard: false,
     canShareDashboard: true,
     canCreateFolder: true,
     canEditFolder: true,
-    canDeleteFolder: true,
+    canDeleteFolder: false,
     canAccessAdmin: true,
     canManageUsers: true,
     canManageTags: true,
@@ -48,7 +51,7 @@ const ROLE_PERMISSIONS: Record<string, Partial<FeaturePermissions>> = {
     canViewDashboards: true,
     canCreateDashboard: true,
     canEditDashboard: true,
-    canDeleteDashboard: true,
+    canDeleteDashboard: false,
     canShareDashboard: true,
     canCreateFolder: true,
     canEditFolder: true,

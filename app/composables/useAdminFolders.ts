@@ -5,7 +5,7 @@
  * Handles hierarchical folder structure with extension methods
  *
  * Usage:
- * const { folders, loading, fetchFolders, createFolder, updateFolder, deleteFolder, getChildFolders, getFolderPath, buildFolderTree } = useAdminFolders()
+ * const { folders, loading, fetchFolders, createFolder, updateFolder, getChildFolders, getFolderPath, buildFolderTree } = useAdminFolders()
  */
 
 import { useAdminResource } from './useAdminResource'
@@ -130,7 +130,6 @@ export function useAdminFolders() {
     fetchFolders: resource.fetch,
     createFolder: resource.create,
     updateFolder: resource.update,
-    deleteFolder: resource.delete,
     getChildFolders,
     getFolderPath,
     buildFolderTree,

@@ -8,7 +8,8 @@
  * Features:
  * - Toolbar: New Folder / New Dashboard buttons
  * - Folders listed first, then dashboards (Windows Explorer convention)
- * - Hover-reveal action buttons (edit, delete) per row
+ * - Hover-reveal action buttons (permissions, moderators, edit) per row.
+ *   No delete: hard delete is closed (see app/utils/hardDelete.ts)
  * - Optional moderator column with manage button (admin only)
  * - Double-click: navigate into folder / open dashboard
  * - Empty state with quick-create actions
@@ -43,8 +44,6 @@ const emit = defineEmits<{
   'new-dashboard': []
   'edit-folder': [folder: Folder]
   'edit-dashboard': [dashboard: Dashboard]
-  'delete-folder': [folder: Folder]
-  'delete-dashboard': [dashboard: Dashboard]
   'navigate-folder': [folder: Folder]
   'open-dashboard': [dashboard: Dashboard]
   'manage-moderators': [folder: Folder]
@@ -102,6 +101,8 @@ const getDashboardTags = (dashboard: Dashboard): Tag[] => {
         {{ dashboards.length }} แดชบอร์ด
       </span>
     </div>
+
+    <HardDeleteNotice resource="explorer" class="delete-notice" />
 
     <!-- Loading -->
     <div v-if="loading" class="contents-state">
@@ -202,11 +203,6 @@ const getDashboardTags = (dashboard: Dashboard): Tag[] => {
             title="แก้ไข"
             @click.stop="emit('edit-folder', folder)"
           >✏️</button>
-          <button
-            class="action-btn action-btn--danger"
-            title="ลบ"
-            @click.stop="emit('delete-folder', folder)"
-          >🗑️</button>
         </span>
       </div>
 
@@ -260,11 +256,6 @@ const getDashboardTags = (dashboard: Dashboard): Tag[] => {
             title="แก้ไข"
             @click.stop="emit('edit-dashboard', dashboard)"
           >✏️</button>
-          <button
-            class="action-btn action-btn--danger"
-            title="ลบ"
-            @click.stop="emit('delete-dashboard', dashboard)"
-          >🗑️</button>
         </span>
       </div>
     </div>
@@ -305,6 +296,12 @@ const getDashboardTags = (dashboard: Dashboard): Tag[] => {
   font-size: 0.8rem;
   color: var(--color-text-secondary, #6b7280);
   white-space: nowrap;
+}
+
+.delete-notice {
+  padding: var(--spacing-xs, 0.25rem) var(--spacing-md, 1rem);
+  border-bottom: 1px solid var(--color-border-light, #e5e7eb);
+  flex-shrink: 0;
 }
 
 /* ── Empty / Loading State ── */
@@ -563,10 +560,6 @@ const getDashboardTags = (dashboard: Dashboard): Tag[] => {
 
 .action-btn:hover {
   background: var(--color-bg-secondary, #e5e7eb);
-}
-
-.action-btn--danger:hover {
-  background: #fee2e2;
 }
 
 /* ── Divider between folders and dashboards ── */

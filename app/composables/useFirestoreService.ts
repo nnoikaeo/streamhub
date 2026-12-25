@@ -17,7 +17,6 @@ import {
   getDocs,
   setDoc,
   updateDoc,
-  deleteDoc,
   query,
   where,
   orderBy,
@@ -631,11 +630,6 @@ export class FirestoreService implements IDashboardService {
       updatedAt: Timestamp.now(),
     })
     return { ...dashboard, updatedAt: new Date() }
-  }
-
-  async deleteDashboard(dashboardId: string): Promise<void> {
-    this.log('deleteDashboard:', dashboardId)
-    await deleteDoc(doc(this.db, 'dashboards', dashboardId))
   }
 
   async archiveDashboard(dashboardId: string): Promise<Dashboard> {

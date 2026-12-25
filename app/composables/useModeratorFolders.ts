@@ -7,7 +7,7 @@
  *
  * Usage:
  * const { assignedFolders, assignedFolderTree, manageableFolders, fetchFolders,
- *         createFolder, updateFolder, deleteFolder, canDeleteManagedFolder,
+ *         createFolder, updateFolder,
  *         getDashboardCount, canManageFolder, loading } = useModeratorFolders()
  */
 
@@ -127,38 +127,6 @@ export function useModeratorFolders() {
   }
 
   /**
-   * Check if moderator can delete a folder.
-   * Must be: manageable + created by this moderator + not a directly assigned folder
-   */
-  const canDeleteManagedFolder = (folderId: string): boolean => {
-    const uid = authStore.user?.uid
-    if (!uid) return false
-    if (!canManageFolder(folderId)) return false
-
-    const folder = folders.value.find(f => f.id === folderId)
-    if (!folder) return false
-
-    // Must be created by this moderator
-    if (folder.createdBy !== uid) return false
-
-    // Must not be a directly assigned folder (must be a subfolder)
-    const isDirectlyAssigned = assignedFolders.value.some(f => f.id === folderId)
-    if (isDirectlyAssigned) return false
-
-    return true
-  }
-
-  /**
-   * Delete a folder — only subfolders created by this moderator
-   */
-  const deleteFolder = async (id: string): Promise<boolean | undefined> => {
-    if (!canDeleteManagedFolder(id)) {
-      throw new Error('No permission to delete this folder')
-    }
-    return adminFolders.deleteFolder(id)
-  }
-
-  /**
    * Full folder tree (all folders) — for explorer page to show full structure
    * with non-manageable folders rendered as disabled
    */
@@ -176,8 +144,6 @@ export function useModeratorFolders() {
     buildFolderTree,
     createFolder,
     updateFolder,
-    deleteFolder,
-    canDeleteManagedFolder,
     getDashboardCount,
     canManageFolder,
     loading

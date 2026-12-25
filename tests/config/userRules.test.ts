@@ -71,8 +71,8 @@ describe('firestore.rules — users', () => {
     expect(named).toEqual(['isActive'])
   })
 
-  it('delete: an active admin only (moving delete server-side is a separate task)', () => {
-    expect(users.delete).toBe('if isActiveAdmin()')
+  it('delete: no client, any role (PR-A2 — hardDeleteClosed.test.ts covers dashboards and folders too)', () => {
+    expect(users.delete).toBe('if false')
   })
 
   it('no users operation falls back to isAdmin(), which ignores isActive', () => {

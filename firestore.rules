@@ -63,14 +63,14 @@ service cloud.firestore {
     //   through PUT /api/users/:uid/active, which writes the change and its audit
     //   in one transaction; a direct write here would skip the audit. The edit
     //   form and group sync write other fields and keep working.
-    // delete: an active admin (/admin/users still deletes from the client —
-    //   moving it server-side, with an audit, is a separate task).
+    // delete: no client, any role. Closed for now; a client delete left no audit
+    //   and could stop half-way through its reference cleanup. Deactivate instead.
     match /users/{uid} {
       allow read: if isSignedIn() && (request.auth.uid == uid || isAdminOrMod());
       allow create: if false;
       allow update: if isActiveAdmin() &&
         !request.resource.data.diff(resource.data).affectedKeys().hasAny(['isActive']);
-      allow delete: if isActiveAdmin();
+      allow delete: if false;
     }
 
     // ── folders ───────────────────────────────────────────────────────────────
@@ -78,29 +78,27 @@ service cloud.firestore {
     // Admins write any folder.
     // Moderators can create sub-folders (parentId != null) — app enforces manageable-tree check.
     // Moderators update: directly assigned folders OR folders whose parent/grandparent is assigned.
-    // Moderators delete: only sub-folders they created (not directly-assigned root folders).
+    // delete: no client, any role — empty folders included. Closed for now.
     match /folders/{folderId} {
       allow read: if isSignedIn();
       allow create: if isAdmin() ||
         (isModerator() && request.resource.data.parentId != null);
       allow update: if isAdmin() ||
         (isModerator() && isManagedFolder(folderId));
-      allow delete: if isAdmin() ||
-        (isModerator() && resource.data.createdBy == request.auth.uid &&
-          resource.data.parentId != null);
+      allow delete: if false;
     }
 
     // ── dashboards ────────────────────────────────────────────────────────────
     // All authenticated users read (client-side filters by access.direct / company).
     // Admins write any dashboard.
-    // Moderators create/update/delete dashboards in their managed folder tree.
+    // Moderators update dashboards in their managed folder tree (create: any folder).
+    // delete: no client, any role — archive instead. Closed for now.
     match /dashboards/{dashboardId} {
       allow read: if isSignedIn();
       allow create: if isAdminOrMod();
       allow update: if isAdmin() ||
         (isModerator() && isManagedFolder(resource.data.folderId));
-      allow delete: if isAdmin() ||
-        (isModerator() && isManagedFolder(resource.data.folderId));
+      allow delete: if false;
     }
 
     // ── companies ─────────────────────────────────────────────────────────────

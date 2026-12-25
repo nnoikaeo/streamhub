@@ -5,6 +5,8 @@
 
 ---
 
+> ⏸ **Hard delete is closed (PR-A2).** The flows below still draw delete buttons for users, dashboards and folders. The app has none for now: deactivate a user, archive a dashboard, leave an empty folder. See [roles-and-permissions.md](../GUIDES/roles-and-permissions.md#hard-delete-is-closed).
+
 ## 📋 Table of Contents
 
 1. [Overview](#overview)

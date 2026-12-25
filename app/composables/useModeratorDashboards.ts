@@ -5,7 +5,7 @@
  * All CRUD operations enforce folder-level permission before delegating to useAdminDashboards.
  *
  * Usage:
- * const { manageableDashboards, getDashboardsByFolder, fetchDashboards, createDashboard, updateDashboard, deleteDashboard, loading } = useModeratorDashboards()
+ * const { manageableDashboards, getDashboardsByFolder, fetchDashboards, createDashboard, updateDashboard, loading } = useModeratorDashboards()
  */
 
 import { computed } from 'vue'
@@ -53,24 +53,12 @@ export function useModeratorDashboards() {
     return adminDashboards.updateDashboard(id, data)
   }
 
-  /**
-   * Delete a dashboard — only allowed if its folder is manageable
-   */
-  const deleteDashboard = async (id: string): Promise<boolean | undefined> => {
-    const dashboard = dashboards.value.find(d => d.id === id)
-    if (!dashboard || !canManageFolder(dashboard.folderId)) {
-      throw new Error('No permission to delete this dashboard')
-    }
-    return adminDashboards.deleteDashboard(id)
-  }
-
   return {
     manageableDashboards,
     getDashboardsByFolder,
     fetchDashboards,
     createDashboard,
     updateDashboard,
-    deleteDashboard,
     loading
   }
 }

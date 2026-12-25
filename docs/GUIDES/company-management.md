@@ -146,7 +146,7 @@ Admins are responsible for **company-level management**:
 - Create folders (access controlled via `assignedModerators`, not company field)
 - Assign folders to moderators
 - Manage folder permissions
-- Delete folders when needed
+- Folders cannot be deleted for now, empty ones included ([why](roles-and-permissions.md#hard-delete-is-closed))
 
 ### 3. **Manage Users**
 

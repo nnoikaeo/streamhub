@@ -3,20 +3,18 @@
  *
  * Deleting a group used to leave its id in every member's `groups[]` — the
  * admin users table then rendered a badge for a group that no longer existed.
- * Deleting a user left them in `group.members[]` and in the folders they
- * moderated. These planners decide what else has to change, and the confirm
- * dialog counts come from the same call that performs the cleanup.
+ * The planner decides what else has to change, and the confirm dialog count
+ * comes from the same call that performs the cleanup.
+ *
+ * The user-delete half is gone with the user delete itself (PR-A2).
  */
 
 import { describe, it, expect, vi } from 'vitest'
 import {
   planGroupDeleteCascade,
-  planUserDeleteCascade,
   applyGroupDeleteCascade,
-  applyUserDeleteCascade,
 } from '../../app/utils/cascadeDelete'
-import type { Folder, User } from '../../app/types/dashboard'
-import type { AdminGroup } from '../../app/types/admin'
+import type { User } from '../../app/types/dashboard'
 
 const user = (uid: string, groups: string[] = []): User => ({
   uid,
@@ -29,12 +27,6 @@ const user = (uid: string, groups: string[] = []): User => ({
   createdAt: new Date(),
   updatedAt: new Date(),
 })
-
-const group = (id: string, members: string[] = []): AdminGroup =>
-  ({ id, name: id, members, isActive: true }) as AdminGroup
-
-const folder = (id: string, assignedModerators: string[] = []): Folder =>
-  ({ id, name: id, assignedModerators }) as Folder
 
 describe('planGroupDeleteCascade', () => {
   it('names every user carrying the group', () => {
@@ -55,34 +47,6 @@ describe('planGroupDeleteCascade', () => {
   it('tolerates a user document with no groups field', () => {
     const legacy = { ...user('u1'), groups: undefined } as unknown as User
     expect(planGroupDeleteCascade('sales', [legacy]).userIds).toEqual([])
-  })
-})
-
-describe('planUserDeleteCascade', () => {
-  it('names both the groups and the folders holding the uid', () => {
-    const groups = [group('sales', ['u1', 'u2']), group('ops', ['u2'])]
-    const folders = [folder('f1', ['u1']), folder('f2', ['u2']), folder('f3', ['u1', 'u2'])]
-
-    expect(planUserDeleteCascade('u1', groups, folders)).toEqual({
-      groupIds: ['sales'],
-      folderIds: ['f1', 'f3'],
-    })
-  })
-
-  it('returns empty lists for a user nothing references', () => {
-    expect(planUserDeleteCascade('ghost', [group('sales', ['u1'])], [folder('f1', ['u1'])])).toEqual({
-      groupIds: [],
-      folderIds: [],
-    })
-  })
-
-  it('tolerates missing members / assignedModerators fields', () => {
-    const bareGroup = { id: 'sales', name: 'sales' } as AdminGroup
-    const bareFolder = { id: 'f1', name: 'f1' } as Folder
-    expect(planUserDeleteCascade('u1', [bareGroup], [bareFolder])).toEqual({
-      groupIds: [],
-      folderIds: [],
-    })
   })
 })
 
@@ -117,45 +81,5 @@ describe('applyGroupDeleteCascade', () => {
 
     expect(writes).toBe(0)
     expect(updateUser).not.toHaveBeenCalled()
-  })
-})
-
-describe('applyUserDeleteCascade', () => {
-  it('strips the uid from groups and folders, leaving other members intact', async () => {
-    const groups = [group('sales', ['u1', 'u2'])]
-    const folders = [folder('f1', ['u1', 'u9'])]
-    const updateGroup = vi.fn().mockResolvedValue(undefined)
-    const updateFolder = vi.fn().mockResolvedValue(undefined)
-
-    const writes = await applyUserDeleteCascade(
-      'u1',
-      planUserDeleteCascade('u1', groups, folders),
-      groups,
-      folders,
-      updateGroup,
-      updateFolder
-    )
-
-    expect(writes).toBe(2)
-    expect(updateGroup).toHaveBeenCalledWith('sales', { members: ['u2'] })
-    expect(updateFolder).toHaveBeenCalledWith('f1', { assignedModerators: ['u9'] })
-  })
-
-  it('does nothing when the user is referenced nowhere', async () => {
-    const updateGroup = vi.fn()
-    const updateFolder = vi.fn()
-
-    const writes = await applyUserDeleteCascade(
-      'ghost',
-      { groupIds: [], folderIds: [] },
-      [],
-      [],
-      updateGroup,
-      updateFolder
-    )
-
-    expect(writes).toBe(0)
-    expect(updateGroup).not.toHaveBeenCalled()
-    expect(updateFolder).not.toHaveBeenCalled()
   })
 })

@@ -5,8 +5,8 @@ import PageLayout from '~/components/compositions/PageLayout.vue'
  *
  * Features:
  * - Display all folders in DataTable
- * - CRUD operations (Create, Read, Update, Delete)
- * - Toggle active status inline via DataTable toggle switch
+ * - Create, read and update. Hard delete is closed (see app/utils/hardDelete.ts)
+ * - Active status is read-only: inactive does not control access, so there is no switch
  * - Search by name
  * - Protected by admin middleware
  *
@@ -16,25 +16,21 @@ import PageLayout from '~/components/compositions/PageLayout.vue'
  * WORKFLOW:
  * 1. Page loads → auth & admin middleware checks
  * 2. onMounted → fetchFolders() loads all folders from useAdminFolders composable
- * 3. DataTable renders folders with columns (name+description, parentName, isActive toggle)
+ * 3. DataTable renders folders with columns (name+description, parentName, isActive badge)
  * 4. User actions:
  *    - Click "เพิ่มโฟลเดอร์ใหม่" → handleAddFolder → showFolderModal
  *    - Click "แก้ไข" → handleEditFolder → showFolderModal with selectedFolder
- *    - Click "ลบ" → handleDeleteFolder → showConfirmDialog with folderToDelete
- *    - Toggle status → handleToggleActive → updateFolder API call
  * 5. FormModal with FolderForm → folderFormRef.submit() → validates → handleSaveFolder
- * 6. ConfirmDialog (delete) → confirmDeleteFolder → deleteFolder API call
- * 7. ConfirmDialog (toggle) → confirmToggleActive → updateFolder API call
  *
  * COMPONENTS USED:
  * - AdminPageContent: Shared layout wrapper (header, filters, table structure + styles)
  * - DataTable: Generic table component
  * - FormModal: Modal wrapper for folder form
  * - FolderForm: Form component for editing folder data
- * - ConfirmDialog: Confirmation dialog for delete action
+ * - HardDeleteNotice: Says that delete is closed and empty folders stay for now
  *
  * COMPOSABLES USED:
- * - useAdminFolders: Fetch, create, update, delete folders + buildFolderTree
+ * - useAdminFolders: Fetch, create, update folders + buildFolderTree
  * - useAdminBreadcrumbs: Generate breadcrumb navigation
  */
 
@@ -42,7 +38,6 @@ import { ref, computed, onMounted } from 'vue'
 import type { Folder } from '~/types/admin'
 import { useAdminBreadcrumbs } from '~/composables/useAdminBreadcrumbs'
 import { useAdminFolders } from '~/composables/useAdminFolders'
-import { useAdminDashboards } from '~/composables/useAdminDashboards'
 import { useAdminCrudPage } from '~/composables/useAdminCrudPage'
 
 definePageMeta({
@@ -53,42 +48,22 @@ definePageMeta({
 console.log('📄 [admin/folders/index.vue] Folders management page initialized')
 
 const { breadcrumbs } = useAdminBreadcrumbs()
-const { folders, loading, fetchFolders, createFolder, updateFolder, deleteFolder, buildFolderTree } = useAdminFolders()
-const { dashboards, fetchDashboards } = useAdminDashboards()
+const { folders, loading, fetchFolders, createFolder, updateFolder, buildFolderTree } = useAdminFolders()
 
 // CRUD page state (modal, dialog, handlers)
 const {
   showFormModal: showFolderModal,
-  showConfirmDialog,
-  showToggleDialog,
   selectedItem: selectedFolder,
-  itemToDelete: folderToDelete,
-  itemToToggle: folderToToggle,
   formRef: folderFormRef,
   handleAdd: handleAddFolder,
   handleEdit: handleEditFolder,
-  handleDelete: handleDeleteFolder,
-  handleToggleActive,
-  confirmToggleActive,
   handleSave: handleSaveFolder,
-  confirmDelete: confirmDeleteFolder,
 } = useAdminCrudPage<Folder>({
   idKey: 'id',
   displayKey: 'name',
   createFn: createFolder,
   updateFn: updateFolder,
-  deleteFn: deleteFolder,
   resourceLabel: 'โฟลเดอร์',
-  // Block deleting a folder that still has subfolders or dashboards (prevents
-  // orphaned content — same guard as the explorer pages, see BUG-008).
-  canDelete: (folder) => {
-    const hasSubfolders = folders.value.some(f => (f.parentId ?? null) === folder.id)
-    const hasDashboards = dashboards.value.some(d => d.folderId === folder.id)
-    if (hasSubfolders || hasDashboards) {
-      return 'ไม่สามารถลบโฟลเดอร์ที่มีเนื้อหาได้ กรุณาลบแดชบอร์ดและโฟลเดอร์ย่อยทั้งหมดก่อน'
-    }
-    return true
-  },
 })
 
 // Filters
@@ -99,13 +74,13 @@ const filterActive = ref<boolean | null>(null)
  * Column definitions for DataTable
  * - Name: folder name with description as subtitle
  * - Parent: parent folder name
- * - Status toggle switch (green when enabled, uses isStatusColumn)
+ * - Status badge (read-only, #cell-isActive slot)
  * - Actions (icons only)
  */
 const columns = [
   { key: 'name', label: 'ชื่อโฟลเดอร์', sortable: true, width: '280px', subtitleKey: 'description' },
   { key: 'parentName', label: 'โฟลเดอร์หลัก', width: '180px' },
-  { key: 'isActive', label: 'สถานะ', sortable: true, width: '100px', isStatusColumn: true },
+  { key: 'isActive', label: 'สถานะ', sortable: true, width: '100px', align: 'center' as const },
 ]
 
 const getParentFolderName = (parentId: string | null): string => {
@@ -157,18 +132,12 @@ const actions = [
     onClick: handleEditFolder,
     variant: 'primary' as const,
   },
-  {
-    label: 'ลบ',
-    icon: '🗑️',
-    onClick: handleDeleteFolder,
-    variant: 'danger' as const,
-  },
 ]
 
 onMounted(async () => {
   try {
     console.log('🚀 [Lifecycle] onMounted - Starting to fetch folders...')
-    await Promise.all([fetchFolders(), fetchDashboards()])
+    await fetchFolders()
     console.log('✅ [Lifecycle] onMounted - Folders fetched successfully')
   } catch (error) {
     console.error('❌ [Lifecycle] Error loading folders:', error)
@@ -193,6 +162,10 @@ const folderTree = computed(() => buildFolderTree(folders.value))
         <button class="page-header-action-btn" @click="handleAddFolder">
           ➕ เพิ่มโฟลเดอร์ใหม่
         </button>
+      </template>
+
+      <template #summary>
+        <HardDeleteNotice resource="folders" />
       </template>
 
       <template #filters>
@@ -225,8 +198,13 @@ const folderTree = computed(() => buildFolderTree(folders.value))
           :loading="loading"
           :actions="actions"
           empty-message="ไม่พบโฟลเดอร์"
-          @toggle-active="handleToggleActive"
-        />
+        >
+          <template #cell-isActive="{ item }">
+            <span class="status-badge" :class="item.isActive ? 'status-badge--active' : 'status-badge--inactive'">
+              {{ item.isActive ? 'เปิดใช้งาน' : 'ปิดใช้งาน' }}
+            </span>
+          </template>
+        </DataTable>
       </template>
 
       <!-- Folder Form Modal -->
@@ -239,30 +217,20 @@ const folderTree = computed(() => buildFolderTree(folders.value))
       >
         <FolderForm ref="folderFormRef" :folder="selectedFolder" :all-folders="folders" @submit="handleSaveFolder" />
       </FormModal>
-
-      <!-- Delete Confirmation Dialog -->
-      <ConfirmDialog
-        :is-open="showConfirmDialog"
-        title="ลบโฟลเดอร์"
-        :message="`คุณแน่ใจว่าต้องการลบโฟลเดอร์ '${folderToDelete?.name}' หรือไม่?`"
-        :loading="loading"
-        @confirm="confirmDeleteFolder"
-        @cancel="showConfirmDialog = false"
-      />
-
-      <!-- Toggle Active Confirmation Dialog -->
-      <ConfirmDialog
-        :is-open="showToggleDialog"
-        :title="folderToToggle?.isActive ? 'ปิดใช้งานโฟลเดอร์' : 'เปิดใช้งานโฟลเดอร์'"
-        :message="folderToToggle?.isActive
-          ? `คุณต้องการปิดใช้งานโฟลเดอร์ '${folderToToggle?.name}' หรือไม่?`
-          : `คุณต้องการเปิดใช้งานโฟลเดอร์ '${folderToToggle?.name}' หรือไม่?`"
-        :confirm-text="folderToToggle?.isActive ? 'ปิดใช้งาน' : 'เปิดใช้งาน'"
-        :is-danger="folderToToggle?.isActive"
-        :loading="loading"
-        @confirm="confirmToggleActive"
-        @cancel="showToggleDialog = false; folderToToggle = null"
-      />
     </AdminPageContent>
   </PageLayout>
 </template>
+
+<style scoped>
+.status-badge {
+  display: inline-block;
+  padding: 0.25rem 0.625rem;
+  border-radius: 9999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.status-badge--active { background: #f0fdf4; color: #15803d; }
+.status-badge--inactive { background: #f3f4f6; color: #6b7280; }
+</style>

@@ -4,7 +4,7 @@
  *
  * Uses shared ExplorerPage component + useExplorer composable.
  * Shows full folder tree with non-assigned folders disabled.
- * CRUD scoped to manageable folders only.
+ * Create and edit scoped to manageable folders only. Hard delete is closed.
  *
  * Route: /manage/explorer           → root
  * Route: /manage/explorer/:folderId → contents of a specific folder
@@ -35,8 +35,6 @@ const {
   fetchFolders,
   createFolder,
   updateFolder,
-  deleteFolder,
-  canDeleteManagedFolder,
   canManageFolder,
   loading: foldersLoading,
 } = useModeratorFolders()
@@ -46,7 +44,6 @@ const {
   fetchDashboards,
   createDashboard,
   updateDashboard,
-  deleteDashboard,
   loading: dashboardsLoading,
 } = useModeratorDashboards()
 
@@ -62,21 +59,8 @@ const explorer = useExplorer({
   searchableDashboards: manageableDashboards,
   createFolder,
   updateFolder,
-  deleteFolder,
   createDashboard,
   updateDashboard,
-  deleteDashboard,
-  canDeleteFolder: (folder) => {
-    if (!canDeleteManagedFolder(folder.id)) {
-      return 'คุณไม่มีสิทธิ์ลบโฟลเดอร์นี้ (สามารถลบได้เฉพาะโฟลเดอร์ย่อยที่คุณสร้างเอง)'
-    }
-    const hasSubfolders = allFolders.value.some(f => (f.parentId ?? null) === folder.id)
-    const hasDashboards = manageableDashboards.value.some(d => d.folderId === folder.id)
-    if (hasSubfolders || hasDashboards) {
-      return 'ไม่สามารถลบโฟลเดอร์ที่มีเนื้อหาได้ กรุณาลบแดชบอร์ดและโฟลเดอร์ย่อยทั้งหมดก่อน'
-    }
-    return true
-  },
 })
 
 // ─── Moderator-specific computed ────────────────────────────────────────

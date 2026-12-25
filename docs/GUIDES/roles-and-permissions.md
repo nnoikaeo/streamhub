@@ -121,9 +121,10 @@ User: สมชาย (STTH)
 
 **View 2 — Manager Mode (via "จัดการ" menu → `/manage/explorer`):**
 
-- ✅ Create/Edit/Delete subfolders (in assigned folders) — ลบได้เฉพาะโฟลเดอร์ว่าง (ไม่มี subfolder/dashboard ข้างใน) กัน orphan (BUG-008)
+- ✅ Create/Edit subfolders (in assigned folders)
 - ✅ Set subfolder permissions (in assigned folders)
-- ✅ Create/Edit/Delete dashboards (in assigned folders)
+- ✅ Create/Edit/Archive dashboards (in assigned folders)
+- ⏸ Delete subfolders or dashboards — [closed for every role](#hard-delete-is-closed)
 - ✅ Set dashboard permissions — Layer 1 (Direct) + Layer 2 (Company) for all companies
 - ✅ Assign/unassign tags to dashboards (select from existing tags)
 - ✅ Move dashboards between assigned folders
@@ -164,7 +165,7 @@ Moderator: นายหา (STTH)
 ├── View 2 (Manager Mode):
 │   ├── ✅ Create subfolder in Operations
 │   ├── ✅ Create dashboard in assigned folders
-│   ├── ✅ Edit/Delete own dashboards
+│   ├── ✅ Edit dashboards in assigned folders
 │   ├── ✅ Set permissions for dashboards
 │   ├── ✅ Assign tags: [Sales, KPI, Monthly] to dashboards
 │   └── ✅ Move dashboard from Operations → Reports
@@ -193,17 +194,18 @@ Moderator: นายหา (STTH)
 **Permissions:**
 
 - ✅ View all dashboards (all companies)
-- ✅ Create/Edit/Delete dashboards (all companies)
+- ✅ Create/Edit/Archive dashboards (all companies)
 - ✅ Set dashboard permissions (all companies)
 - ✅ Download the user list (`/admin/users`, follows the filters) and who can open a dashboard (permissions page) as CSV
-- ✅ Create/Edit/Delete folders (all companies) — ลบได้เฉพาะโฟลเดอร์ว่าง (ไม่มี subfolder/dashboard ข้างใน) กัน orphan (BUG-008)
+- ✅ Create/Edit folders (all companies)
+- ⏸ Delete users, dashboards or folders — [closed for every role](#hard-delete-is-closed)
 - ✅ Assign folders to moderators
 - ✅ Create/Edit/Delete tags (global tag management)
 - ✅ Assign tags to any dashboard
 - ✅ Invite users (all companies)
 - ✅ Edit user profiles (all companies)
 - ✅ Change user roles (all companies)
-- ✅ Remove users (all companies)
+- ✅ Deactivate and reactivate users (all companies)
 - ✅ View activity logs (all companies)
 - ✅ View system health (`/admin/health`)
 - ✅ Configure Looker Studio integrations
@@ -318,11 +320,11 @@ const ROLE_PERMISSIONS = {
     canViewDashboards: true,
     canCreateDashboard: true,
     canEditDashboard: true,
-    canDeleteDashboard: true,
+    canDeleteDashboard: false,   // Hard delete is closed
     canShareDashboard: true,
     canCreateFolder: true,
     canEditFolder: true,
-    canDeleteFolder: true,
+    canDeleteFolder: false,      // Hard delete is closed
     canManageTags: true,         // ✅ Admin only
     canAssignTags: true,         // ✅
     canAccessAdmin: true,
@@ -332,11 +334,11 @@ const ROLE_PERMISSIONS = {
     canViewDashboards: true,
     canCreateDashboard: true,    // In assigned folders only
     canEditDashboard: true,      // In assigned folders only
-    canDeleteDashboard: true,    // In assigned folders only
+    canDeleteDashboard: false,   // Hard delete is closed
     canShareDashboard: true,
     canCreateFolder: true,       // Subfolders in assigned folders
     canEditFolder: true,         // In assigned folders only
-    canDeleteFolder: false,      // Cannot delete root folders
+    canDeleteFolder: false,      // Hard delete is closed
     canManageTags: false,        // ❌ Cannot create/edit/delete tags
     canAssignTags: true,         // ✅ In assigned folders only
     canAccessAdmin: false,
@@ -443,9 +445,9 @@ otherwise                            → DENY   (default private — folder gran
 
 > Group grants resolve via each user's `user.groups[]` field (the field access control reads). `group.members[]` is a denormalized mirror kept in sync on save (`app/utils/groupSync.ts`, BUG-005).
 
-> Deleting either end cleans the other. Deleting a group asks first — "มีสมาชิก N คน" — then strips the id from every member's `groups[]`; deleting a user strips their uid from `group.members[]` and from `folders.assignedModerators[]` (`app/utils/cascadeDelete.ts`, BUG-005). Before this, a deleted group kept rendering as a badge on the admin users table, and a deleted moderator stayed assigned to their folders — `npm run audit:orphans` found five such folders on production, cleaned with `scripts/clean-orphan-refs.mjs` on 2026-08-20.
+> Deleting a group asks first — "มีสมาชิก N คน" — then strips the id from every member's `groups[]` (`app/utils/cascadeDelete.ts`, BUG-005). Deleting a user used to strip their uid from `group.members[]` and `folders.assignedModerators[]` the same way; PR-A2 removed that half together with user delete. Before this, a deleted group kept rendering as a badge on the admin users table, and a deleted moderator stayed assigned to their folders — `npm run audit:orphans` found five such folders on production, cleaned with `scripts/clean-orphan-refs.mjs` on 2026-08-20.
 
-> The user side of that cascade was run end to end on production on 2026-08-20 (TC 3.2.11). Since accounts only exist by accepting an invitation, the disposable one has to be written directly: `node scripts/qa-cascade-user.mjs seed --apply` creates a `uid_qa_` user named from both a `group.members[]` and a `folder.assignedModerators[]`, and `restore --apply` removes it again. Deleting it through `/admin/users` produced the expected dialog ("ถูกอ้างอิงอยู่ใน 1 กลุ่ม และ 1 โฟลเดอร์ที่ดูแล") and left `audit:orphans` at 0. Note that the cleanup writes `assignedModerators: []` rather than removing the field, which is why restore uses `FieldValue.delete()`.
+> **History — paused by PR-A2.** The user side of that cascade was run end to end on production on 2026-08-20 (TC 3.2.11). Since accounts only exist by accepting an invitation, the disposable one has to be written directly: `node scripts/qa-cascade-user.mjs seed --apply` creates a `uid_qa_` user named from both a `group.members[]` and a `folder.assignedModerators[]`, and `restore --apply` removes it again. Deleting it through `/admin/users` produced the expected dialog ("ถูกอ้างอิงอยู่ใน 1 กลุ่ม และ 1 โฟลเดอร์ที่ดูแล") and left `audit:orphans` at 0. Note that the cleanup writes `assignedModerators: []` rather than removing the field, which is why restore uses `FieldValue.delete()`.
 
 **Permission Metadata** (provenance tracking):
 
@@ -644,6 +646,27 @@ A user is granted access here, but revoked in an ancestor folder.
 **Example:** User "สมชาย" granted access here, but revoked in folder "Finance" (ancestor).
 
 **Severity:** ⚠️ Warning — OR-merge grants access, but inherited revoke blocks it.
+
+---
+
+## Hard delete is closed
+
+Since PR-A2, no app user of any role can delete a **user**, a **dashboard** or a **folder**, empty folders
+included. The pages have no delete button, and `firestore.rules` says `allow delete: if false` for the three
+collections. It is temporary.
+
+| Instead of deleting | Do this |
+| --- | --- |
+| A user | Switch the account off on `/admin/users` |
+| A dashboard | Archive it from its own page |
+| A folder | Leave it. Empty folders stay for now |
+
+- **A folder's `isActive` is not a replacement for delete.** It does not control access, so `/admin/folders` shows
+  it read-only and has no switch.
+- Archive hides a dashboard from lists. It does not yet stop every way of opening the report.
+- Groups, tags, companies and regions can still be deleted by an admin.
+- The Firebase Console and the Admin SDK are outside the client rules, so whoever holds those rights can still delete.
+- Admins and moderators can still overwrite dashboard and folder documents from the client until R1.
 
 ---
 
