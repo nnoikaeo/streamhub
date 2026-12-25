@@ -128,7 +128,7 @@ Sign in with "ลงชื่อเข้าด้วย Google". The emulator's
 - the shell exports a Google credential, `FIREBASE_CONFIG`, a proxy, or another project id. `--env-file` does not override exported variables, so unset the one it names
 - either host does not answer as the emulator within 3 seconds per request
 - the host or project the Firestore SDK resolved is not the one that was checked
-- any of the eight files holds a document id that is missing, contains `/`, breaks another Firestore id rule, or appears twice in that file. Every file is checked before the first delete or write
+- any of the eight files is not valid UTF-8, or holds a document id that is missing, contains `/`, breaks another Firestore id rule, or appears twice in that file. Every file is checked before the first delete or write
 
 Two limits of what it does to the emulator:
 

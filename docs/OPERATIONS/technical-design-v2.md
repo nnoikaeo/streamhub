@@ -295,6 +295,7 @@ Residual risks ที่ Emulator และข้อมูลสังเคร�
   - ตรวจครบทั้ง 8 collection ก่อนเปิด Admin SDK ในทุกโหมด รวม `--clean`
   - ปฏิเสธ ID ที่ไม่มีหรือไม่ใช่ string, มี `/`, เป็น `.` หรือ `..`, เป็นรูปแบบสงวน `__…__`, ไม่ใช่ Unicode ที่ถูกต้อง, ยาวเกิน 1500 bytes หรือซ้ำภายใน collection เดียวกัน (ID เดียวกันข้าม collection ใช้ได้)
   - เหตุผล: `doc()` รับ path ไม่ใช่ ID ดังนั้น `a/b` จะ error กลางทาง ส่วน `a/b/c` จะเขียนลง subcollection
+- **F101 อ่านไฟล์เป็น UTF-8 แบบ strict:** อ่าน raw bytes แล้ว decode แบบ fatal ก่อน `JSON.parse` เพราะ `readFileSync(path, 'utf-8')` แทน byte ที่เสียด้วย U+FFFD ทำให้ ID ที่เสียผ่านการตรวจของ F91 ส่วน U+FFFD ที่ encode ถูกต้องในไฟล์ยังใช้ได้
 - **F92 ข้อจำกัดของการลบและความเป็น atomic:**
   - `--clean` ลบเฉพาะเอกสารชั้นบน ไม่ recursive ลง subcollection
   - แต่ละ batch เป็น atomic แต่ทั้งกระบวนการไม่เป็น ถ้าล้มเหลวกลางทาง batch ที่ commit แล้วจะคงอยู่ และ emulator อาจเหลือข้อมูลบางส่วน script แจ้งข้อนี้เมื่อล้มเหลว

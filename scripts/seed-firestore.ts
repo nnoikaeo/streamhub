@@ -17,8 +17,8 @@
  *   2. environment (checkEnvironment): demo-* project, loopback IP hosts, and
  *      nothing set that names another project, a credential or a proxy
  *   3. probe: both hosts answer as the emulators, each request under a timeout
- *   4. data: every file is read, and every document id checked (documentIdProblem),
- *      before anything is written or deleted
+ *   4. data: every file is read as strict UTF-8 (readUtf8), and every document
+ *      id checked (documentIdProblem), before anything is written or deleted
  *   5. destination (checkDestination): the host, port and project the SDK
  *      really resolved are the ones that were probed
  *
@@ -198,9 +198,25 @@ function documentIdProblem(id: unknown): string | null {
   return null
 }
 
+/**
+ * readFileSync(path, 'utf-8') turns bytes that are not UTF-8 into U+FFFD, so a
+ * damaged id would reach documentIdProblem looking valid and be written under
+ * another name (F101). This throws instead. A U+FFFD that is really in the file
+ * is valid and passes. ignoreBOM keeps a leading BOM in the text, where
+ * JSON.parse refuses it, as it did before.
+ */
+function readUtf8(file: string): string {
+  const bytes = readFileSync(resolve(DATA_DIR, file))
+  try {
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
+  } catch {
+    throw new Error(`${file} is not valid UTF-8`)
+  }
+}
+
 /** Reads and checks one file. Throws on a bad one, before anything is written. */
 function loadCollection({ file, idField }: { file: string, idField: string }): SeedDoc[] {
-  const rows: unknown = JSON.parse(readFileSync(resolve(DATA_DIR, file), 'utf-8'))
+  const rows: unknown = JSON.parse(readUtf8(file))
   if (!Array.isArray(rows)) throw new Error(`${file} is not a list`)
   const firstRow = new Map<string, number>()
   return rows.map((row: unknown, i) => {

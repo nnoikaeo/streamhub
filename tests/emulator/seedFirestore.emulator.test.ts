@@ -16,7 +16,7 @@ import { join, resolve } from 'node:path'
 import { initializeApp, deleteApp, type App } from 'firebase-admin/app'
 import { getFirestore, Timestamp, type Firestore } from 'firebase-admin/firestore'
 import { verifyEmulators } from '../../scripts/emulatorProbe'
-import { copySeedScript, readMockRows, SEED_ID_FIELDS as FILES } from '../scripts/fixtures/seedCopy'
+import { copySeedScript, rawJson, readMockRows, SEED_ID_FIELDS as FILES } from '../scripts/fixtures/seedCopy'
 
 const ROOT = resolve(__dirname, '../..')
 const projectId = `demo-seed-${Date.now().toString(36)}`
@@ -104,24 +104,33 @@ describe('seed-firestore.ts on the emulator', () => {
     expect(await stored()).toEqual(ids)
   })
 
-  it('a bad id in the last collection changes nothing, --clean included (F91)', async () => {
+  it('a bad id in the last collection changes nothing, in any mode (F91, F101)', async () => {
     expect((await seed('--clean')).code).toBe(0)
     // Any delete or rewrite of the first collection would remove this
     const user = db.collection('users').doc(ids.users![0]!)
     await user.update({ marker: 'still here' })
     const before = (await user.get()).updateTime
 
-    for (const [name, id] of [['two', 'a/b'], ['three', 'a/b/c'], ['same', ids.tags![0]!]] as const) {
-      const root = copySeedScript(join(tmp, name), { tags: [...readMockRows('tags'), { id }] })
-      for (const args of [[], ['--clean']]) {
+    const withId = (id: string) => [...readMockRows('tags'), { id }]
+    const bad = { two: withId('a/b'), three: withId('a/b/c'), same: withId(ids.tags![0]!), raw: rawJson(withId('a@@b'), [0xFF]) }
+    for (const [name, tags] of Object.entries(bad)) {
+      const root = copySeedScript(join(tmp, name), { tags })
+      for (const args of [[], ['--dry-run'], ['--clean'], ['--clean', '--dry-run']]) {
         const r = await seedIn(root, ...args)
         expect(r.code, r.out).toBe(1)
-        expect(r.out).toMatch(/Refusing to seed: tags\.json row/)
+        expect(r.out).toMatch(/Refusing to seed: tags\.json (row|is not valid UTF-8)/)
         expect(await stored()).toEqual(ids)
         expect((await user.get()).updateTime).toEqual(before)
         expect((await db.collection('tags/a/b').get()).size).toBe(0)
       }
     }
+  })
+
+  it('a U+FFFD that is really in the file is written as it is (F101)', async () => {
+    const root = copySeedScript(join(tmp, 'fffd'), { tags: rawJson([{ id: 'a@@b' }], [0xEF, 0xBF, 0xBD]) })
+    const r = await seedIn(root, '--clean')
+    expect(r.code, r.out).toBe(0)
+    expect((await stored()).tags).toEqual(['a\uFFFDb'])
   })
 
   it('--clean leaves subcollections in place (F92)', async () => {

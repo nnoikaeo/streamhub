@@ -15,7 +15,14 @@ export const SEED_ID_FIELDS: Record<string, string> = {
   users: 'uid', dashboards: 'id', folders: 'id', companies: 'code', regions: 'code', groups: 'id', invitations: 'id', tags: 'id',
 }
 
-export type SeedRows = Record<string, Record<string, unknown>[]>
+/** A Buffer is written as it is, for files no JSON.stringify would produce */
+export type SeedRows = Record<string, Record<string, unknown>[] | Buffer>
+
+/** The rows as JSON, with every "@@" replaced by these raw bytes */
+export function rawJson(rows: Record<string, unknown>[], bytes: number[]): Buffer {
+  const parts = JSON.stringify(rows).split('@@')
+  return Buffer.concat(parts.flatMap((part, i) => i === 0 ? [Buffer.from(part)] : [Buffer.from(bytes), Buffer.from(part)]))
+}
 
 export const readMockRows = (name: string): Record<string, unknown>[] =>
   JSON.parse(readFileSync(join(ROOT, `.data/${name}.json`), 'utf8')) as Record<string, unknown>[]
@@ -30,7 +37,8 @@ export function copySeedScript(dir: string, rows: SeedRows = {}): string {
   symlinkSync(join(ROOT, 'node_modules'), join(dir, 'node_modules'))
   mkdirSync(join(dir, '.data'))
   for (const name of Object.keys(SEED_ID_FIELDS)) {
-    writeFileSync(join(dir, `.data/${name}.json`), JSON.stringify(rows[name] ?? readMockRows(name)))
+    const content = rows[name] ?? readMockRows(name)
+    writeFileSync(join(dir, `.data/${name}.json`), Buffer.isBuffer(content) ? content : JSON.stringify(content))
   }
   return dir
 }

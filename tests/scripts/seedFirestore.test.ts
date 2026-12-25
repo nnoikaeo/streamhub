@@ -16,7 +16,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parseEnv } from 'node:util'
-import { copySeedScript, readMockRows, SEED_ID_FIELDS, type SeedRows } from './fixtures/seedCopy'
+import { copySeedScript, rawJson, readMockRows, SEED_ID_FIELDS, type SeedRows } from './fixtures/seedCopy'
 
 const ROOT = resolve(__dirname, '../..')
 const PRELOAD = resolve(__dirname, 'fixtures/loopbackOnly.mjs')
@@ -206,7 +206,7 @@ describe('destination: the SDK must resolve to the probed host (F80)', () => {
   }, 40_000)
 })
 
-describe('document ids: every collection is checked before the first delete or write (F91)', () => {
+describe('document ids: every collection is checked before the first delete or write (F91, F101)', () => {
   const PROBE = ['GET /', 'GET /emulator/v1/projects/demo-streamhub/config', 'GET /emulator/v1/projects/demo-streamhub:ruleCoverage']
   const last = Object.keys(SEED_ID_FIELDS).at(-1)!
   const idField = SEED_ID_FIELDS[last]!
@@ -214,13 +214,12 @@ describe('document ids: every collection is checked before the first delete or w
   /** The real script, byte for byte, beside mock files of the test's own */
   const everyModeWith = async (rows: SeedRows, check: (r: Run) => void) => {
     const root = copySeedScript(join(tmp, `copy-${++runs}`), rows)
-    const emulators = await fake(asEmulators)
-    for (const args of MODES) {
-      emulators.requests.length = 0
+    await Promise.all([...MODES, ['--clean', '--dry-run']].map(async (args) => {
+      const emulators = await fake(asEmulators)
       check(await run(args, goodEnv(emulators.host), root))
       // The probe and nothing else: no list, no delete, no write
       expect([...emulators.requests].sort()).toEqual([...PROBE].sort())
-    }
+    }))
   }
 
   it('the last collection is tags, so the seven before it are the ones at risk', () => {
@@ -237,7 +236,7 @@ describe('document ids: every collection is checked before the first delete or w
     ['a reserved id', '__tag__', /is reserved/],
     ['a reserved id over two lines', '__a\nb__', /is reserved/],
     ['1501 bytes in 501 characters', `${'ก'.repeat(500)}a`, /longer than 1500 bytes/],
-    ['half a surrogate pair', 'a\ud800', /not valid Unicode/],
+    ['half a surrogate pair, escaped in the JSON', 'a\ud800', /not valid Unicode/],
     ['empty', '', /missing or not a string/],
     ['a number', 7, /missing or not a string/],
     ['missing', undefined, /missing or not a string/],
@@ -249,6 +248,40 @@ describe('document ids: every collection is checked before the first delete or w
       expect(r.out).toContain(`${last}.json row ${rows.length - 1}: ${idField} `)
     })
   }, 60_000)
+
+  const RAW: [string, number[]][] = [
+    ['0xFF', [0xFF]],
+    ['a character cut short', [0xE0, 0xB8]],
+    ['"/" in an overlong encoding', [0xC0, 0xAF]],
+    ['a surrogate encoded as UTF-8', [0xED, 0xA0, 0x80]],
+  ]
+  it.each(RAW)('raw bytes that are not UTF-8 in an id of the last collection: %s (F101)', async (_name, bytes) => {
+    const file = rawJson([...readMockRows(last), { [idField]: 'a@@b' }], bytes)
+    await everyModeWith({ [last]: file }, r => expectRefused(r, new RegExp(`${last}\\.json is not valid UTF-8`)))
+  }, 60_000)
+
+  it('raw bytes that are not UTF-8 outside the id (F101)', async () => {
+    const file = rawJson([...readMockRows(last), { [idField]: 'ok', name: 'a@@b' }], [0xFF])
+    await everyModeWith({ [last]: file }, r => expectRefused(r, new RegExp(`${last}\\.json is not valid UTF-8`)))
+  }, 60_000)
+
+  it('the bytes are checked before the JSON: a file that is neither is reported as not UTF-8 (F101)', async () => {
+    await everyModeWith({ [last]: Buffer.from([0x7B, 0xFF]) }, r => expectRefused(r, /is not valid UTF-8/))
+  }, 60_000)
+
+  it('a leading BOM is still refused, by JSON.parse', async () => {
+    const file = Buffer.concat([Buffer.from([0xEF, 0xBB, 0xBF]), Buffer.from(JSON.stringify(readMockRows(last)))])
+    await everyModeWith({ [last]: file }, r => expectRefused(r, /JSON/))
+  }, 60_000)
+
+  it('control: a U+FFFD that is really in the file passes, as bytes and as an escape (F101)', async () => {
+    const bytes = rawJson([{ [idField]: 'a@@' }, { [idField]: 'b##' }], [0xEF, 0xBF, 0xBD])
+    const root = copySeedScript(join(tmp, `copy-${++runs}`), { [last]: Buffer.from(bytes.toString('utf8').replace('##', '\\ufffd')) })
+    const emulators = await fake(asEmulators)
+    const r = await run(['--dry-run'], goodEnv(emulators.host), root)
+    expect(r.code, r.out).toBe(0)
+    expect(r.out).toMatch(/tags: 2 would be written/)
+  }, 40_000)
 
   it('the same id twice in the last collection', async () => {
     const rows = readMockRows(last)
