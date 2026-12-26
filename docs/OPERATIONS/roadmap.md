@@ -429,10 +429,12 @@ Progress:
   - 13 routes check the token against the live Auth account (D6). A bad token is 401 with a code; a check that could not be made is 503, never let through
   - The emulator guard no longer steps aside for an Admin app that already exists, and `?uid=` stands in for a sign-in only in local JSON mode without an Authorization header
   - Owner decisions OD-1 to OD-12 (2026-12-26) are in the design section. OD-9 accepts that ending a session is not guaranteed: **after a failed revoke, end the sessions before turning the account back on**
-  - **Before Rel-1**, on top of the requirements Rel-1 already had: F122 in its own PR (OD-7), PR-1c, and the owner's check of the runtime service account's Auth permissions (OD-8) and of the runtime project. After the deploy: production smoke tests and TC 3.2.21
-- [ ] **F122 — only the boolean `true` is an active account**, its own Development PR, recommended before PR-1c and required before Rel-1 (OD-7). Details: [Technical Design v2 § F122](technical-design-v2.md#f122-as-built)
-  - **Built, waiting on independent review.** Not merged, released, deployed or verified on production
-  - `POST /api/sheet/check-sharing` and `validateCompanyAccess` used to refuse on `!isActive`, so a malformed truthy value counted as active. Messages, statuses and the order of the checks did not change
+  - **Before Rel-1**, on top of the requirements Rel-1 already had: F122 in its own PR (OD-7; since merged in #571), PR-1c, and the owner's check of the runtime service account's Auth permissions (OD-8) and of the runtime project. After the deploy: production smoke tests and TC 3.2.21
+- [x] **F122 — only the boolean `true` is an active account** ([#571](https://github.com/nnoikaeo/streamhub/pull/571), `1155dc8`), its own Development PR. Details: [Technical Design v2 § F122](technical-design-v2.md#f122-as-built)
+  - **Merged into `develop`** 2026-12-27 00:15:24 ICT (2026-12-26 17:15:24 UTC). Independent review approved the head `b485554` in round 1 and the post-merge review passed, both with non-blocking observations. The merged tree equals that head. This meets the implementation requirement of OD-7
+  - **Not released, deployed or verified on production:** `main` does not have it, no deployment came from this merge, and production was not inspected for this record
+  - `POST /api/sheet/check-sharing` and `validateCompanyAccess` used to refuse on `!isActive`, so a malformed truthy value counted as active. The response shapes, the error texts in the code and the order of the checks are the same, but an account with such a value can get a different answer: an admin or moderator gets 403 before the URL is checked or Google is called, and a `user` still gets 403, now for the account instead of the role
+  - Known limit: it does not change what the dashboard form lets someone save. A 403 from the check counts as "could not check", which does not block saving
 - [ ] PR-1c (client authentication) onward: not started, each waiting on its own approval
 
 Scope and timeline (2026-12-23):
@@ -441,7 +443,7 @@ Scope and timeline (2026-12-23):
 - D6: PR-1b proposes the list of routes that use `checkRevoked`. Settled by OD-1 (2026-12-26): 13 routes, listed in [Technical Design v2 § PR-1b](technical-design-v2.md#pr-1b-as-built)
 - No timeline is locked. Actual effort, review wait and revision rounds are recorded from PR-0a on, and the timeline is re-estimated after the first five Development PRs. PR-0c.1 is the fourth (decided 2026-12-24) and PR-0c.2a the fifth, merged 2026-12-24, so the re-estimate is due now; it is in review and no date is set here until it is approved. PR-0c.2b is a Configuration PR and does not count, as long as it holds only the pin, comments, docs and the one expected literal of M1 — anything more needs a new decision
 
-Actual timeline (ICT, 2026-12-23 to 26), from reflog, commits and GitHub events. Lead time runs from the branch's creation to the merge. Work done before the branch existed (reading, design) has no timestamp and is not counted. The arrival of each review was recovered afterwards from the working sessions; the split into development, review wait and revision is in the second table.
+Actual timeline (ICT, 2026-12-23 to 27), from reflog, commits and GitHub events. Lead time runs from the branch's creation to the merge. Work done before the branch existed (reading, design) has no timestamp and is not counted. The arrival of each review was recovered afterwards from the working sessions; the split into development, review wait and revision is in the second table.
 
 | PR | Estimate | Branch | First commit | Draft opened | Revision commit | All CI green | Merged | Lead time | Branch → Draft | Review rounds |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -454,6 +456,7 @@ Actual timeline (ICT, 2026-12-23 to 26), from reflog, commits and GitHub events.
 | PR-A2 #565 | — | 02:00:08 (26th) | 02:09:23 (`b4e49c2`) | 02:10:55 | 09:19:53 (`ab93ed9`) | 09:24:46 | 10:18:20 | 8 h 18 min 12 s | 10 min 47 s | 1 revision + approval |
 | PR-1a #567 | 2.5 days | 11:08:28 (26th) | 11:13:26 (`f664dd6`) | 11:22:51 | 11:37:26 (`c2a0b42`), 11:39:11 (`c1f285b`) | 11:42:39 | 12:09:37 | 1 h 01 min 09 s | 14 min 23 s | 1 revision + approval |
 | PR-1b #569 | 2 days | 16:33:08 (26th) | 16:53:21 (`f254d4d`) | 16:53:25 | 17:32:15 (`f64c885`), 17:58:38 (`4063366`), 18:25:16 (`9a16eb6`) | 18:30:51 | 20:34:26 | 4 h 01 min 18 s | 20 min 17 s | scope rounds before the branch: 3 (not timed); PR review: 3 revisions + approval |
+| F122 #571 | — | 23:53:16 (26th) | 23:55:30 (`4569ec2`) | 23:58:51 | — | 00:01:32 (27th) | 00:15:24 | 22 min 08 s | 5 min 35 s | scope rounds before the branch: 2 (not timed); PR review: approval, no revision |
 
 Where the time went for the first five Development PRs (h:mm:ss), measured from session timestamps: work runs from the message that started a round to the last activity of that round, so it includes local test runs and waiting for CI. Review wait runs from there to the next message, so it holds Codex's review, the owner's decision and any time away from the keyboard; those three cannot be told apart.
 
@@ -479,6 +482,8 @@ PR-A2 detail: CI was green for the first reviewed head (`c9b20f0`) at 02:14:33 o
 PR-1a detail: CI was green for the first reviewed head (`d2d5ba2`) at 11:25:57 on the 26th and for the approved head at 11:42:39. The split into development, revision and review wait was not measured. It is not one of the first five Development PRs, so it is not in the second table or its totals.
 
 PR-1b detail: CI was green for the three earlier heads at 16:56:22 (`f254d4d`), 17:35:59 (`f64c885`) and 18:05:12 (`4063366`) on the 26th, and for the approved head at 18:30:51. The PR was marked Ready at 20:33:49. The 2 h 03 min 35 s between the last green CI and the merge hold the review, the owner's decision and any time away; those were not measured apart, and neither was the split into development and revision. It is not one of the first five Development PRs, so it is not in the second table or its totals.
+
+F122 detail: the PR was marked Ready at 00:14:47 on the 27th. The 13 min 52 s between the last green CI and the merge hold the developer's final checks, the review and the owner's decision, not measured apart. It is not one of the first five Development PRs, so it is not in the second table or its totals.
 
 PR-0b detail: round-1 feedback arrived between 22:38:09 and 23:01:45, and the final approval between 23:07:26 and 23:31:14. The PR-0a CI time is not recorded here. For PR-0b, #557 (the shared design docs) was opened 22:30:51 and merged 23:02:08 as `b9c1f1f`.
 
