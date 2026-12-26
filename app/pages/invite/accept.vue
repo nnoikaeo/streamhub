@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import logoImage from '../../../assets/images/logo.png'
 import type { InvitationVerifyData, InvitationVerifyResponse } from '~/types/invitation'
-import { POPUP_HINT_DELAY_MS, acceptErrorMessage, createAttemptGuard, matchesInvitation } from '~/utils/inviteAccept'
+import { POPUP_HINT_DELAY_MS, acceptErrorMessage, createAttemptGuard, createInviteCheck, matchesInvitation } from '~/utils/inviteAccept'
 import { SESSION_NOTICES } from '~/utils/errorMessages'
 
 definePageMeta({
@@ -10,7 +10,8 @@ definePageMeta({
 })
 
 const route = useRoute()
-const code = route.query.code as string
+/** The page stays when only the query changes, so this is read again */
+const code = computed(() => typeof route.query.code === 'string' ? route.query.code : '')
 
 const { apiBase: getApiBase } = useServiceMode()
 const apiBase = getApiBase('invitations')
@@ -25,44 +26,34 @@ const invitation = ref<InvitationVerifyData | null>(null)
 const errorMessage = ref('')
 const status = ref<'loading' | 'valid' | 'invalid' | 'expired' | 'cancelled' | 'already_accepted' | 'email_mismatch' | 'processing' | 'success' | 'registered' | 'unresolved' | 'error'>('loading')
 
+const inviteCheck = createInviteCheck(session(), invitationCode =>
+  $fetch<InvitationVerifyResponse>(`${apiBase}/verify`, { query: { code: invitationCode } }))
+
 // Phase 1: Verify invitation (read-only)
 const verifyInvitation = async () => {
-  if (!code) {
-    status.value = 'invalid'
-    errorMessage.value = 'ไม่พบรหัสคำเชิญ'
-    return
-  }
-
-  try {
-    const response = await $fetch<InvitationVerifyResponse>(`${apiBase}/verify`, {
-      query: { code }
-    })
-
-    if (!alive) return
-    if (response.status === 'valid') {
-      invitation.value = response.data
+  const answer = await inviteCheck.run(code.value)
+  if (!alive || !answer) return
+  switch (answer.status) {
+    case 'valid':
+      invitation.value = answer.data
       await checkEmailMatch()
       return
-    }
-    if (response.status === 'already_accepted') {
+    case 'already_accepted':
       // Used, but not necessarily by whoever is here. Someone with an account
       // can go in; the link says no more than that.
       status.value = authStore.user ? 'registered' : 'already_accepted'
-    } else if (response.status === 'expired') {
-      status.value = 'expired'
-    } else if (response.status === 'cancelled') {
-      status.value = 'cancelled'
-    } else {
+      return
+    case 'expired':
+    case 'cancelled':
+      status.value = answer.status
+      return
+    case 'failed':
+      status.value = 'error'
+      errorMessage.value = 'ไม่สามารถตรวจสอบคำเชิญได้ กรุณาลองใหม่อีกครั้ง'
+      return
+    default:
       status.value = 'invalid'
-      errorMessage.value = 'ไม่พบคำเชิญหรือคำเชิญไม่ถูกต้อง'
-    }
-    // No profile and no usable invitation: nothing left to be signed in for
-    await session().dropPending()
-  } catch (err: unknown) {
-    if (!alive) return
-    console.error('Failed to verify invitation:', getErrorStatus(err))
-    status.value = 'error'
-    errorMessage.value = 'ไม่สามารถตรวจสอบคำเชิญได้ กรุณาลองใหม่อีกครั้ง'
+      errorMessage.value = answer.status === 'no-code' ? 'ไม่พบรหัสคำเชิญ' : 'ไม่พบคำเชิญหรือคำเชิญไม่ถูกต้อง'
   }
 }
 
@@ -96,8 +87,9 @@ const handleAccept = async () => {
   status.value = 'processing'
   // A refusal ends a session with no profile, and the address with it
   mismatchEmail.value = identity.value?.email ?? ''
-  const outcome = await session().accept(code)
-  if (!alive) return
+  const accepted = code.value
+  const outcome = await session().accept(accepted, { wanted: () => accepted === code.value })
+  if (!alive || accepted !== code.value) return
 
   switch (outcome.kind) {
     case 'accepted':
@@ -140,8 +132,9 @@ const handleAccept = async () => {
 /** After an accept whose answer was lost: look again, and offer the button if nothing came of it */
 const recheck = async () => {
   status.value = 'processing'
+  const looked = code.value
   const result = await session().retry()
-  if (!alive) return
+  if (!alive || looked !== code.value) return
   if (result.kind === 'active') status.value = 'registered'
   else if (result.kind === 'refused' && result.notice === 'unavailable') status.value = 'unresolved'
   else if (result.kind === 'refused') {
@@ -200,6 +193,7 @@ const signInAndAccept = async () => {
 
 onBeforeUnmount(() => {
   alive = false
+  inviteCheck.reset()
   signInAttempts.reset()
   stopPopupWait()
   clearTimeout(enterTimer)
@@ -234,8 +228,24 @@ const formatRole = (role: string) => {
 
 // Someone signed in, or the pending session ended, while this page was open.
 // A mismatch stays on screen: its own sign-out must not turn it into "valid".
-watch(identity, (now) => {
-  if (now && invitation.value && (status.value === 'valid' || status.value === 'email_mismatch')) void checkEmailMatch()
+watch(() => identity.value?.uid, (uid) => {
+  if (!uid) return
+  if (invitation.value && (status.value === 'valid' || status.value === 'email_mismatch')) void checkEmailMatch()
+  // An invitation nobody can use: the answer has to be found out for them too
+  else if (['invalid', 'expired', 'cancelled', 'already_accepted'].includes(status.value)) void verifyInvitation()
+})
+
+// Another link opened in this tab. Nothing under way for the last one counts.
+watch(code, () => {
+  inviteCheck.reset()
+  signInAttempts.reset()
+  stopPopupWait()
+  clearTimeout(enterTimer)
+  invitation.value = null
+  errorMessage.value = ''
+  mismatchEmail.value = ''
+  status.value = 'loading'
+  void verifyInvitation()
 })
 
 onMounted(async () => {

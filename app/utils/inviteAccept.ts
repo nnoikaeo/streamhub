@@ -1,5 +1,6 @@
 import type { UserData } from '~/stores/auth'
-import type { StoredUser } from '~/types/invitation'
+import type { InvitationVerifyResponse, StoredUser } from '~/types/invitation'
+import type { AuthSession } from './authSession'
 import { resolveDisplayName } from './displayName'
 
 /** The Firebase Auth fields the session keeps — the Google account's own. */
@@ -77,5 +78,45 @@ export function createAttemptGuard() {
     isCurrent: (attempt: number) => attempt === latest,
     /** Make every attempt in flight stale (the page is leaving that state). */
     reset: () => { latest++ }
+  }
+}
+
+/** `failed`: could not be asked. Says nothing about the invitation, so nobody is signed out. */
+export type InviteCheck = InvitationVerifyResponse | { success: false, status: 'no-code' | 'failed' }
+
+const MAX_CHECKS = 3
+
+/**
+ * Looks an invitation up for the invite page, one check at a time.
+ *
+ * An invitation that cannot be used ends the session of whoever is waiting to
+ * accept it (D1) — the person the check was made for. If somebody else signed
+ * in while it was out, it is made again for them; the old answer ends nothing.
+ */
+export function createInviteCheck(
+  session: Pick<AuthSession, 'capture' | 'verdict' | 'dropPending'>,
+  read: (code: string) => Promise<InvitationVerifyResponse>,
+) {
+  const checks = createAttemptGuard()
+  return {
+    /** Another code, or the page is going: whatever is out no longer counts */
+    reset: checks.reset,
+    /** `null` when a newer check, or `reset`, took over */
+    async run(code: string): Promise<InviteCheck | null> {
+      const check = checks.start()
+      for (let look = 1; ; look++) {
+        const asked = session.capture()
+        const answer: InviteCheck = code
+          ? await read(code).catch((): InviteCheck => ({ success: false, status: 'failed' }))
+          : { success: false, status: 'no-code' }
+        if (!checks.isCurrent(check)) return null
+        if (answer.success || answer.status === 'failed') return answer
+
+        const someoneElse = session.capture() && (!asked || session.verdict(asked) === 'stale')
+        if (someoneElse && look < MAX_CHECKS) continue
+        await session.dropPending(asked)
+        return checks.isCurrent(check) ? answer : null
+      }
+    },
   }
 }
