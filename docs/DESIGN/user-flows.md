@@ -872,11 +872,11 @@ All three roles follow the same authentication flow. When a session ends, or an 
 
 New users without accounts are invited by Admin and access StreamHub via a one-time invitation link.
 
-**Route:** `/invite/accept?code={invitationCode}`  
-**Page:** `app/pages/invite/accept.vue`  
-**Layout:** Custom (no default layout)  
-**Middleware:** None — public, no auth required  
-**Leaving without accepting:** someone with no profile is signed out; someone who already has one stays signed in
+- **Route:** `/invite/accept?code={invitationCode}`
+- **Page:** `app/pages/invite/accept.vue`
+- **Layout:** Custom (no default layout)
+- **Middleware:** None — public, no auth required
+- **Leaving without accepting:** someone with no profile is signed out; someone who already has one stays signed in
 
 ```text
 ┌─────────────────────────────────────────┐

@@ -173,7 +173,7 @@ One account request runs at a time on the page. While it runs, the other buttons
 
 ### What the browser does with those answers
 
-Only `TOKEN_REVOKED`, `AUTH_USER_DISABLED` and `AUTH_USER_NOT_FOUND` for the current session sign the user out. The page goes to `/login?reason=…&returnTo=…`. Anything else keeps the session: the page says what happened and offers another try.
+Only `TOKEN_REVOKED`, `AUTH_USER_DISABLED` and `AUTH_USER_NOT_FOUND` for the current session sign the user out, and only as a 401: the same code with another status says nothing about the session. The page goes to `/login?reason=…&returnTo=…`. Anything else keeps the session: the page says what happened and offers another try.
 
 The rules, the full table and the known limits are in [Technical Design v2 § PR-1c](../OPERATIONS/technical-design-v2.md#pr-1c-as-built).
 

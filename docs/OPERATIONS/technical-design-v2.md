@@ -743,9 +743,20 @@ F122 คือสองจุดที่ตรวจสถานะบัญช
 - **ผลลัพธ์เป็นของ session ที่ถาม** session คือ uid, `auth_time` และ `generation` ที่เอกสารนับเอง ผลที่กลับมาให้ session อื่นถูกทิ้ง ไม่แก้ store ไม่ navigate ไม่เขียน audit และไม่ sign out
 - **ปิดแอปกับ sign out เป็นคนละเรื่อง** ถ้ายังไม่รู้ผล (503, เครือข่ายล่ม, อ่าน profile ไม่ได้) แอปปิด แต่เก็บ Firebase session ไว้ให้ลองใหม่
 - **sign out ที่ยังไม่ยืนยันเป็นสถานะของตัวเอง** SDK ลืมผู้ใช้ก่อนลบ session ที่เก็บไว้ `currentUser === null` จึงไม่พิสูจน์อะไร หลังครบ 3 วินาทีหรือถูกปฏิเสธ หน้าแสดง `end-failed` พร้อมปุ่มลองใหม่ คำสั่งเดิมไม่ถูกยกเลิก และไม่มีสองคำสั่งพร้อมกัน
-- **refresh token เป็นเพียงสัญญาณประกอบ** ถ้าเปลี่ยน ระบบงด sign out และงด retry อัตโนมัติ แต่ไม่ถือว่าเป็นการ sign in ใหม่ ไม่เก็บ token ใน storage, Pinia, URL, audit หรือ log
+- **refresh token เป็นเพียงสัญญาณประกอบ** ค่าที่เปลี่ยนไม่ถือว่าเป็นการ sign in ใหม่ แต่ทำให้คำตอบที่ถามไว้ก่อนหน้าไม่แน่ชัดพอที่จะ sign out ไม่เก็บ token ใน storage, Pinia, URL, audit หรือ log
+- **session ใหม่เริ่มจากศูนย์** แม้เป็นบัญชีเดิม ระบบล้าง user และสิทธิ์ก่อนอ่าน profile ของ session ใหม่ ถ้าอ่านไม่ได้ หน้าในแอปไป `/login` พร้อมปุ่ม "ลองตรวจสอบอีกครั้ง" และ `returnTo` โดยเก็บ Firebase session ไว้ ส่วน token refresh ของ session เดิมไม่ล้างอะไร
+- **sign out อัตโนมัติต้องยืนยัน session ก่อน** ครอบคลุม profile ที่ไม่มีหรือถูกปิด, คำเชิญที่ถูกปฏิเสธ, การกู้ผลของ accept, สาม code ในตาราง และการลอง sign out ซ้ำ ถ้า refresh token เปลี่ยนระหว่างทาง ระบบอ่าน profile ใหม่ก่อน รวมไม่เกินสามครั้ง ยังไม่แน่ชัดก็เป็น `unavailable` ส่วน logout ที่ผู้ใช้สั่งเองไม่ผ่านเงื่อนไขนี้
+
+ผลของ refresh token ที่เปลี่ยนระหว่างคำขอ API ขึ้นกับว่าเปลี่ยนเมื่อใด
+
+| เปลี่ยนเมื่อใด | ผล |
+|---|---|
+| ก่อนตัดสินใจ retry คือระหว่างที่คำขอแรกยังไม่ตอบ | ไม่ retry เองแม้ได้ `TOKEN_EXPIRED` และไม่ sign out แม้ได้ `TOKEN_REVOKED` หน้าแสดงข้อความพร้อมปุ่ม "ลองอีกครั้ง" |
+| จาก refresh ที่ระบบสั่งเอง หลังตัดสินใจ retry แล้ว | ส่งคำขอครั้งที่สองตามปกติ ถ้า uid และ `auth_time` ยังตรง และใช้คำตอบที่สำเร็จได้ ถ้าครั้งนี้ได้ `TOKEN_REVOKED` จะยังไม่ sign out จนผู้ใช้กดลองอีกครั้ง |
 
 สถานะที่มี: `initializing`, `signed-out`, `loading`, `active`, `pending-invite`, `unavailable`, `ending`, `end-failed` มีเพียง `active` ที่ตั้ง `user`
+
+code ทุกตัวในตารางมีผลเมื่อมาพร้อม HTTP 401 เท่านั้น code เดียวกันที่มากับ status อื่นนับตาม status นั้น
 
 | คำตอบ | ผลกับ session | ลองใหม่ |
 |---|---|---|
@@ -761,10 +772,21 @@ F122 คือสองจุดที่ตรวจสถานะบัญช
 - ผู้ที่ยังไม่มี profile เป็น `pending-invite` เข้าแอปไม่ได้ ออกจากหน้าโดยยังไม่ accept หรืออีเมลไม่ตรง ระบบ sign out ให้ ส่วนผู้ที่มี profile คง session ไว้เสมอ
 - accept ส่งครั้งเดียว ถ้าคำตอบหาย ระบบอ่าน profile หนึ่งครั้งแทนการส่งซ้ำ `Already processed` และ `Profile exists` ไม่ถูกบอกว่า "รับคำเชิญสำเร็จ"
 - ออกจากหน้าระหว่าง accept: คำตอบยังมีผลกับ session ที่ส่ง แต่ไม่มีผลกับบัญชีที่ login เข้ามาแทน
+- ผลตรวจคำเชิญเป็นของลิงก์และ session ที่ถาม ถ้ามีคนอื่นลงชื่อเข้าระหว่างรอ ระบบตรวจใหม่ให้คนนั้นแทนการ sign out ด้วยผลเดิม
+- เปิดลิงก์คำเชิญอื่นใน tab เดิมเริ่มใหม่ทั้งหมด ผลของลิงก์ก่อนหน้าไม่มีผลกับหน้า ลิงก์ที่ไม่มี code จบ session ของผู้ที่ยังไม่มี profile
 
 #### Audit ของหน้าแดชบอร์ด
 
 `view` บันทึกเมื่อ server ออก proxy URL ให้ session ที่เปิดหน้านั้น หมายความว่า server อนุญาต ไม่ได้พิสูจน์ว่ารายงานแสดงสำเร็จ `denied` บันทึกเมื่อได้ 403 หรือเมื่อ client ปฏิเสธก่อนแล้ว แต่ละ action บันทึกหนึ่งครั้งต่อการเปิดหน้า ส่วน 401, 404 และ 5xx ไม่บันทึก
+
+หน้าแดชบอร์ดแยกสี่อย่างที่มีอายุต่างกัน
+
+| สิ่งที่เก็บ | อายุ |
+|---|---|
+| visit | ตั้งแต่เปิดหน้าจนออก หรือจนมีการ sign in ใหม่ |
+| รายการ audit ที่ส่งแล้ว | เท่ากับ visit การกดลองใหม่และ token refresh ไม่เริ่มนับใหม่ |
+| คำขอ embed | การกดหนึ่งครั้ง คำตอบของครั้งก่อนที่มาช้าถูกทิ้ง |
+| context ที่ใช้ตรวจคำขอ | ตั้งใหม่ทุกครั้งที่กด ถ้า refresh token เปลี่ยนแต่ยังเป็น session เดิม |
 
 #### มติเจ้าของสำหรับ PR-1c
 
@@ -803,6 +825,9 @@ SDK ฟังการเปลี่ยนแปลงจาก tab อื่�
 - sign in บัญชีเดิมจากอีก tab ภายในวินาทีเดียวกันแยกจาก token refresh ไม่ได้ เพราะ `auth_time` เท่ากัน และบน emulator refresh token เป็นค่าเดียวต่อบัญชี
 - ถ้าบัญชีถูกปิดที่ Firebase Auth แล้วผู้ใช้ reload SDK จะ sign out เองก่อนที่แอปทำงาน หน้า login จึงไม่มีเหตุผลแสดง
 - ช่วงเปลี่ยนเวอร์ชัน tab ที่โหลดเวอร์ชันเดิมจะย้าย session ใน localStorage ชั่วขณะ tab เวอร์ชันใหม่อาจเห็นว่าถูก sign out
+- ถ้าอ่าน token ไม่ได้ตอนที่ Firebase แจ้งเหตุการณ์ของบัญชีเดิม ระบบถือว่าเป็น token refresh
+- ระหว่างอ่าน profile ของ session ใหม่ (ไม่เกิน 15 วินาที) user และสิทธิ์ใน store ว่างแล้ว แต่เนื้อหาที่หน้าแสดงไปแล้วอาจยังเห็นอยู่จนได้ผล
+- การกลับจาก bfcache จริงยังไม่ได้พิสูจน์ ดู [T41](#t41-และ-bfcache)
 - ข้อความของ 401 และ 503 บนหน้าอื่นยังเหมือนเดิม (D4)
 
 #### การทดสอบ PR-1c
@@ -810,7 +835,30 @@ SDK ฟังการเปลี่ยนแปลงจาก tab อื่�
 - Unit: [authSession.test.ts](../../tests/utils/authSession.test.ts), [authFailure.test.ts](../../tests/utils/authFailure.test.ts), [returnTo.test.ts](../../tests/utils/returnTo.test.ts), [useAuth.test.ts](../../tests/composables/useAuth.test.ts)
 - SDK จริงบน Auth Emulator: [authClient.emulator.test.ts](../../tests/emulator/authClient.emulator.test.ts)
 - Chrome จริงบน emulator รวมสอง tab ใช้สคริปต์ชั่วคราวที่ไม่ได้อยู่ใน repo
+- คำเชิญ: [inviteAccept.test.ts](../../tests/utils/inviteAccept.test.ts)
 - ผล emulator ไม่ใช่หลักฐานของ production หลัง release ทำ TC 1.1.7, 1.1.8, 1.2.7 และ 2.3.17
+
+#### T41 และ bfcache
+
+| ระดับ | สถานะ |
+|---|---|
+| Unit จำลอง `pageshow` ที่ `persisted` เป็นจริง | ผ่าน |
+| Chrome กด Back หลัง logout บน emulator | ผ่าน ไม่เห็นข้อมูลของ session เดิม |
+| เบราว์เซอร์คืนหน้าจาก bfcache จริง | ยังไม่ได้พิสูจน์ Chrome ไม่ใช้ bfcache บน dev server และแจ้งเหตุผล `MainResourceHasCacheControlNoStore`, `WebSocketUsedWithCCNS` และ `BrowsingInstanceNotSwapped` |
+
+#### Fix Round 1 ของ PR-1c
+
+แก้ในเครื่องแล้ว 27 ธ.ค. 2569 รอ Codex ตรวจอิสระก่อนปิดรายการ
+
+| รายการ | ปัญหา | สิ่งที่แก้ |
+|---|---|---|
+| F135 | sign in ใหม่ด้วยบัญชีเดิมแล้วอ่าน profile ไม่ได้ สิทธิ์เดิมยังค้าง | session ใหม่เริ่มจากศูนย์เสมอ |
+| F136 | code เดียวกันที่ไม่ใช่ 401 ทำให้ sign out หรือ retry ได้ | ตรวจ status คู่กับ code |
+| F137 | คำตอบที่ถามไว้ก่อน token เปลี่ยน sign out ได้ | ยืนยัน session ก่อน sign out อัตโนมัติทุกทาง |
+| F138 | หลัง token เปลี่ยน ปุ่ม "ลองอีกครั้ง" ใช้ context เดิมและไม่จบ session ที่ถูกยกเลิก | แยกอายุของ visit, audit, คำขอ และ context |
+| F139 | ผลตรวจคำเชิญเก่ากระทบ session หรือลิงก์ใหม่ | ผูกผลตรวจกับลิงก์และ session ที่ถาม |
+
+เจ้าของอนุมัติย้อนหลังให้แก้ [firebase.ts](../../app/plugins/firebase.ts) เฉพาะเรื่อง[การรับรู้ข้าม tab](#การรับรู้ข้าม-tab) ไม่รวม plugin อื่น
 
 ### มติที่ใช้แทนข้อเสนอเดิม
 
