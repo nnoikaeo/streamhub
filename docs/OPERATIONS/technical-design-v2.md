@@ -425,13 +425,155 @@ Residual risks ที่ Emulator และข้อมูลสังเคร�
 
 ทุกกรณีไม่มี token ใหม่ ไม่มี redirect และรายงานไม่เปิด สิ่งที่ผู้ใช้รู้เพิ่มคือแดชบอร์ดถูกเก็บถาวร ซึ่งบัญชีที่ sign in อ่านจากเอกสารใน Firestore ได้อยู่แล้วจนถึงงาน rules รายการช่องที่ต่างกันตรึงไว้ใน [firestoreServiceAccess.test.ts](../../tests/composables/firestoreServiceAccess.test.ts) ข้อเสนอคือปิดใน PR-3b ซึ่งย้ายหน้า view ไปใช้การตัดสินร่วม รอเจ้าของและผู้รีวิวตัดสิน
 
+### PR-1b as built
+
+| ขั้น | สถานะ (26 ธ.ค. 2569) |
+|---|---|
+| Developer Validation | เสร็จในเครื่องด้วยข้อมูลสังเคราะห์และ emulator |
+| Independent Review | รอ |
+| Merged, Released, Deployed, Production Verified | ยัง |
+
+- **ขอบเขต:** §4.9 ส่วน server กับหน้า `/admin/users` ไม่แตะ `firestore.rules`, schema, dependency, CI หรือเวลาของ function การ sign out ฝั่ง client เป็นของ PR-1c
+- **โค้ดหลัก:** [firebaseAdmin.ts](../../server/utils/firebaseAdmin.ts) (environment, ตรวจ token), [auth.ts](../../server/middleware/auth.ts), [sessionRevocation.ts](../../server/utils/sessionRevocation.ts) (เวลา, guard, revoke, audit), [active.put.ts](<../../server/api/users/[uid]/active.put.ts>) และ [revoke-sessions.post.ts](<../../server/api/users/[uid]/revoke-sessions.post.ts>)
+
+#### มติของเจ้าของ (26 ธ.ค. 2569)
+
+| OD | มติ |
+|---|---|
+| 1 | ตรวจ `checkRevoked` 13 route รวม check-sharing และ route ใหม่ |
+| 2 | ตรวจไม่ได้ให้ปฏิเสธด้วย 503 `AUTH_CHECK_UNAVAILABLE` |
+| 3 | PUT ด้วยสถานะเดิมไม่มีผลใดเลย รวมถึงไม่ revoke |
+| 4 | Retry เฉพาะ `isActive === false` นอกนั้น 409 `ACCOUNT_NOT_DISABLED` |
+| 5 | Audit ทั้ง revoke ที่สำเร็จและไม่สำเร็จ |
+| 6 | Dialog ที่ไม่หายเอง ปุ่มลองใหม่ และปุ่มในแถวของบัญชีที่ปิด |
+| 7 | F122 แยก PR และเป็นเงื่อนไขก่อน Rel-1 |
+| 8 | เจ้าของตรวจ IAM ของ runtime ก่อน Rel-1 โดยอนุมัติแยก |
+| 9 | ไม่เพิ่ม schema และรับความเสี่ยงคงเหลือ 7 กรณีด้านล่าง |
+| 10 | ห้ามแก้บัญชี Auth ใน JSON mode และใน dev ที่ไม่ใช่ emulator ครบชุด |
+| 11 | Embed token อายุ 300 วินาทีเท่าเดิม ตรวจสดตอนแลก จึงใช้ได้อีกถ้าเปิดบัญชีกลับก่อนหมดอายุ |
+| 12 | ไม่มีบัญชี Auth: 200 พร้อม `auth-user-not-found` ไม่มีปุ่มลองใหม่ |
+
+#### Route ที่ตรวจ revocation (D6)
+
+| ผล | Route |
+|---|---|
+| ตรวจ (13) | `POST /api/embed/request`, `GET /api/audit`, `GET /api/audit/export`, `POST /api/audit/log`, `GET /api/health`, `POST /api/invitations`, `POST /api/invitations/bulk`, `PUT /api/invitations/:id`, `POST /api/invitations/reactivate`, `POST /api/invitations/accept`, `PUT /api/users/:uid/active`, `POST /api/users/:uid/revoke-sessions`, `POST /api/sheet/check-sharing` |
+| ยกเว้น (1) | `GET /api/invitations/check` อ่านอย่างเดียวและใช้ทันทีหลัง sign in |
+| ไม่ใช้ ID token (3) | `GET /api/invitations/verify`, `GET /api/embed/:token`, `GET /api/livez` |
+
+Route ใหม่ใต้ prefix ที่ป้องกันจะถูกตรวจเป็นค่าเริ่มต้น การยกเว้นระบุทั้ง method และ path [routeInventory.test.ts](../../tests/server/routeInventory.test.ts) เทียบทุกไฟล์กับตารางนี้
+
+#### ผลของการตรวจ token
+
+| HTTP | `code` | ความหมาย |
+|---|---|---|
+| 401 | `AUTH_MISSING`, `TOKEN_INVALID`, `TOKEN_EXPIRED`, `TOKEN_REVOKED`, `AUTH_USER_DISABLED`, `AUTH_USER_NOT_FOUND` | ตัวตนนี้ใช้ไม่ได้ |
+| 503 | `AUTH_CHECK_UNAVAILABLE` | ยังตรวจไม่ได้: init ล้ม, ดึง certificate ไม่ได้, network, สิทธิ์ของ service account, เกิน 5 วินาที หรือ error ที่ไม่รู้จัก |
+| 403 | — | มาจาก handler เท่านั้น |
+
+- ข้อความ 401 เดิมคงไว้ และเพิ่ม `code`
+- SDK ใช้ code เดียวกันทั้งลายเซ็นผิดและดึง certificate ไม่ได้ จึงแยกด้วยข้อความที่รู้จัก และมี test กับ SDK ตัวจริง ([verifyToken.test.ts](../../tests/server/verifyToken.test.ts))
+
+#### Environment
+
+- ตัดสินจากค่าตั้งก่อนดู Admin app ที่มีอยู่ เดิมถ้ามี app อยู่แล้วจะข้าม guard ของ emulator และ `getAdminDb()` ก็ไม่ดูผล init
+- App ที่มีอยู่และ app ที่สร้างใหม่ใช้กฎเดียวกันก่อนใช้งาน: ต้องเป็นโปรเจกต์เดียวกับที่ตั้งไว้ และนอก emulator ห้ามเป็น `demo-*` ทั้งตัว app และค่าที่ตั้ง app ที่สร้างเองแล้วไม่ผ่านจะถูกถอดออกจาก SDK และผลที่ปฏิเสธคงอยู่จนจบ process
+- App ที่ไม่บอกโปรเจกต์ใช้ได้เฉพาะนอก emulator ได้แก่ Application Default Credentials รวมถึงไฟล์ใน `GOOGLE_APPLICATION_CREDENTIALS` เพราะ SDK รู้โปรเจกต์ภายหลังเท่านั้น จึงเทียบตอนเริ่มไม่ได้
+- `?uid=` แทนตัวตนได้เฉพาะ dev + JSON mode + ไม่มี Authorization header + `/api/mock/**` หรือ `POST /api/embed/request` header ที่ว่างหรือผิดรูปถือว่ามี header
+
+| สภาพแวดล้อม | ตรวจ token | ปิดบัญชี / ยกเลิก session | เปิดบัญชี |
+|---|---|---|---|
+| Function ที่ deploy | ได้ | ได้ | ได้ |
+| Dev + emulator ครบทั้งสองตัว | ได้ | ได้ | ได้ |
+| Dev บน backend จริง หรือ production build ที่รันเอง | ได้ | 503 `AUTH_MUTATION_DISABLED` ไม่เขียน | ได้ตามเดิม |
+| JSON mode | ได้ถ้ามี credential | 503 `AUTH_MUTATION_DISABLED` | 503 ใช้ mock route แทน |
+| Emulator ตั้งไม่ครบ หรือ init ล้ม | 503 | 503 | 503 |
+
+`K_SERVICE` และ `FUNCTION_TARGET` เป็นเพียงตัวบ่งชี้ว่ารันบน function ตั้งเองได้ และไม่พิสูจน์ว่าเป็นโปรเจกต์ใด
+
+#### ปิดบัญชีแล้วยกเลิก session
+
+1. Transaction เดิมเขียนสถานะพร้อม audit
+2. หลัง commit จึง revoke ไม่เกินหนึ่งครั้งต่อคำขอ ไม่ revoke เมื่อเปิดบัญชี สถานะเดิม commit ล้ม หรือไม่รู้ผล commit
+3. เขียน audit `REVOKE_SESSIONS` หรือ `REVOKE_SESSIONS_FAILED` ลองได้สองครั้งด้วย id เดิม
+
+| `revoke.outcome` | ความหมาย | PUT | Retry |
+|---|---|---|---|
+| `revoked` | สำเร็จ | 200 | 200 |
+| `auth-user-not-found` | ไม่มีบัญชี Auth | 200 | 200 |
+| `failed` | Firebase ปฏิเสธ | 200 + warning | 503 `SESSION_REVOKE_FAILED` |
+| `unknown` | หมดเวลาหรือ network error อาจสำเร็จไปแล้ว | 200 + warning | 503 `SESSION_REVOKE_FAILED` |
+| `not-attempted` | เวลาไม่พอ หรือบัญชีถูกเปิดกลับแล้ว (`reason`) | 200 + warning | — |
+
+`warnings` มี `SESSION_REVOKE_FAILED` และ `AUDIT_WRITE_FAILED` พร้อมกันได้ เมื่อ commit สำเร็จและแอปยังควบคุม response อยู่ ความล้มเหลวของ revoke หรือ audit ไม่ทำให้ PUT เป็น 500
+
+**Commit ที่คำตอบหาย:** Firestore SDK รัน callback ซ้ำหลัง error ที่ commit อาจสำเร็จไปแล้ว รอบใหม่จะเห็นว่าบัญชีปิดอยู่และข้าม revoke โดยไม่เตือน หรือตอบ 403 ถ้า admin ปิดตัวเอง
+
+- คำขอหนึ่งใช้ audit id เดียว รอบใหม่อ่านเอกสารนั้นก่อน ถ้าผู้ทำ เป้าหมาย action และสถานะตรงกัน จึงถือเป็น commit ของคำขอนี้
+- ยืนยันไม่ได้: 503 `COMMIT_OUTCOME_UNKNOWN` และไม่ revoke
+
+#### หน้า `/admin/users`
+
+- ผลของบัญชี ผลของ session และผลการโหลดรายการแยกกัน โหลดรายการไม่สำเร็จไม่เปลี่ยนผลสองอย่างแรก แต่หน้าแสดงแถบ "ยังยืนยันไม่ได้ว่าตารางเป็นข้อมูลล่าสุด" พร้อมปุ่มโหลดใหม่ ปุ่มนี้อ่านอย่างเดียว ไม่ส่งคำสั่งเดิมซ้ำ
+- เมื่อออฟไลน์ Firestore ตอบ `getDocs` จาก cache ด้วยข้อมูลเดิมและไม่มี error หน้าจึงอ่านรายชื่อจาก server โดยตรงอีกครั้งแล้วเทียบกับตาราง ค่าใช้จ่ายคืออ่านรายชื่อเพิ่มหนึ่งรอบต่อการโหลดใหม่ รอไม่เกิน 15 วินาที
+- แถบหายได้ทางเดียว คือโหลดใหม่แล้วตรงกับ server รายการที่มาถึงเองภายหลังไม่ทำให้แถบหาย ไม่ว่ามาจาก cache คำขอเก่า หรือส่วนอื่นของหน้า แม้ข้อมูลจะกลับมาตรงกับผลที่ยืนยันไว้ก่อนหน้า
+- หน้าห้ามคำขอเก่าเขียนทับตารางไม่ได้ เพราะ `useAdminResource` ใช้ร่วมกันหลายหน้า จึงตรวจพบแทน: ถ้ารายการที่มาช้าต่างจากผลที่ยืนยันแล้ว หรือสถานะหรือรายชื่อบัญชีในตารางไม่ตรงกับผลนั้น แถบจะกลับมาและค้างไว้จนกว่าจะยืนยันใหม่ การแก้ชื่อหรือบทบาทตามปกติไม่ทำให้แถบขึ้น ข้อความใน dialog ที่เปิดอยู่เปลี่ยนตามด้วย
+- เปลี่ยนสถานะ ยกเลิก session และโหลดรายการ ทำได้ทีละอย่างต่อหน้าจอ กันที่ทั้งปุ่ม handler และ composable การทำพร้อมกันจากคนละหน้าจอหรือคนละ Admin ยังเป็นความเสี่ยงข้อ 1, 5 และ 6 ด้านล่าง
+
+#### เวลาของคำขอ
+
+Function มี 60 วินาที แอปวางแผนไว้ 50 นับจาก middleware ตัวเลขมาจากการแบ่งงบ ไม่ได้วัดจาก production
+
+| ส่วน | วินาที | ถ้าไม่พอ |
+|---|---|---|
+| ตรวจ token | 5 | 503 |
+| ก่อนเริ่ม transaction | เหลืออย่างน้อย 30 | 503 `REQUEST_DEADLINE_EXCEEDED` ยังไม่เขียน |
+| ก่อน revoke ใน Retry | เหลืออย่างน้อย 15 | เหมือนกัน |
+| Revoke | 8 | `unknown` หรือ `not-attempted` |
+| Audit รวมลองใหม่ | 5 | `AUDIT_WRITE_FAILED` |
+| กันไว้ตอบ | 2 | — |
+
+การหมดเวลาคือการเลิกรอ ไม่ใช่การยกเลิกงานของ SDK จึงไม่ตัด transaction ด้วย timer
+
+#### ความเสี่ยงคงเหลือที่เจ้าของรับแล้ว (OD-9)
+
+ระบบไม่รับประกันว่าตัด session ได้ทุกกรณี
+
+| # | กรณี | วิธีแก้ |
+|---|---|---|
+| 1 | Revoke ที่เรียกหลังผู้ใช้ sign in ใหม่ ตัด session ใหม่ด้วย | Sign in อีกครั้ง |
+| 2 | **Revoke ไม่สำเร็จแล้วเปิดบัญชีกลับ: session เดิมใช้ได้อีก** | ยกเลิก session ให้สำเร็จก่อนเปิดกลับ ถ้าเปิดแล้ว ให้ปิดใหม่ ดูว่ายกเลิก session สำเร็จ แล้วจึงเปิด |
+| 3 | Function หยุดหลัง commit: ไม่มี warning ค้างไว้ | หา `DEACTIVATE_USER` ที่ไม่มีรายการ `REVOKE_SESSIONS*` ตามมา แล้วใช้ปุ่มในแถว |
+| 4 | Sign in ในวินาทีเดียวกับ revoke: session นั้นรอด | Revoke ซ้ำขณะบัญชียังปิด |
+| 5 | Retry หลังเปิดบัญชีกลับ: 409 ป้องกันเฉพาะเมื่ออ่านเห็นว่าเปิดแล้ว | เหมือนข้อ 1 |
+| 6 | Retry พร้อมกับการเปิดบัญชีกลับ | เหมือนข้อ 1 |
+| 7 | บัญชีที่ปิดก่อน release ไม่ถูก revoke ย้อนหลัง | ใช้ปุ่มในแถวก่อนเปิดกลับ |
+
+#### Tests และขอบเขตของหลักฐาน
+
+- **ผลของ Claude (Dev) ในเครื่อง:** Vitest 2206 passed, 2 skipped (สองข้อเดิม); emulator tests 45 passed; rules emulator 524 passed; ทำโค้ดให้ผิด 65 แบบตาม M1–M28 และแบบเพิ่ม test จับได้ทุกแบบ; หน้า `/admin/users` ใน Chrome headless บน emulator
+- **A9 ส่วนของ PR-1b:** ปิดแล้วเปิดใน session เดียว, revoke ล้ม, retry หลัง sign in ใหม่ อยู่ใน [sessionRevocation.test.ts](../../tests/server/sessionRevocation.test.ts) และ [sessionRevocation.emulator.test.ts](../../tests/emulator/sessionRevocation.emulator.test.ts) ส่วนฝั่ง client เป็นของ 1c และ embed token ก่อนเปลี่ยน source เป็นของ 2b
+- **Emulator ไม่พิสูจน์:** การส่ง `checkRevoked` (SDK ตรวจเสมอเมื่อใช้ emulator จึงใช้ unit test), การตัด refresh token, ลายเซ็น token, IAM และเวลาจริงบน production
+- **ข้อจำกัดอื่น:**
+  - ก่อน R1 บัญชีที่ปิดหรือถูก revoke ยังอ่าน Firestore ตรงได้จน ID token หมดอายุ
+  - `requireActiveAdmin` ตอบ 403 เมื่ออ่านโปรไฟล์ผู้เรียกไม่ได้ ตามพฤติกรรมเดิม
+  - หน้าแดชบอร์ดยังไม่บอกสาเหตุของ 401 และ 503 จนถึง PR-1c
+  - F122 ยังอยู่ที่ check-sharing การตรวจ revocation ไม่ได้แก้ข้อนี้
+
+#### ต้องทำก่อนและหลัง Rel-1
+
+1. F122 เข้า `develop` แล้ว (OD-7)
+2. เจ้าของยืนยันว่า service account ของ function มี `firebaseauth.users.get` และ `firebaseauth.users.update` ถ้าไม่มี route ทั้ง 13 จะตอบ 503 (OD-8) และยืนยันว่า credential เป็นของโปรเจกต์เดียวกับ `GCLOUD_PROJECT` หรือ `NUXT_PUBLIC_FIREBASE_PROJECT_ID` ถ้าไม่ตรง server จะปฏิเสธทุกคำขอที่ใช้ Admin SDK
+3. ยืนยันว่า runtime มี `K_SERVICE` หรือ `FUNCTION_TARGET`
+4. หลัง deploy ทำ TC 3.2.21
+
 ### มติที่ใช้แทนข้อเสนอเดิม
 
 | หัวข้อเดิม | ข้อกำหนดที่ใช้ |
 |---|---|
 | §4.1–4.4, §7.2, §8 | ยึดลำดับ §7.2 และ A3–A6 ตรวจ freeze กับ run ID ใน transaction ป้องกัน migration ซ้อน และตรวจข้อมูลเดิมราย ID ก่อนปลด freeze ต้องซ้อมและรออนุมัติก่อนดำเนินการจริง |
 | §4.5–4.8, §5 | ช่วงแรกใช้ Archive เป็นหลัก เฉพาะ Admin จัดการ grants ส่วน Moderator archive ได้ในขอบเขตพร้อม audit แต่ยังแก้ restrictions, inheritance หรือย้าย folder ไม่ได้ ย้ายการมอบหมาย Moderator ไป Server และแยก PR ปิด Hard Delete ของ users, dashboards และ folders (รวมโฟลเดอร์ว่าง) ชั่วคราวทั้ง UI และ Rules ก่อน R1 (มติ 24 ธ.ค. 2569 ขยายจากเดิมที่ปิดเฉพาะ User Delete) แทนข้อความ "users delete ยังเป็น client" ใน §4.8, §5 และ V7 |
-| §4.9 | ใช้ A9 สำหรับ session และ token ที่ออกแล้ว รายการ route ที่ตรวจ revocation จะเสนอใน PR-1b |
+| §4.9 | ใช้ A9 สำหรับ session และ token ที่ออกแล้ว ส่วน server ยึด [PR-1b as built](#pr-1b-as-built) รวมรายการ route ที่ตรวจ revocation, ผลของ revoke และเงื่อนไขของคำตอบ 200 |
 | §7, §9–12 | เลือก Full Scope ประเมินกำหนดการใหม่หลัง 5 PR แรก วันที่ในต้นฉบับเป็นเพียงข้อเสนอ Pilot ผู้ใช้จริงข้ามบริษัทต้องรอ B และ R2 |
 
 ## ต้นฉบับ Technical Design v2 ณ 23 ธันวาคม 2569

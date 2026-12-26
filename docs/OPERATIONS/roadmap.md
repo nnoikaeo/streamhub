@@ -422,12 +422,18 @@ Progress:
   - `/api/livez` added, `/api/thumbnail` removed
   - Known limit, older than this PR: the dashboard page still decides access with the client's own check, so "archived" can show to someone the server refuses for a folder restriction or a folder cycle. No report opens. Proposed for PR-3b
   - It does not close a report that is already open (B4), the Looker or Sheets URL itself, or a moderator undoing an archive (2b, 3a, R1)
-- [ ] PR-1b onward: not started, each waiting on its own approval
+- [ ] **PR-1b — session revocation and account checks**: implemented on `feat/pr-1b-session-revocation`, Draft PR into `develop`, waiting for independent review. **Not merged, released or verified on production.** Details: [Technical Design v2 § PR-1b](technical-design-v2.md#pr-1b-as-built)
+  - Turning an account off now ends its Firebase Auth sessions, after the commit. A failure leaves the account off and is shown in a dialog; `POST /api/users/:uid/revoke-sessions` and a button on the row try again
+  - 13 routes check the token against the live Auth account (D6). A bad token is 401 with a code; a check that could not be made is 503, never let through
+  - The emulator guard no longer steps aside for an Admin app that already exists, and `?uid=` stands in for a sign-in only in local JSON mode without an Authorization header
+  - Owner decisions OD-1 to OD-12 (2026-12-26) are in the design section. OD-9 accepts that ending a session is not guaranteed: **after a failed revoke, end the sessions before turning the account back on**
+  - **Before Rel-1:** F122 in its own PR (OD-7), the owner's check of the runtime service account's Auth permissions (OD-8), then TC 3.2.21 after the deploy
+- [ ] PR-1c onward: not started, each waiting on its own approval
 
 Scope and timeline (2026-12-23):
 
 - **Full scope**, with D3/D4/D5 as amended: grants stay admin-only, moderator folder moves are paused, and archive is the main operation at first
-- D6: PR-1b proposes the list of routes that use `checkRevoked`
+- D6: PR-1b proposes the list of routes that use `checkRevoked`. Settled by OD-1 (2026-12-26): 13 routes, listed in [Technical Design v2 § PR-1b](technical-design-v2.md#pr-1b-as-built)
 - No timeline is locked. Actual effort, review wait and revision rounds are recorded from PR-0a on, and the timeline is re-estimated after the first five Development PRs. PR-0c.1 is the fourth (decided 2026-12-24) and PR-0c.2a the fifth, merged 2026-12-24, so the re-estimate is due now; it is in review and no date is set here until it is approved. PR-0c.2b is a Configuration PR and does not count, as long as it holds only the pin, comments, docs and the one expected literal of M1 — anything more needs a new decision
 
 Actual timeline (ICT, 2026-12-23 to 26), from reflog, commits and GitHub events. Lead time runs from the branch's creation to the merge. Work done before the branch existed (reading, design) has no timestamp and is not counted. The arrival of each review was recovered afterwards from the working sessions; the split into development, review wait and revision is in the second table.

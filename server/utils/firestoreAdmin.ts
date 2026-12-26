@@ -19,13 +19,14 @@ export function isFirestoreMode(): boolean {
  * Get an Admin Firestore instance.
  * Calls ensureAdminInitialized() internally so callers do not need to depend on
  * auth middleware having run first. Returns null if Admin SDK is not available
- * (e.g., local dev without credentials).
+ * (e.g., local dev without credentials) — also when an app exists but
+ * initialization was refused: an app on its own does not say which backend this
+ * process is meant to use (F126).
  */
 export function getAdminDb(): Firestore | null {
-  ensureAdminInitialized()
-  const apps = getApps()
-  if (apps.length === 0) return null
-  return getFirestore(apps[0]!)
+  if (!ensureAdminInitialized()) return null
+  const app = getApps().find(a => a.name === '[DEFAULT]')
+  return app ? getFirestore(app) : null
 }
 
 /**
