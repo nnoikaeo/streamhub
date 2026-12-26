@@ -381,6 +381,9 @@ describe.each([['Firestore', true], ['JSON', false]] as const)('embed proxy — 
         const { token } = await mint(uid, 'd_live')
         await setUser(uid, { isActive: false })
         expectRefused(await redeemAs(uid, token!), 403)
+        // T32 / OD-11 — turned back on within the token's 300 s, it opens again
+        await setUser(uid, { isActive: true })
+        expect((await redeemAs(uid, token!)).status).toBe(302)
       })
 
       it('admin demoted to user, on an archived dashboard', async () => {

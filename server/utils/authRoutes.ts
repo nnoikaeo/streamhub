@@ -40,3 +40,33 @@ export function isProtectedRoute(pathname: string): boolean {
 export function isPublicRoute(pathname: string): boolean {
   return PUBLIC_ROUTES.includes(pathname)
 }
+
+/**
+ * Must the token also be checked against the live Auth account (revoked,
+ * disabled, deleted)? Every protected production route, unless named here by
+ * method **and** path — a new route is checked until someone decides otherwise.
+ *
+ * - `GET /api/invitations/check` runs right after sign-in, for a caller who may
+ *   have no profile yet, and only reads.
+ * - `/api/mock/**` is a 404 outside dev (blockMockApi.ts).
+ */
+export const REVOCATION_EXEMPT = ['GET /api/invitations/check']
+
+export function needsRevocationCheck(method: string, pathname: string): boolean {
+  if (pathname.startsWith('/api/mock/')) return false
+  return !REVOCATION_EXEMPT.includes(`${method} ${pathname}`)
+}
+
+/**
+ * Where local JSON mode may name the caller by `?uid=` when the request carries
+ * no Authorization header at all: the routes the JSON client sends it to
+ * (useJSONMockService.ts), and nothing that reads or writes Firestore accounts.
+ */
+export function allowsDevUidFallback(method: string, pathname: string): boolean {
+  return pathname.startsWith('/api/mock/') || (method === 'POST' && pathname === '/api/embed/request')
+}
+
+/** `nuxt dev`. Constant `false` in a production build, so dev-only branches drop out of it. */
+export function isDevRuntime(): boolean {
+  return !!import.meta.dev
+}

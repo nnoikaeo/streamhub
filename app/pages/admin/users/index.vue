@@ -7,6 +7,7 @@ import { useAdminBreadcrumbs } from '~/composables/useAdminBreadcrumbs'
  *
  * Features:
  * - Display all users in DataTable
+ * - "ยกเลิก session" on a disabled account, for when that failed or never ran (PR-1b)
  * - Edit and Toggle Active. Hard delete is closed (see app/utils/hardDelete.ts)
  * - Filter by role, company, group, active status
  * - Download the filtered list as CSV (ชื่อ นามสกุล บริษัท กลุ่ม gmail สถานะ) to compare with the One Data PIC sheet
@@ -46,7 +47,7 @@ import { useAdminBreadcrumbs } from '~/composables/useAdminBreadcrumbs'
 import { ref, computed, onMounted, watch } from 'vue'
 import type { User } from '~/types/dashboard'
 import type { UserFormSubmitPayload } from '~/components/admin/forms/UserForm.vue'
-import { useAdminUsers } from '~/composables/useAdminUsers'
+import { useAdminUsers, sessionNotice, sessionErrorNotice, type SessionNotice } from '~/composables/useAdminUsers'
 import { useAdminCompanies } from '~/composables/useAdminCompanies'
 import { useAdminRegions } from '~/composables/useAdminRegions'
 import { useAdminFolders } from '~/composables/useAdminFolders'
@@ -73,7 +74,7 @@ definePageMeta({
 console.log('📄 [admin/users/index.vue] Users management page initialized')
 
 // States
-const { users, loading, fetchUsers, updateUser, setUserActive } = useAdminUsers()
+const { users, loading, fetchUsers, updateUser, setUserActive, revokeSessions } = useAdminUsers()
 const { companies, fetchCompanies } = useAdminCompanies()
 const { regions, fetchRegions } = useAdminRegions()
 const { folders, fetchFolders, updateFolder, buildFolderTree } = useAdminFolders()
@@ -100,6 +101,8 @@ const {
 })
 
 const { showToast } = useAppToast()
+const { isFirestore } = useServiceMode()
+const authStore = useAuthStore()
 
 // Debug: Log state changes
 watch(() => showUserModal.value, (newVal) => {
@@ -136,6 +139,8 @@ const columns = [
   { key: 'company', label: 'บริษัท', sortable: true, width: '105px', align: 'center' as const },
   { key: 'groups', label: 'กลุ่ม', width: '130px' },
   { key: 'isActive', label: 'สถานะ', sortable: true, width: '85px', isStatusColumn: true },
+  // Firebase Auth sessions: nothing to end in JSON mode
+  ...(isFirestore ? [{ key: 'session', label: 'Session', width: '130px', align: 'center' as const }] : []),
 ]
 
 /**
@@ -296,24 +301,64 @@ const performSaveUser = async (payload: UserFormSubmitPayload) => {
  * so the change is audited with the verified admin as actor.
  */
 const confirmToggleActive = async () => {
-  if (!userToToggle.value) return
+  if (!userToToggle.value || switching.value) return
   const user = userToToggle.value
   const newStatus = !user.isActive
+  switching.value = true
   try {
-    await setUserActive(user.uid, newStatus)
-    showToggleDialog.value = false
+    const report = await setUserActive(user.uid, newStatus)
     showToast(
       newStatus
         ? `เปิดใช้งาน ${userLabel(user)} เรียบร้อยแล้ว`
         : `ปิดใช้งาน ${userLabel(user)} เรียบร้อยแล้ว`
     )
-    userToToggle.value = null
+    openSessionNotice(user, sessionNotice(report, userLabel(user), user.uid === authStore.user?.uid))
   } catch (error) {
-    console.error('❌ Error toggling user status:', error)
+    console.error('❌ Error toggling user status:', getErrorStatus(error))
+    const notice = sessionErrorNotice(error, 'status', userLabel(user))
+    if (notice) openSessionNotice(user, notice)
+    else showToast('เกิดข้อผิดพลาดในการเปลี่ยนสถานะผู้ใช้', 'error')
+  } finally {
+    switching.value = false
     showToggleDialog.value = false
-    showToast('เกิดข้อผิดพลาดในการเปลี่ยนสถานะผู้ใช้', 'error')
     userToToggle.value = null
   }
+}
+
+/** One status change or session request at a time: a second click does nothing */
+const switching = ref(false)
+const endingSessionsOf = ref<string | null>(null)
+
+/** Stays open until the admin closes it — a toast would be gone in seconds */
+const sessionDialog = ref<(SessionNotice & { user: User }) | null>(null)
+
+const openSessionNotice = (user: User, notice: SessionNotice | null) => {
+  sessionDialog.value = notice && { ...notice, user }
+}
+
+/** End a disabled account's sessions: the row's button and the dialog's retry */
+const endSessions = async (user: User) => {
+  if (endingSessionsOf.value) return
+  endingSessionsOf.value = user.uid
+  try {
+    const report = await revokeSessions(user.uid)
+    const notice = sessionNotice(report, userLabel(user))
+    openSessionNotice(user, notice)
+    if (!notice) showToast(`ยกเลิก session ของ ${userLabel(user)} แล้ว`)
+  } catch (error) {
+    console.error('❌ Error ending sessions:', getErrorStatus(error))
+    const notice = sessionErrorNotice(error, 'revoke', userLabel(user))
+    openSessionNotice(user, notice)
+    if (!notice) showToast('ยกเลิก session ไม่ได้', 'error')
+  } finally {
+    endingSessionsOf.value = null
+  }
+}
+
+const onSessionDialogConfirm = () => {
+  const dialog = sessionDialog.value
+  if (dialog?.canRetry) void endSessions(dialog.user)
+  else sessionDialog.value = null
 }
 
 const clearFilters = () => {
@@ -508,6 +553,19 @@ const groupBadgeClass = (id: string) => GROUP_COLOURS.has(id) ? `group-badge--${
               >{{ chip.name }}</span>
             </div>
           </template>
+          <template #cell-session="{ item }">
+            <button
+              v-if="item.isActive === false"
+              type="button"
+              class="theme-btn theme-btn--ghost theme-btn--sm"
+              :disabled="endingSessionsOf !== null"
+              title="ตัดการเข้าสู่ระบบเดิมของบัญชีที่ปิดอยู่ ทำให้สำเร็จก่อนเปิดบัญชีกลับ"
+              @click="endSessions(item)"
+            >
+              {{ endingSessionsOf === item.uid ? 'กำลังยกเลิก…' : 'ยกเลิก session' }}
+            </button>
+            <span v-else>—</span>
+          </template>
         </DataTable>
       </template>
 
@@ -539,12 +597,25 @@ const groupBadgeClass = (id: string) => GROUP_COLOURS.has(id) ? `group-badge--${
         :title="userToToggle?.isActive ? 'ปิดใช้งานผู้ใช้' : 'เปิดใช้งานผู้ใช้'"
         :message="userToToggle?.isActive
           ? `คุณแน่ใจว่าต้องการปิดใช้งาน ${nameWithEmail(userToToggle)} หรือไม่? ผู้ใช้จะไม่สามารถเข้าสู่ระบบได้`
-          : `คุณแน่ใจว่าต้องการเปิดใช้งาน ${nameWithEmail(userToToggle)} หรือไม่?`"
-        :loading="loading"
+          : `คุณแน่ใจว่าต้องการเปิดใช้งาน ${nameWithEmail(userToToggle)} หรือไม่?${isFirestore ? ' ถ้ายังไม่ได้ยกเลิก session ให้สำเร็จ session เดิมอาจกลับมาใช้งานได้ ให้กด ยกเลิก session ในแถวนี้ก่อน' : ''}`"
+        :loading="switching || loading"
         :is-danger="userToToggle?.isActive"
         :confirm-text="userToToggle?.isActive ? 'ปิดใช้งาน' : 'เปิดใช้งาน'"
         @confirm="confirmToggleActive"
         @cancel="showToggleDialog = false; userToToggle = null"
+      />
+
+      <!-- What became of the sessions; closes only when the admin says so -->
+      <ConfirmDialog
+        :is-open="sessionDialog !== null"
+        :title="sessionDialog?.title ?? ''"
+        :message="sessionDialog?.message ?? ''"
+        :confirm-text="sessionDialog?.canRetry ? 'ลองยกเลิก session อีกครั้ง' : 'รับทราบ'"
+        cancel-text="ปิด"
+        :hide-cancel="!sessionDialog?.canRetry"
+        :loading="endingSessionsOf !== null"
+        @confirm="onSessionDialogConfirm"
+        @cancel="sessionDialog = null"
       />
     </AdminPageContent>
   </PageLayout>

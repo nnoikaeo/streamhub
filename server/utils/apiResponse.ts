@@ -6,9 +6,15 @@ export function sendForbidden(event: H3Event, message: string) {
   return { success: false, error: 'Forbidden', message }
 }
 
-export function sendUnauthorized(event: H3Event, message: string) {
+/** `code` is for the client to act on; the message is for people */
+export function sendUnauthorized(event: H3Event, message: string, code?: string) {
   setResponseStatus(event, 401)
-  return { success: false, error: 'Unauthorized', message }
+  return { success: false, error: 'Unauthorized', message, ...(code ? { code } : {}) }
+}
+
+export function sendServiceUnavailable(event: H3Event, message: string, code: string) {
+  setResponseStatus(event, 503)
+  return { success: false, error: 'Service Unavailable', message, code }
 }
 
 export function sendNotFound(event: H3Event, message: string) {

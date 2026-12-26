@@ -6,9 +6,14 @@
  * can change the status; the user write and its audit entry land together or
  * not at all; and a call that finds the account already in the wanted state
  * writes nothing and logs nothing.
+ *
+ * Since PR-1b turning an account off also ends its sessions, after the commit.
+ * Every case here counts the revokes too; how a revoke can go wrong is in
+ * sessionRevocation.test.ts.
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { revokeUserTokens } from '../../server/utils/firebaseAdmin'
 import type { H3Event } from 'h3'
 import { createFakeDb, type FakeDb } from './fakeFirestore'
 import handler from '../../server/api/users/[uid]/active.put'
@@ -18,6 +23,11 @@ let fake: FakeDb
 vi.mock('../../server/utils/firestoreAdmin', () => ({
   isFirestoreMode: () => true,
   getAdminDb: () => fake.db,
+}))
+
+vi.mock('../../server/utils/firebaseAdmin', async importOriginal => ({
+  ...await importOriginal<typeof import('../../server/utils/firebaseAdmin')>(),
+  revokeUserTokens: vi.fn(async () => {}),
 }))
 
 function user(uid: string, role: string, isActive = true) {
@@ -57,10 +67,15 @@ async function statusOf(promise: Promise<unknown>): Promise<number | 'ok'> {
   }
 }
 
-const audits = () => fake.all('audit-log')
+/** Entries about the account change; the revoke writes its own */
+const audits = () => fake.all('audit-log').filter(a => !String(a.action).includes('REVOKE'))
+const revokeAudits = () => fake.all('audit-log').filter(a => String(a.action).includes('REVOKE'))
+const revokes = () => vi.mocked(revokeUserTokens).mock.calls.map(c => c[0])
 
 beforeEach(() => {
   vi.clearAllMocks()
+  // The deployed function: the only place outside the emulators that may revoke
+  vi.stubEnv('K_SERVICE', 'server')
   seed()
 })
 
@@ -78,7 +93,8 @@ describe('PUT /api/users/:uid/active — who may call it', () => {
     expect(await statusOf(handler(event()))).toBe(status)
     expect(fake.commits()).toBe(0)
     expect(fake.doc('users', 'plain_user')!.isActive).toBe(true)
-    expect(audits()).toHaveLength(0)
+    expect(fake.all('audit-log')).toHaveLength(0)
+    expect(revokes()).toEqual([])
   })
 
   it.each(refused)('$name — activating', async ({ event, status }) => {
@@ -127,6 +143,10 @@ describe('PUT /api/users/:uid/active — changing the status', () => {
       performedBy: 'admin_active',
       metadata: { uid: 'gone_user', before: false, after: true },
     })
+    // T36 — turning an account on ends nobody's session
+    expect(revokes()).toEqual([])
+    expect(revokeAudits()).toHaveLength(0)
+    expect(res).not.toHaveProperty('revoke')
   })
 
   it('writes only isActive and updatedAt, whatever else the body carries', async () => {
@@ -152,6 +172,9 @@ describe('PUT /api/users/:uid/active — no change, no audit', () => {
     // An empty transaction still commits in the fake; the doc itself is untouched
     expect(fake.doc('users', 'plain_user')).toEqual(afterFirst)
     expect(audits()).toHaveLength(1)
+    // T22 — the first call revoked; the repeat has no side effect of any kind
+    expect(revokes()).toEqual(['plain_user'])
+    expect(revokeAudits()).toHaveLength(1)
   })
 
   it('asking for the status the account already has writes and logs nothing', async () => {
@@ -159,7 +182,8 @@ describe('PUT /api/users/:uid/active — no change, no audit', () => {
     const res = await handler(tokenFor('admin_active')) as { changed: boolean }
     expect(res.changed).toBe(false)
     expect(fake.doc('users', 'gone_user')!.updatedAt).toBe('2000-01-01T00:00:00.000Z')
-    expect(audits()).toHaveLength(0)
+    expect(fake.all('audit-log')).toHaveLength(0)
+    expect(revokes()).toEqual([]) // T22
   })
 
   it('two admins racing to the same status leave one change and one audit', async () => {
@@ -173,6 +197,9 @@ describe('PUT /api/users/:uid/active — no change, no audit', () => {
     expect(fake.doc('users', 'plain_user')!.isActive).toBe(false)
     expect(audits()).toHaveLength(1)
     expect(audits()[0]).toMatchObject({ performedBy: 'admin_other' })
+    // T37 — only the request that made the change revokes
+    expect(revokes()).toEqual(['plain_user'])
+    expect(revokeAudits()).toHaveLength(1)
   })
 })
 
@@ -186,7 +213,10 @@ describe('PUT /api/users/:uid/active — the actor is re-checked in the transact
     })
     expect(await statusOf(handler(tokenFor('admin_active')))).toBe(403)
     expect(fake.doc('users', 'plain_user')!.isActive).toBe(true)
-    expect(audits()).toHaveLength(0)
+    expect(fake.all('audit-log')).toHaveLength(0)
+    // T35 — the callback ran twice and revoked in neither run
+    expect(fake.attempts()).toBe(2)
+    expect(revokes()).toEqual([])
   })
 
   it('an admin demoted while the request is in flight is refused', async () => {
@@ -209,6 +239,7 @@ describe('PUT /api/users/:uid/active — the actor is re-checked in the transact
       performedBy: 'admin_active',
       metadata: { uid: 'admin_active', before: true, after: false },
     })
+    expect(revokes()).toEqual(['admin_active'])
   })
 })
 
@@ -229,6 +260,7 @@ describe('PUT /api/users/:uid/active — a profile with no isActive field', () =
       action: wanted ? 'ACTIVATE_USER' : 'DEACTIVATE_USER',
       metadata: { uid: 'legacy_user', before: null, after: wanted },
     })
+    expect(revokes()).toEqual(wanted ? [] : ['legacy_user'])
   })
 
   it('a second identical call is then a no-op', async () => {
@@ -246,7 +278,8 @@ describe('PUT /api/users/:uid/active — failures leave no audit', () => {
     fake.failNextCommits(1)
     expect(await statusOf(handler(tokenFor('admin_active')))).toBe(500)
     expect(fake.doc('users', 'plain_user')!.isActive).toBe(true)
-    expect(audits()).toHaveLength(0)
+    expect(fake.all('audit-log')).toHaveLength(0)
+    expect(revokes()).toEqual([]) // T33
   })
 
   it('404 for an unknown uid, with no audit', async () => {

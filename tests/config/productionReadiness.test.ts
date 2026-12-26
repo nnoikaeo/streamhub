@@ -59,11 +59,13 @@ describe('server/middleware/auth.ts — production path security', () => {
   })
 
   it('uid fallback is only inside the dev guard block', () => {
-    // Split source at the dev guard. Nuxt statically replaces both spellings at
-    // build time, so either is accepted — what matters is that the guard exists
-    // and everything BEFORE it is free of devMode.
-    const devGuard = authSource.match(/if \((?:process|import\.meta)\.dev\)/)
+    // Split source at the dev guard: it must exist, and everything BEFORE it
+    // must be free of devMode. The guard is `isDevRuntime()` (so a test can turn
+    // it on), which has to be Nuxt's own build-time constant and nothing else.
+    const devGuard = authSource.match(/if \(isDevRuntime\(\) && !isFirestoreMode\(\)/)
     expect(devGuard).not.toBeNull()
+    const routes = readFileSync(resolve(ROOT, 'server/utils/authRoutes.ts'), 'utf8')
+    expect(routes).toMatch(/function isDevRuntime\(\): boolean \{\s*return !!import\.meta\.dev\s*\}/)
 
     const beforeDevGuard = authSource.slice(0, devGuard!.index)
     expect(beforeDevGuard).not.toContain('devMode')

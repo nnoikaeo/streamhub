@@ -1,12 +1,23 @@
 import type { H3Event } from 'h3'
 import { getRequestURL, getHeader, getQuery } from 'h3'
-import { verifyIdToken, isFirebaseAdminAvailable } from '../utils/firebaseAdmin'
-import { sendUnauthorized } from '../utils/apiResponse'
-import { isProtectedRoute, isPublicRoute } from '../utils/authRoutes'
+import { verifyIdToken } from '../utils/firebaseAdmin'
+import { isFirestoreMode } from '../utils/firestoreAdmin'
+import { sendServiceUnavailable, sendUnauthorized } from '../utils/apiResponse'
+import { allowsDevUidFallback, isDevRuntime, isProtectedRoute, isPublicRoute, needsRevocationCheck } from '../utils/authRoutes'
+import { startRequestClock } from '../utils/sessionRevocation'
 
+/**
+ * Who is calling. A protected route's handler runs only with a verified token:
+ * 401 when the token is no good, 503 when that could not be checked — never a
+ * guess in either direction. What the caller may do (403) is the handler's.
+ *
+ * The one exception is local JSON mode, where the mock routes may take the
+ * caller from `?uid=`. Only a request with **no** Authorization header gets
+ * that: a header that is empty, malformed or fails verification is an answer,
+ * not an absence. It used to fall through to `?uid=`, in Firestore mode too.
+ */
 export default defineEventHandler(async (event: H3Event) => {
-  const url = getRequestURL(event)
-  const pathname = url.pathname
+  const pathname = getRequestURL(event).pathname
 
   // Only apply auth to protected API routes
   if (!isProtectedRoute(pathname)) {
@@ -18,59 +29,39 @@ export default defineEventHandler(async (event: H3Event) => {
     return
   }
 
-  // ─── DEV MODE: single early-return block ───
-  // In development, allow uid query param as auth fallback.
-  // This entire block is dead code in production builds (process.dev is false at build time).
-  if (import.meta.dev) {
-    const query = getQuery(event)
-    const uid = query.uid as string
-    const authHeader = getHeader(event, 'authorization')
+  startRequestClock(event)
+  const method = event.method
+  const authHeader = getHeader(event, 'authorization')
 
-    // If Bearer token is provided in dev, still try to verify it
-    if (authHeader?.startsWith('Bearer ') && isFirebaseAdminAvailable()) {
-      const token = authHeader.slice(7)
-      const decodedToken = await verifyIdToken(token)
-      if (decodedToken) {
-        event.context.auth = {
-          uid: decodedToken.uid,
-          email: decodedToken.email || null,
-          name: decodedToken.name || null,
-          picture: decodedToken.picture || null,
-          emailVerified: decodedToken.email_verified || false,
-        }
-        console.debug(`[auth] DEV verified token: uid=${decodedToken.uid}`)
-        return
-      }
-    }
-
-    // Fallback to uid query param in dev mode
-    if (uid) {
+  // Local dev only: `isDevRuntime()` is a constant `false` in a production build
+  if (isDevRuntime() && !isFirestoreMode() && authHeader === undefined && allowsDevUidFallback(method, pathname)) {
+    const uid = getQuery(event).uid
+    if (typeof uid === 'string' && uid) {
       event.context.auth = { uid, email: null, devMode: true }
       console.debug(`[auth] DEV fallback: uid=${uid}`)
     }
-    // Allow all requests through in dev mode (handlers check for missing auth)
+    // No uid: let it through — the mock handlers answer a missing caller themselves
     return
   }
 
-  // ─── PRODUCTION: strict auth — no fallbacks ───
-  const authHeader = getHeader(event, 'authorization')
-
+  // ─── PRODUCTION, and everything else: strict auth — no fallbacks ───
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    return sendUnauthorized(event, 'Missing or invalid Authorization header')
+    return sendUnauthorized(event, 'Missing or invalid Authorization header', 'AUTH_MISSING')
   }
 
-  const token = authHeader.slice(7)
-  const decodedToken = await verifyIdToken(token)
-
-  if (!decodedToken) {
-    return sendUnauthorized(event, 'Invalid or expired token')
+  const result = await verifyIdToken(authHeader.slice(7), needsRevocationCheck(method, pathname))
+  if (!result.ok) {
+    return result.status === 401
+      ? sendUnauthorized(event, 'Invalid or expired token', result.code)
+      : sendServiceUnavailable(event, 'Authentication could not be checked, try again', result.code)
   }
 
+  const { token } = result
   event.context.auth = {
-    uid: decodedToken.uid,
-    email: decodedToken.email || null,
-    name: decodedToken.name || null,
-    picture: decodedToken.picture || null,
-    emailVerified: decodedToken.email_verified || false,
+    uid: token.uid,
+    email: token.email || null,
+    name: token.name || null,
+    picture: token.picture || null,
+    emailVerified: token.email_verified || false,
   }
 })

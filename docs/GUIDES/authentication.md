@@ -153,6 +153,35 @@ export default (to, from) => {
 - **Auto-refresh:** Firebase handles it
 - **Manual refresh:** Not needed (usually)
 
+### Server check of the ID token
+
+[server/middleware/auth.ts](../../server/middleware/auth.ts) runs before every protected API route. The handler runs only with a verified token.
+
+| Status | `code` | Meaning |
+|---|---|---|
+| 401 | `AUTH_MISSING`, `TOKEN_INVALID`, `TOKEN_EXPIRED` | No usable token |
+| 401 | `TOKEN_REVOKED`, `AUTH_USER_DISABLED`, `AUTH_USER_NOT_FOUND` | The Auth account no longer accepts this session |
+| 503 | `AUTH_CHECK_UNAVAILABLE` | The check could not be made. Nothing is wrong with the session: try again, do not sign out |
+| 403 | — | From the route: the account is known but not allowed |
+
+13 routes also look the account up in Firebase Auth, so a revoked token stops at once instead of within the hour. The list is in [Technical Design v2 § PR-1b](../OPERATIONS/technical-design-v2.md#pr-1b-as-built).
+
+### Turning an account off
+
+`PUT /api/users/:uid/active` saves the status with its audit entry, then ends the account's sessions in Firebase Auth. The second step can fail while the account is off. The admin then sees a dialog, and the row on `/admin/users` has an "ยกเลิก session" button that calls `POST /api/users/:uid/revoke-sessions`.
+
+**End the sessions before turning the account back on.** While it is off, the server refuses it either way. Once it is on again, a session that was never ended works again, and the button is gone. If that has happened:
+
+1. Turn the account off again.
+2. Check that no dialog appears, or press "ยกเลิก session" until it succeeds.
+3. Turn the account back on. The user signs in again.
+
+Look for a `DEACTIVATE_USER` audit entry with no `REVOKE_SESSIONS` or `REVOKE_SESSIONS_FAILED` after it: the server stopped in between, and the sessions were not ended. Accounts turned off before this was released were not either.
+
+An admin who turned off their own account cannot use the button. Another admin has to.
+
+If the page says the result is not known, reload, read the status in the table, and go on from there.
+
 ---
 
 ## Logout Implementation

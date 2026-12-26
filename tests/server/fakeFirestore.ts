@@ -12,9 +12,27 @@
  * commit — which is how a test interleaves two requests deterministically.
  * `failNextCommits` makes the next commits throw so a test can check that
  * nothing — no doc, no audit — is left behind.
+ *
+ * `nextCommits` queues commits that end in a gRPC error, **applied or not** —
+ * the case of a commit that worked but whose answer was lost. As in the real
+ * SDK (@google-cloud/firestore 7.11.6, transaction.js `isRetryableTransactionError`)
+ * the callback runs again after the retryable codes.
  */
 
 type Data = Record<string, unknown>
+
+/** The gRPC codes after which the SDK reruns a transaction callback */
+const RETRYABLE = new Set([1, 2, 4, 8, 10, 13, 14, 16])
+
+export interface CommitFault {
+  code: number
+  /** The writes were stored, only the answer was lost */
+  applied?: boolean
+  /** Runs before the callback does again — what somebody else did meanwhile */
+  then?: () => Promise<void>
+}
+
+const grpcError = (code: number) => Object.assign(new Error(`SENTINEL-GRPC ${code}`), { code })
 
 /** What the mocked `FieldValue.arrayUnion/arrayRemove` return */
 export interface ArrayOp { __arrayOp: 'union' | 'remove', values: unknown[] }
@@ -51,6 +69,11 @@ export function createFakeDb(seed: Record<string, Record<string, Data>> = {}) {
   let commits = 0
   let attempts = 0
   let hook: (() => Promise<void>) | null = null
+  let commitFaults: CommitFault[] = []
+  /** Called on every read of a document; may throw */
+  let onRead: ((name: string, id: string) => void) | null = null
+  /** Called instead of a plain `ref.set`; calls `apply` to store it */
+  let onSet: ((name: string, id: string, apply: () => void) => Promise<void>) | null = null
   const versions = new Map<string, number>()
   const versionOf = (name: string, id: string) => versions.get(`${name}/${id}`) ?? 0
   /** Every stored write goes through here, so reads can be validated */
@@ -76,7 +99,11 @@ export function createFakeDb(seed: Record<string, Record<string, Data>> = {}) {
       name,
       id,
       get: async () => snapOf(name, id),
-      set: async (data: Data) => { put(name, id, structuredClone(data)) },
+      set: async (data: Data) => {
+        const apply = () => put(name, id, structuredClone(data))
+        if (onSet) await onSet(name, id, apply)
+        else apply()
+      },
       update: async (data: Data) => {
         const current = col(name).get(id)
         if (!current) throw new Error(`NOT_FOUND: ${name}/${id}`)
@@ -143,18 +170,23 @@ export function createFakeDb(seed: Record<string, Record<string, Data>> = {}) {
       ...query(name),
       doc: (id: string) => docRef(name, id),
     }),
-    getAll: async (...refs: DocRef[]) => refs.map(r => snapOf(r.name, r.id)),
+    getAll: async (...refs: DocRef[]) => refs.map((r) => {
+      onRead?.(r.name, r.id)
+      return snapOf(r.name, r.id)
+    }),
     batch: () => {
       const writes: Write[] = []
       return { ...writeOps(writes), commit: async () => commit(writes) }
     },
-    runTransaction: async <T>(fn: (tx: unknown) => Promise<T>): Promise<T> => {
+    runTransaction: async <T>(fn: (tx: unknown) => Promise<T>, _options?: { readOnly?: boolean }): Promise<T> => {
+      let lastError: unknown
       for (let attempt = 1; attempt <= 5; attempt++) {
         attempts++
         const writes: Write[] = []
         /** Re-checked at commit: each returns false once what it read changed */
         const reads: (() => boolean)[] = []
         const readDoc = (r: DocRef) => {
+          onRead?.(r.name, r.id)
           const v = versionOf(r.name, r.id)
           reads.push(() => versionOf(r.name, r.id) === v)
           return snapOf(r.name, r.id)
@@ -169,18 +201,34 @@ export function createFakeDb(seed: Record<string, Record<string, Data>> = {}) {
           getAll: async (...refs: DocRef[]) => refs.map(readDoc),
           ...writeOps(writes),
         }
-        const result = await fn(tx)
+        let result: T
+        try {
+          result = await fn(tx)
+        } catch (error) {
+          lastError = error
+          if (RETRYABLE.has((error as { code?: number }).code ?? -1)) continue
+          throw error
+        }
         if (hook) {
           const run = hook
           hook = null
           await run()
         }
         if (reads.every(ok => ok())) {
+          const fault = writes.length > 0 ? commitFaults.shift() : undefined
+          if (fault) {
+            if (fault.applied) commit(writes)
+            await fault.then?.()
+            lastError = grpcError(fault.code)
+            if (RETRYABLE.has(fault.code)) continue
+            throw lastError
+          }
           commit(writes)
           return result
         }
+        lastError = undefined
       }
-      throw new Error('ABORTED: too much contention')
+      throw lastError ?? new Error('ABORTED: too much contention')
     },
   }
 
@@ -191,8 +239,12 @@ export function createFakeDb(seed: Record<string, Record<string, Data>> = {}) {
       const d = col(name).get(id)
       return d ? structuredClone(d) : undefined
     },
-    all: (name: string) => [...col(name).entries()].map(([id, d]) => ({ id, ...structuredClone(d) })),
+    all: (name: string): ({ id: string } & Data)[] => [...col(name).entries()].map(([id, d]) => ({ id, ...structuredClone(d) })),
     failNextCommits: (n = 1) => { failCommits = n },
+    /** The next commits that write something end like this, in order */
+    nextCommits: (...faults: CommitFault[]) => { commitFaults = faults },
+    onRead: (fn: typeof onRead) => { onRead = fn },
+    onSet: (fn: typeof onSet) => { onSet = fn },
     commits: () => commits,
     /** How many times a transaction callback has run, retries included */
     attempts: () => attempts,

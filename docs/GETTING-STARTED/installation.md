@@ -68,7 +68,9 @@ NUXT_PUBLIC_FIREBASE_APP_ID=your_app_id
 
 **Don't have these?** → [See Firebase Setup Guide](setup-firebase.md)
 
-`.env.local` ต้องมี **`GOOGLE_SERVICE_ACCOUNT_KEY`** ด้วย (service account JSON บรรทัดเดียว) ไม่ใช่แค่คีย์ `NUXT_PUBLIC_*` ข้างบน — คีย์สาธารณะทำให้หน้าเว็บทำงาน แต่ Nitro route ที่ใช้ Admin SDK (`/api/embed/*`, `/api/health`, `/api/audit/*`, `/api/invitations/*`) ต้องใช้ตัวนี้ ถ้าไม่มีจะได้ `500` เฉพาะบางเส้นโดยหน้าอื่นดูปกติดี
+`.env.local` ต้องมี **`GOOGLE_SERVICE_ACCOUNT_KEY`** ด้วย (service account JSON บรรทัดเดียว) ไม่ใช่แค่คีย์ `NUXT_PUBLIC_*` ข้างบน — คีย์สาธารณะทำให้หน้าเว็บทำงาน แต่ Nitro route ที่ใช้ Admin SDK (`/api/embed/*`, `/api/health`, `/api/audit/*`, `/api/invitations/*`) ต้องใช้ตัวนี้ ถ้าไม่มีจะได้ `500` หรือ `503` เฉพาะบางเส้นโดยหน้าอื่นดูปกติดี
+
+ใน JSON mode (`NUXT_PUBLIC_USE_FIRESTORE=false`) ที่ sign in แล้วแต่ไม่มีคีย์นี้ ทุก API ตอบ `503 AUTH_CHECK_UNAVAILABLE` และหน้า login จะบอกว่าไม่พบผู้ใช้ เพราะ server ไม่รับ `?uid=` แทน token ที่ตรวจไม่ได้อีกแล้ว ให้ตั้งคีย์ หรือใช้ `npm run dev:emulator` ([วิธีใช้](#testing-against-the-firebase-emulator)) ซึ่งไม่ต้องมี credential
 
 > `npm run dev` ตั้งค่าให้อ่าน `.env.local` ผ่าน `--dotenv .env.local` ใน `package.json` — **ค่าปริยายของ Nuxt คือ `.env`** ถ้าธงนี้หายไปจะกลับไปอ่านไฟล์ผิด ดู [environment-variables.md](../REFERENCE/environment-variables.md)
 
@@ -103,6 +105,8 @@ Visit **<http://localhost:3000>** and you should see:
 ## Testing against the Firebase Emulator
 
 `npm run dev` talks to the **production** Firestore and Auth. When a manual test needs to write, such as switching a user off or trying a write the rules should refuse, run the app against the local Emulator Suite instead. Nothing in this setup can reach `streamhub-1c27a`.
+
+Turning an account off, or ending its sessions, works **only** here and on the deployed site. `npm run dev` answers `503 AUTH_MUTATION_DISABLED` without writing anything, because it would sign a real person out.
 
 Requirements: JDK 21 (`brew install openjdk@21`; it is keg-only, so put `/opt/homebrew/opt/openjdk@21/bin` on `PATH` for the emulator terminal).
 
