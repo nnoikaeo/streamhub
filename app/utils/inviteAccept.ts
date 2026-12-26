@@ -33,6 +33,27 @@ export function acceptedSessionUser(identity: AuthIdentity, created: StoredUser)
   }
 }
 
+/** The address on the account and the one invited, compared the way the server does */
+export function matchesInvitation(signedIn: string | null | undefined, invited: string | undefined): boolean {
+  return !!signedIn && !!invited && signedIn.toLowerCase() === invited.toLowerCase()
+}
+
+/**
+ * Words for a refusal from the accept route. It answers in English, and none of
+ * these answers says the invitation worked: "Already processed" covers accepted,
+ * cancelled and expired, and "Profile exists" can be another account with the
+ * same address.
+ */
+export function acceptErrorMessage(error: string): string {
+  switch (error) {
+    case 'Invitation not found': return 'ไม่พบคำเชิญหรือคำเชิญไม่ถูกต้อง'
+    case 'Expired': return 'คำเชิญนี้หมดอายุแล้ว กรุณาติดต่อผู้ดูแลระบบเพื่อขอคำเชิญใหม่'
+    case 'Already processed': return 'คำเชิญนี้ถูกดำเนินการไปแล้ว และไม่พบบัญชีของคุณในระบบ กรุณาติดต่อผู้ดูแลระบบ'
+    case 'Profile exists': return 'อีเมลนี้มีบัญชีอยู่แล้ว แต่ไม่ใช่บัญชี Google ที่ใช้อยู่ กรุณาติดต่อผู้ดูแลระบบ'
+    default: return 'ไม่สามารถยืนยันคำเชิญได้ กรุณาติดต่อผู้ดูแลระบบ'
+  }
+}
+
 /**
  * How long the invite page waits on Google's popup before it says where the
  * popup might be. Firebase cannot see a popup close under Google's COOP, so a

@@ -1,135 +1,125 @@
-import { signOut, onAuthStateChanged, signInWithPopup, GoogleAuthProvider } from 'firebase/auth'
+import { getIdTokenResult, onIdTokenChanged, signInWithPopup, signOut, GoogleAuthProvider } from 'firebase/auth'
 import type { User as FirebaseUser } from 'firebase/auth'
-import { getDoc, doc } from 'firebase/firestore'
-import { useAuthStore, type UserData } from '~/stores/auth'
+import { doc, getDocFromServer } from 'firebase/firestore'
+import { useAuthStore } from '~/stores/auth'
 import { usePermissionsStore } from '~/stores/permissions'
 import type { InvitationAcceptResponse, InvitationCheckResponse } from '~/types/invitation'
-import { resolveDisplayName } from '~/utils/displayName'
-import { acceptedSessionUser } from '~/utils/inviteAccept'
+import { createAuthSession, type AuthSession, type ProfileRead, type SessionPlace, type SessionUser, type UserProfile } from '~/utils/authSession'
+import { SESSION_NOTICES } from '~/utils/errorMessages'
+import { loginUrl } from '~/utils/returnTo'
 
-/** The fields the auth flow reads off a stored user profile. */
-interface UserProfile {
-  uid?: string
-  role?: string
-  company?: string
-  isActive?: boolean
-  firstName?: string
-  lastName?: string
-  email?: string
-  groups?: string[]
+export interface SignInOutcome {
+  success: boolean
+  error?: string
+  /** Another account was open here before: go on with a page load, not the router */
+  newDocument?: boolean
+}
+
+/** One session, and one Firebase listener, per tab — however many components call useAuth */
+let shared: AuthSession | null = null
+
+function createSharedSession(): AuthSession {
+  const { $firebase } = useNuxtApp()
+  const authStore = useAuthStore()
+  const permissionsStore = usePermissionsStore()
+  const { isFirestore, apiBase } = useServiceMode()
+  const router = useRouter()
+  const invitations = apiBase('invitations')
+
+  const asSessionUser = (user: FirebaseUser | null) => user as SessionUser | null
+
+  /** `missing` only when the server answered; a cached or failed read is `unavailable` */
+  const readProfile = async (user: SessionUser, token: string | null): Promise<ProfileRead> => {
+    if (isFirestore) {
+      // From the server: a cached "not there" would sign the person out
+      const snap = await getDocFromServer(doc($firebase.db, 'users', user.uid))
+      return snap.exists() ? { kind: 'found', profile: { uid: snap.id, ...snap.data() } } : { kind: 'missing' }
+    }
+    return readMockProfile(user.uid, token)
+  }
+
+  const place = (): SessionPlace => {
+    const path = window.location.pathname
+    return path.startsWith('/invite/') ? 'invite' : path.startsWith('/login') ? 'login' : 'app'
+  }
+  const comeBackTo = () => place() === 'login'
+    ? new URLSearchParams(window.location.search).get('returnTo') ?? undefined
+    : window.location.pathname + window.location.search
+
+  const session = createAuthSession({
+    currentUser: () => asSessionUser($firebase.auth.currentUser),
+    readToken: async (user, forceRefresh) => {
+      const { token, claims } = await getIdTokenResult(user as FirebaseUser, forceRefresh)
+      return { token, uid: String(claims.sub), authTime: Number(claims.auth_time) }
+    },
+    signOut: () => signOut($firebase.auth),
+    readProfile,
+    // The server reads who is asking from the token, not from the query or
+    // body — the email/uid below only feed the JSON mock.
+    // `retry: 0`: ofetch repeats a failed GET by itself, which could send it
+    // again after the account has changed.
+    checkInvitation: (token, user) => $fetch<InvitationCheckResponse>(`${invitations}/check`, {
+      retry: 0,
+      headers: { Authorization: `Bearer ${token}` },
+      query: { email: user.email },
+    }),
+    acceptInvitation: (token, user, invitationCode) => $fetch<InvitationAcceptResponse>(`${invitations}/accept`, {
+      method: 'POST',
+      retry: 0,
+      headers: { Authorization: `Bearer ${token}` },
+      body: { invitationCode, uid: user.uid, email: user.email, displayName: user.displayName, photoURL: user.photoURL },
+    }),
+    render: ({ phase, user, pendingIdentity, notice }) => {
+      if (toRaw(authStore.user) !== user) {
+        authStore.setUser(user)
+        permissionsStore.initializePermissions(user)
+      }
+      authStore.setPendingIdentity(pendingIdentity)
+      authStore.setSession({ phase, notice })
+      authStore.setAuthError(null)
+    },
+    place,
+    leave: (reason) => {
+      // The invite page keeps its own URL, code included, so nothing copies it
+      if (place() === 'invite') window.location.reload()
+      else window.location.replace(reason ? loginUrl(reason, comeBackTo()) : loginUrl(null))
+    },
+    showLogin: () => { void router.replace('/login') },
+  })
+  window.addEventListener('pageshow', event => session.onPageShow(event.persisted))
+  return session
+}
+
+/** The JSON store. A 404 is an answer; any other failure is not. */
+export async function readMockProfile(uid: string, token: string | null, request: typeof fetch = fetch): Promise<ProfileRead> {
+  const response = await request(`/api/mock/users/${uid}?${new URLSearchParams({ uid })}`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  })
+  if (response.status === 404) return { kind: 'missing' }
+  if (!response.ok) return { kind: 'unavailable' }
+  const { data } = await response.json() as { data?: UserProfile }
+  return data ? { kind: 'found', profile: data } : { kind: 'unavailable' }
 }
 
 export const useAuth = () => {
   const { $firebase } = useNuxtApp()
   const authStore = useAuthStore()
-  const permissionsStore = usePermissionsStore()
-  const { isFirestore: useFirestoreMode } = useServiceMode()
+  const session = () => shared ??= createSharedSession()
 
   /**
-   * Fetch user profile from Firestore (production) or mock API (dev).
-   * Returns the stored user profile, or null if not found.
+   * Google's popup, then who they are here. `invite` when the invite page
+   * handles acceptance itself; `alive` is false once that page is gone.
    */
-  const fetchUserProfile = async (uid: string, idToken: string | null): Promise<UserProfile | null> => {
-    if (useFirestoreMode) {
-      const snap = await getDoc(doc($firebase.db, 'users', uid))
-      if (!snap.exists()) return null
-      return { uid: snap.id, ...snap.data() }
-    }
-    const params = new URLSearchParams({ uid })
-    const response = await fetch(`/api/mock/users/${uid}?${params}`, {
-      headers: idToken ? { Authorization: `Bearer ${idToken}` } : {},
-    })
-    if (!response.ok) return null
-    const data = await response.json()
-    return data.data ?? null
-  }
-
-  const signInWithGoogle = async (options?: { skipAutoAccept?: boolean }): Promise<{ success: boolean; error?: string }> => {
-    const provider = new GoogleAuthProvider()
-    console.log('🔐 Starting Google Sign-in (popup)...')
+  const signInWithGoogle = async (options?: { invite?: { alive: () => boolean } }): Promise<SignInOutcome> => {
     try {
-      const userCredential = await signInWithPopup($firebase.auth, provider)
-      console.log('✅ Popup sign-in successful:', userCredential.user.email)
-
-      const idToken = await userCredential.user.getIdToken()
-      const mockUser = await fetchUserProfile(userCredential.user.uid, idToken)
-
-      if (mockUser && mockUser.isActive === false) {
-        await $firebase.auth.signOut()
-        throw new Error('บัญชีของคุณถูกปิดใช้งาน กรุณาติดต่อผู้ดูแลระบบ')
+      const popup = async () => (await signInWithPopup($firebase.auth, new GoogleAuthProvider())).user as SessionUser
+      const result = await session().signIn(popup, options?.invite)
+      switch (result.kind) {
+        case 'active': return { success: true, newDocument: result.newDocument }
+        case 'pending': return { success: true }
+        case 'stale': return { success: false }
+        case 'refused': return { success: false, error: SESSION_NOTICES[result.notice].message }
       }
-
-      if (!mockUser) {
-        // skipAutoAccept: caller (invite page) handles acceptance itself
-        if (options?.skipAutoAccept) {
-          const userData: UserData = {
-            uid: userCredential.user.uid,
-            email: userCredential.user.email,
-            displayName: userCredential.user.displayName,
-            photoURL: userCredential.user.photoURL,
-            role: '',
-            company: ''
-          }
-          authStore.setUser(userData)
-          authStore.setLoading(false)
-          return { success: true }
-        }
-
-        try {
-          const invApiBase = useFirestoreMode ? '/api/invitations' : '/api/mock/invitations'
-          // The server reads who is asking from this token, not from the
-          // query or body — the email/uid below only feed the JSON mock
-          const authHeaders = { Authorization: `Bearer ${idToken}` }
-          const invResponse = await $fetch<InvitationCheckResponse>(`${invApiBase}/check`, {
-            headers: authHeaders,
-            query: { email: userCredential.user.email }
-          })
-
-          if (invResponse.found && invResponse.data?.status === 'pending') {
-            const acceptResponse = await $fetch<InvitationAcceptResponse>(`${invApiBase}/accept`, {
-              method: 'POST',
-              headers: authHeaders,
-              body: {
-                invitationCode: invResponse.data.invitationCode,
-                uid: userCredential.user.uid,
-                email: userCredential.user.email,
-                displayName: userCredential.user.displayName,
-                photoURL: userCredential.user.photoURL
-              }
-            })
-
-            if (acceptResponse.success) {
-              const userData = acceptedSessionUser(userCredential.user, acceptResponse.data.user)
-              authStore.setUser(userData)
-              authStore.setAuthError(null)
-              authStore.setLoading(false)
-              permissionsStore.initializePermissions(userData)
-              return { success: true }
-            }
-          }
-        } catch {
-          console.log('No pending invitation found for:', userCredential.user.email)
-        }
-
-        throw new Error(`User with UID "${userCredential.user.uid}" not found in system. Please contact administrator to create an account.`)
-      }
-
-      const userData: UserData = {
-        uid: userCredential.user.uid,
-        email: userCredential.user.email,
-        displayName: resolveDisplayName(fullName(mockUser), userCredential.user.displayName),
-        photoURL: userCredential.user.photoURL,
-        role: mockUser.role,
-        company: mockUser.company,
-        groups: mockUser.groups
-      }
-      authStore.setUser(userData)
-      authStore.setAuthError(null)
-      authStore.setLoading(false)
-      permissionsStore.initializePermissions(userData)
-      console.log('✅ Permissions initialized for role:', mockUser.role)
-
-      return { success: true }
     } catch (error: unknown) {
       const code = getErrorCode(error)
       // User closed the popup — treat as cancelled, not an error
@@ -137,110 +127,21 @@ export const useAuth = () => {
         return { success: false }
       }
       const message = getErrorMessage(error, 'Sign-in failed')
-      console.error('❌ Sign-in error:', code, message)
-      authStore.setAuthError(message)
-      authStore.setLoading(false)
+      console.error('❌ Sign-in error:', code)
       return { success: false, error: message }
     }
   }
 
-  const logout = async () => {
-    try {
-      console.log('🚪 Logging out...')
-      await signOut($firebase.auth)
-      authStore.setUser(null)
-      permissionsStore.initializePermissions(null)
-      await navigateTo('/login')
-      console.log('✅ Logged out successfully')
-    } catch (error: unknown) {
-      console.error('Logout error:', error)
+  /** Starts the one listener. Resolves at the first decision, or after five seconds; later events still count. */
+  const initAuth = async (): Promise<FirebaseUser | null> => {
+    // Firebase is client-only — resolve immediately on server
+    if (!$firebase?.auth) {
+      authStore.setLoading(false)
+      return null
     }
-  }
-
-  const initAuth = () => {
-    return new Promise<FirebaseUser | null>((resolve) => {
-      console.log('📡 Initializing auth listener...')
-
-      // Firebase is client-only — resolve immediately on server
-      if (!$firebase?.auth) {
-        authStore.setLoading(false)
-        return resolve(null)
-      }
-
-      let resolved = false
-      const timeoutId = setTimeout(() => {
-        if (!resolved) {
-          console.warn('⚠️  [useAuth.initAuth] Firebase auth check timeout after 5 seconds, assuming no session')
-          resolved = true
-          authStore.setLoading(false)
-          resolve(null)
-        }
-      }, 5000)
-
-      onAuthStateChanged($firebase.auth, async (user) => {
-        if (resolved) return
-
-        // Firebase SDK responded — cancel the "no response" timeout
-        // immediately, before any async work (Firestore fetch may be slow).
-        clearTimeout(timeoutId)
-
-        console.log('🔍 Auth state changed:', user?.email || 'not logged in')
-
-        if (user) {
-          // Fetch role from Firestore or mock API
-          try {
-            const idToken = await user.getIdToken()
-            const mockUser = await fetchUserProfile(user.uid, idToken)
-            if (!mockUser) {
-              throw new Error(`User with UID "${user.uid}" not found in system. Please contact administrator to create an account.`)
-            }
-
-            // An admin can deactivate an account while its session is live. The
-            // sign-in path already refuses those accounts, but this path runs on
-            // every reload, so without the same check a deactivated user keeps
-            // browsing until they log out on their own (TC 6.1.2).
-            if (mockUser.isActive === false) {
-              await $firebase.auth.signOut()
-              throw new Error('บัญชีของคุณถูกปิดใช้งาน กรุณาติดต่อผู้ดูแลระบบ')
-            }
-            console.log(`🔍 [useAuth.initAuth] Got user with role: ${mockUser.role}`)
-
-            const userData: UserData = {
-              uid: user.uid,
-              email: user.email,
-              displayName: resolveDisplayName(fullName(mockUser), user.displayName),
-              photoURL: user.photoURL,
-              role: mockUser.role,
-              company: mockUser.company,
-              groups: mockUser.groups
-            }
-            console.log(`🔍 [useAuth.initAuth] Setting user data:`, userData)
-            authStore.setUser(userData)
-            authStore.setAuthError(null)
-
-            // Initialize permissions
-            permissionsStore.initializePermissions(userData)
-            console.log('✅ Permissions initialized for role:', mockUser.role)
-          } catch (userError: unknown) {
-            // User not found in system
-            const message = getErrorMessage(userError, 'User profile not found')
-            console.error('❌ [useAuth.initAuth] User profile not found:', message)
-            authStore.setUser(null)
-            authStore.setAuthError(message)
-            permissionsStore.initializePermissions(null)
-          }
-        } else {
-          authStore.setUser(null)
-          authStore.setAuthError(null)
-          permissionsStore.initializePermissions(null)
-        }
-
-        console.log(`🔍 [useAuth.initAuth] Setting loading to false`)
-        authStore.setLoading(false)
-        resolved = true
-        resolve(user)
-      })
-    })
+    await session().start(listener => onIdTokenChanged($firebase.auth, user => listener(user as SessionUser | null)))
+    authStore.setLoading(false)
+    return $firebase.auth.currentUser
   }
 
   /**
@@ -262,10 +163,10 @@ export const useAuth = () => {
     user: computed(() => authStore.user),
     loading: computed(() => authStore.loading),
     isAuthenticated: computed(() => authStore.isAuthenticated),
+    session,
     signInWithGoogle,
-    logout,
+    logout: () => session().logout(),
     initAuth,
     getIdToken
   }
 }
-
