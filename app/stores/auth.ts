@@ -1,5 +1,8 @@
 import { defineStore } from 'pinia'
 
+import type { SessionNotice, SessionPhase } from '~/utils/authSession'
+import type { AuthIdentity } from '~/utils/inviteAccept'
+
 export interface UserData {
   uid: string
   email: string | null
@@ -11,8 +14,20 @@ export interface UserData {
   groups?: string[]
 }
 
+/** What the pages may know about the session. Never a token. */
+export interface SessionState {
+  phase: SessionPhase
+  notice: SessionNotice | null
+}
+
 export const useAuthStore = defineStore('auth', () => {
   const user = ref<UserData | null>(null)
+  /**
+   * Signed in to Google on the invite page, with no profile here yet. Kept out
+   * of `user`, so nothing that asks `isAuthenticated` lets them in.
+   */
+  const pendingIdentity = ref<AuthIdentity | null>(null)
+  const session = ref<SessionState>({ phase: 'initializing', notice: null })
   const loading = ref(true)
   const authError = ref<string | null>(null)
   const isAuthenticated = computed(() => !!user.value)
@@ -20,6 +35,14 @@ export const useAuthStore = defineStore('auth', () => {
 
   const setUser = (newUser: UserData | null) => {
     user.value = newUser
+  }
+
+  const setPendingIdentity = (identity: AuthIdentity | null) => {
+    pendingIdentity.value = identity
+  }
+
+  const setSession = (state: SessionState) => {
+    session.value = state
   }
 
   const setLoading = (newLoading: boolean) => {
@@ -42,11 +65,15 @@ export const useAuthStore = defineStore('auth', () => {
 
   return {
     user,
+    pendingIdentity,
+    session,
     loading,
     authError,
     isAuthenticated,
     userCompany,
     setUser,
+    setPendingIdentity,
+    setSession,
     setLoading,
     setCompany,
     setAuthError,
