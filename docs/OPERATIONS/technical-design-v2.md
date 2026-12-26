@@ -620,7 +620,7 @@ Function มี 60 วินาที แอปวางแผนไว้ 50 �
 
 #### ต้องทำก่อนและหลัง Rel-1
 
-1. F122 เข้า `develop` แล้ว (OD-7)
+1. F122 (OD-7) และ PR-1c ต้องเข้า `develop` ก่อน ทั้งสองงานยังไม่ได้เริ่ม
 2. เจ้าของตรวจสิทธิ์ของ service account ที่ function ใช้ (OD-8) ผลของการขาดแต่ละสิทธิ์ต่างกัน
    - `firebaseauth.users.get`: ถ้าอ่านบัญชี Auth ไม่ได้ การตรวจ revocation อาจล้ม และ route ใน D6 ตอบ 503
    - `firebaseauth.users.update`: ถ้า revoke ไม่สำเร็จหลัง commit แล้ว PUT ยังตอบ 200 พร้อม warning เมื่อแอปยังส่งคำตอบได้ ส่วน Retry อาจตอบ 503
