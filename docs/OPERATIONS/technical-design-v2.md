@@ -477,7 +477,8 @@ Route ใหม่ใต้ prefix ที่ป้องกันจะถูก
 #### Environment
 
 - ตัดสินจากค่าตั้งก่อนดู Admin app ที่มีอยู่ เดิมถ้ามี app อยู่แล้วจะข้าม guard ของ emulator และ `getAdminDb()` ก็ไม่ดูผล init
-- App ที่มีอยู่ต้องเป็นโปรเจกต์เดียวกับที่ตั้งไว้ App ที่ไม่บอกโปรเจกต์ใช้ได้เฉพาะนอก emulator
+- App ที่มีอยู่และ app ที่สร้างใหม่ใช้กฎเดียวกันก่อนใช้งาน: ต้องเป็นโปรเจกต์เดียวกับที่ตั้งไว้ และนอก emulator ห้ามเป็น `demo-*` ทั้งตัว app และค่าที่ตั้ง app ที่สร้างเองแล้วไม่ผ่านจะถูกถอดออกจาก SDK และผลที่ปฏิเสธคงอยู่จนจบ process
+- App ที่ไม่บอกโปรเจกต์ใช้ได้เฉพาะนอก emulator ได้แก่ Application Default Credentials รวมถึงไฟล์ใน `GOOGLE_APPLICATION_CREDENTIALS` เพราะ SDK รู้โปรเจกต์ภายหลังเท่านั้น จึงเทียบตอนเริ่มไม่ได้
 - `?uid=` แทนตัวตนได้เฉพาะ dev + JSON mode + ไม่มี Authorization header + `/api/mock/**` หรือ `POST /api/embed/request` header ที่ว่างหรือผิดรูปถือว่ามี header
 
 | สภาพแวดล้อม | ตรวจ token | ปิดบัญชี / ยกเลิก session | เปิดบัญชี |
@@ -511,6 +512,12 @@ Route ใหม่ใต้ prefix ที่ป้องกันจะถูก
 - คำขอหนึ่งใช้ audit id เดียว รอบใหม่อ่านเอกสารนั้นก่อน ถ้าผู้ทำ เป้าหมาย action และสถานะตรงกัน จึงถือเป็น commit ของคำขอนี้
 - ยืนยันไม่ได้: 503 `COMMIT_OUTCOME_UNKNOWN` และไม่ revoke
 
+#### หน้า `/admin/users`
+
+- ผลของบัญชี ผลของ session และผลการโหลดรายการแยกกัน โหลดรายการไม่สำเร็จไม่เปลี่ยนผลสองอย่างแรก แต่หน้าแสดงแถบ "โหลดรายการล่าสุดไม่สำเร็จ" พร้อมปุ่มโหลดใหม่ จนกว่าจะโหลดได้ ปุ่มนี้อ่านอย่างเดียว ไม่ส่งคำสั่งเดิมซ้ำ
+- เมื่อออฟไลน์ Firestore ตอบ `getDocs` จาก cache ด้วยข้อมูลเดิมและไม่มี error หน้าจึงอ่านสถานะจาก server โดยตรงอีกครั้งแล้วเทียบกับตาราง ค่าใช้จ่ายคืออ่านรายชื่อเพิ่มหนึ่งรอบหลังคำสั่งแต่ละครั้ง รอไม่เกิน 15 วินาที
+- เปลี่ยนสถานะ ยกเลิก session และโหลดรายการ ทำได้ทีละอย่างต่อหน้าจอ กันที่ทั้งปุ่ม handler และ composable การทำพร้อมกันจากคนละหน้าจอหรือคนละ Admin ยังเป็นความเสี่ยงข้อ 1, 5 และ 6 ด้านล่าง
+
 #### เวลาของคำขอ
 
 Function มี 60 วินาที แอปวางแผนไว้ 50 นับจาก middleware ตัวเลขมาจากการแบ่งงบ ไม่ได้วัดจาก production
@@ -542,7 +549,7 @@ Function มี 60 วินาที แอปวางแผนไว้ 50 �
 
 #### Tests และขอบเขตของหลักฐาน
 
-- **ผลของ Claude (Dev) ในเครื่อง:** Vitest 2139 passed, 2 skipped (สองข้อเดิม); emulator tests 45 passed; rules emulator 524 passed; ทำโค้ดให้ผิด 38 แบบตาม M1–M22 และแบบเพิ่ม test จับได้ทุกแบบ; หน้า `/admin/users` ใน Chrome headless บน emulator
+- **ผลของ Claude (Dev) ในเครื่อง:** Vitest 2177 passed, 2 skipped (สองข้อเดิม); emulator tests 45 passed; rules emulator 524 passed; ทำโค้ดให้ผิด 51 แบบตาม M1–M25 และแบบเพิ่ม test จับได้ทุกแบบ; หน้า `/admin/users` ใน Chrome headless บน emulator
 - **A9 ส่วนของ PR-1b:** ปิดแล้วเปิดใน session เดียว, revoke ล้ม, retry หลัง sign in ใหม่ อยู่ใน [sessionRevocation.test.ts](../../tests/server/sessionRevocation.test.ts) และ [sessionRevocation.emulator.test.ts](../../tests/emulator/sessionRevocation.emulator.test.ts) ส่วนฝั่ง client เป็นของ 1c และ embed token ก่อนเปลี่ยน source เป็นของ 2b
 - **Emulator ไม่พิสูจน์:** การส่ง `checkRevoked` (SDK ตรวจเสมอเมื่อใช้ emulator จึงใช้ unit test), การตัด refresh token, ลายเซ็น token, IAM และเวลาจริงบน production
 - **ข้อจำกัดอื่น:**
@@ -554,7 +561,7 @@ Function มี 60 วินาที แอปวางแผนไว้ 50 �
 #### ต้องทำก่อนและหลัง Rel-1
 
 1. F122 เข้า `develop` แล้ว (OD-7)
-2. เจ้าของยืนยันว่า service account ของ function มี `firebaseauth.users.get` และ `firebaseauth.users.update` ถ้าไม่มี route ทั้ง 13 จะตอบ 503 (OD-8)
+2. เจ้าของยืนยันว่า service account ของ function มี `firebaseauth.users.get` และ `firebaseauth.users.update` ถ้าไม่มี route ทั้ง 13 จะตอบ 503 (OD-8) และยืนยันว่า credential เป็นของโปรเจกต์เดียวกับ `GCLOUD_PROJECT` หรือ `NUXT_PUBLIC_FIREBASE_PROJECT_ID` ถ้าไม่ตรง server จะปฏิเสธทุกคำขอที่ใช้ Admin SDK
 3. ยืนยันว่า runtime มี `K_SERVICE` หรือ `FUNCTION_TARGET`
 4. หลัง deploy ทำ TC 3.2.21
 

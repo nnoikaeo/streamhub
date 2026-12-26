@@ -74,7 +74,7 @@ definePageMeta({
 console.log('📄 [admin/users/index.vue] Users management page initialized')
 
 // States
-const { users, loading, fetchUsers, updateUser, setUserActive, revokeSessions } = useAdminUsers()
+const { users, loading, fetchUsers, updateUser, setUserActive, revokeSessions, reloadUsers, listStale, accountRequest } = useAdminUsers()
 const { companies, fetchCompanies } = useAdminCompanies()
 const { regions, fetchRegions } = useAdminRegions()
 const { folders, fetchFolders, updateFolder, buildFolderTree } = useAdminFolders()
@@ -297,37 +297,63 @@ const performSaveUser = async (payload: UserFormSubmitPayload) => {
 }
 
 /**
+ * One account request at a time, of either kind, its reload included. Guards the
+ * handlers as well as the buttons: a dialog may already be open when another
+ * request starts. The list button counts too, so an older read cannot land on
+ * top of a newer one.
+ */
+const reloading = ref(false)
+const busy = computed(() => reloading.value || accountRequest.value !== null)
+
+/**
  * Custom toggle with toast (page-specific override). Goes through the server
  * so the change is audited with the verified admin as actor.
  */
 const confirmToggleActive = async () => {
-  if (!userToToggle.value || switching.value) return
+  if (!userToToggle.value || busy.value) return
   const user = userToToggle.value
   const newStatus = !user.isActive
-  switching.value = true
+  const self = user.uid === authStore.user?.uid
   try {
     const report = await setUserActive(user.uid, newStatus)
-    showToast(
-      newStatus
-        ? `เปิดใช้งาน ${userLabel(user)} เรียบร้อยแล้ว`
-        : `ปิดใช้งาน ${userLabel(user)} เรียบร้อยแล้ว`
-    )
-    openSessionNotice(user, sessionNotice(report, userLabel(user), user.uid === authStore.user?.uid))
+    if (!report) return
+    // Turned back on by somebody else meanwhile: "ปิดใช้งานเรียบร้อย" would be wrong by now
+    if (report.revoke?.reason !== 'account-reactivated') {
+      showToast(`${newStatus ? 'เปิดใช้งาน' : 'ปิดใช้งาน'} ${userLabel(user)} เรียบร้อยแล้ว${staleSuffix()}`)
+    }
+    openSessionNotice(user, sessionNotice(report, userLabel(user), self, listStale.value))
   } catch (error) {
     console.error('❌ Error toggling user status:', getErrorStatus(error))
-    const notice = sessionErrorNotice(error, 'status', userLabel(user))
+    const notice = sessionErrorNotice(error, 'status', userLabel(user), self, listStale.value)
     if (notice) openSessionNotice(user, notice)
     else showToast('เกิดข้อผิดพลาดในการเปลี่ยนสถานะผู้ใช้', 'error')
   } finally {
-    switching.value = false
     showToggleDialog.value = false
     userToToggle.value = null
   }
 }
 
-/** One status change or session request at a time: a second click does nothing */
-const switching = ref(false)
-const endingSessionsOf = ref<string | null>(null)
+/** The switch in a row. Nothing opens while another account request is running. */
+const askToggleActive = (user: User) => {
+  if (busy.value) {
+    showToast('กำลังดำเนินการรายการก่อนหน้า รอสักครู่แล้วลองใหม่', 'error')
+    return
+  }
+  handleToggleActive(user)
+}
+
+const staleSuffix = () => listStale.value ? ' แต่โหลดรายการใหม่ไม่สำเร็จ' : ''
+
+/** Load the list again — reads only, never repeats the change that came before */
+const reloadList = async () => {
+  if (busy.value) return
+  reloading.value = true
+  try {
+    if (await reloadUsers()) showToast('โหลดรายการล่าสุดแล้ว')
+  } finally {
+    reloading.value = false
+  }
+}
 
 /** Stays open until the admin closes it — a toast would be gone in seconds */
 const sessionDialog = ref<(SessionNotice & { user: User }) | null>(null)
@@ -338,20 +364,18 @@ const openSessionNotice = (user: User, notice: SessionNotice | null) => {
 
 /** End a disabled account's sessions: the row's button and the dialog's retry */
 const endSessions = async (user: User) => {
-  if (endingSessionsOf.value) return
-  endingSessionsOf.value = user.uid
+  if (busy.value) return
   try {
     const report = await revokeSessions(user.uid)
-    const notice = sessionNotice(report, userLabel(user))
+    if (!report) return
+    const notice = sessionNotice(report, userLabel(user), false, listStale.value)
     openSessionNotice(user, notice)
-    if (!notice) showToast(`ยกเลิก session ของ ${userLabel(user)} แล้ว`)
+    if (!notice) showToast(`ยกเลิก session ของ ${userLabel(user)} แล้ว${staleSuffix()}`)
   } catch (error) {
     console.error('❌ Error ending sessions:', getErrorStatus(error))
-    const notice = sessionErrorNotice(error, 'revoke', userLabel(user))
+    const notice = sessionErrorNotice(error, 'revoke', userLabel(user), false, listStale.value)
     openSessionNotice(user, notice)
     if (!notice) showToast('ยกเลิก session ไม่ได้', 'error')
-  } finally {
-    endingSessionsOf.value = null
   }
 }
 
@@ -484,6 +508,17 @@ const groupBadgeClass = (id: string) => GROUP_COLOURS.has(id) ? `group-badge--${
 
       <template #summary>
         <HardDeleteNotice resource="users" />
+        <div v-if="listStale" class="stale-list" role="alert">
+          <span>⚠️ โหลดรายการล่าสุดไม่สำเร็จ ข้อมูลในตารางอาจไม่เป็นปัจจุบัน</span>
+          <button
+            type="button"
+            class="theme-btn theme-btn--ghost theme-btn--sm"
+            :disabled="busy"
+            @click="reloadList"
+          >
+            {{ reloading ? 'กำลังโหลด…' : 'โหลดรายการใหม่' }}
+          </button>
+        </div>
       </template>
 
       <template #filters>
@@ -541,7 +576,7 @@ const groupBadgeClass = (id: string) => GROUP_COLOURS.has(id) ? `group-badge--${
           :loading="loading"
           :actions="actions"
           empty-message="ไม่พบผู้ใช้"
-          @toggle-active="handleToggleActive"
+          @toggle-active="askToggleActive"
         >
           <template #cell-groups="{ item }">
             <div class="group-badges">
@@ -558,11 +593,11 @@ const groupBadgeClass = (id: string) => GROUP_COLOURS.has(id) ? `group-badge--${
               v-if="item.isActive === false"
               type="button"
               class="theme-btn theme-btn--ghost theme-btn--sm"
-              :disabled="endingSessionsOf !== null"
+              :disabled="busy"
               title="ตัดการเข้าสู่ระบบเดิมของบัญชีที่ปิดอยู่ ทำให้สำเร็จก่อนเปิดบัญชีกลับ"
               @click="endSessions(item)"
             >
-              {{ endingSessionsOf === item.uid ? 'กำลังยกเลิก…' : 'ยกเลิก session' }}
+              {{ accountRequest?.action === 'revoke' && accountRequest.uid === item.uid ? 'กำลังยกเลิก…' : 'ยกเลิก session' }}
             </button>
             <span v-else>—</span>
           </template>
@@ -598,7 +633,7 @@ const groupBadgeClass = (id: string) => GROUP_COLOURS.has(id) ? `group-badge--${
         :message="userToToggle?.isActive
           ? `คุณแน่ใจว่าต้องการปิดใช้งาน ${nameWithEmail(userToToggle)} หรือไม่? ผู้ใช้จะไม่สามารถเข้าสู่ระบบได้`
           : `คุณแน่ใจว่าต้องการเปิดใช้งาน ${nameWithEmail(userToToggle)} หรือไม่?${isFirestore ? ' ถ้ายังไม่ได้ยกเลิก session ให้สำเร็จ session เดิมอาจกลับมาใช้งานได้ ให้กด ยกเลิก session ในแถวนี้ก่อน' : ''}`"
-        :loading="switching || loading"
+        :loading="busy || loading"
         :is-danger="userToToggle?.isActive"
         :confirm-text="userToToggle?.isActive ? 'ปิดใช้งาน' : 'เปิดใช้งาน'"
         @confirm="confirmToggleActive"
@@ -613,7 +648,7 @@ const groupBadgeClass = (id: string) => GROUP_COLOURS.has(id) ? `group-badge--${
         :confirm-text="sessionDialog?.canRetry ? 'ลองยกเลิก session อีกครั้ง' : 'รับทราบ'"
         cancel-text="ปิด"
         :hide-cancel="!sessionDialog?.canRetry"
-        :loading="endingSessionsOf !== null"
+        :loading="busy"
         @confirm="onSessionDialogConfirm"
         @cancel="sessionDialog = null"
       />
@@ -622,6 +657,15 @@ const groupBadgeClass = (id: string) => GROUP_COLOURS.has(id) ? `group-badge--${
 </template>
 
 <style scoped>
+.stale-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-sm);
+  margin-top: var(--spacing-sm);
+  font-size: 0.875rem;
+}
+
 .page-header__actions {
   display: flex;
   flex-wrap: wrap;

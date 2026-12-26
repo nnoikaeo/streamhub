@@ -14,6 +14,7 @@ const initializeApp = vi.fn((options: AppOptions = {}, name = '[DEFAULT]') => {
   apps.push(app)
   return app
 })
+const deleteApp = vi.fn(async (gone: App) => { apps = apps.filter(a => a !== gone) })
 const verify = vi.fn(async () => ({ uid: 'u' }))
 const revoke = vi.fn(async () => {})
 const getFirestore = vi.fn((app: App) => ({ of: app }))
@@ -21,6 +22,7 @@ const getFirestore = vi.fn((app: App) => ({ of: app }))
 vi.mock('firebase-admin/app', () => ({
   getApps: () => apps,
   initializeApp: (o?: AppOptions, n?: string) => initializeApp(o, n),
+  deleteApp: (a: App) => deleteApp(a),
   cert: (sa: { project_id: string }) => ({ projectId: sa.project_id }),
 }))
 vi.mock('firebase-admin/auth', () => ({ getAuth: () => ({ verifyIdToken: verify, revokeRefreshTokens: revoke }) }))
@@ -30,7 +32,7 @@ vi.mock('../../server/utils/authRoutes', async importOriginal => ({
   isDevRuntime: () => dev,
 }))
 
-const KEYS = ['NUXT_PUBLIC_USE_EMULATORS', 'GCLOUD_PROJECT', 'NUXT_PUBLIC_FIREBASE_PROJECT_ID', 'FIRESTORE_EMULATOR_HOST', 'FIREBASE_AUTH_EMULATOR_HOST', 'GOOGLE_SERVICE_ACCOUNT_KEY', 'GOOGLE_APPLICATION_CREDENTIALS', 'K_SERVICE', 'FUNCTION_TARGET']
+const KEYS = ['NUXT_PUBLIC_USE_EMULATORS', 'GCLOUD_PROJECT', 'NUXT_PUBLIC_FIREBASE_PROJECT_ID', 'FIRESTORE_EMULATOR_HOST', 'FIREBASE_AUTH_EMULATOR_HOST', 'FIREBASE_CONFIG', 'GOOGLE_SERVICE_ACCOUNT_KEY', 'GOOGLE_APPLICATION_CREDENTIALS', 'K_SERVICE', 'FUNCTION_TARGET']
 const EMULATORS = { NUXT_PUBLIC_USE_EMULATORS: 'true', GCLOUD_PROJECT: 'demo-x', FIRESTORE_EMULATOR_HOST: '127.0.0.1:8080', FIREBASE_AUTH_EMULATOR_HOST: '127.0.0.1:9099' }
 const REAL_KEY = { GOOGLE_SERVICE_ACCOUNT_KEY: JSON.stringify({ project_id: 'real-project' }) }
 const app = (projectId?: string, name = '[DEFAULT]'): App => ({ name, options: projectId ? { projectId } : {} })
@@ -145,6 +147,59 @@ describe('R8 — the setups that worked still do, from a cold start', () => {
     await p.verifyIdToken(jwt, false)
     p.getAdminDb()
     expect(initializeApp).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('F132 — an app this process creates is held to the same rule', () => {
+  const key = (project_id: string) => ({ GOOGLE_SERVICE_ACCOUNT_KEY: JSON.stringify({ project_id, private_key: 'SENTINEL-KEY' }) })
+
+  it.each([
+    ['GCLOUD_PROJECT', { GCLOUD_PROJECT: 'real-project' }],
+    ['the public project id', { NUXT_PUBLIC_FIREBASE_PROJECT_ID: 'real-project' }],
+    ['no project configured', {}],
+  ])('T52 — the key is for the configured project (%s): ready', async (_n, env) => {
+    const p = await start({ ...key('real-project'), ...env } as Record<string, string>)
+    expect(p.getAdminDb()).toEqual({ of: apps[0] })
+    expect(await p.verifyIdToken(jwt, true)).toMatchObject({ ok: true })
+    expect(deleteApp).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['T53 — a key for another project', { ...key('other-project'), GCLOUD_PROJECT: 'real-project' }],
+    ['T53 — a key for another project, by the public id', { ...key('other-project'), NUXT_PUBLIC_FIREBASE_PROJECT_ID: 'real-project' }],
+    ['T54 — a demo key, a real project', { ...key('demo-x'), GCLOUD_PROJECT: 'real-project' }],
+    ['T54 — a demo key, nothing configured', key('demo-x')],
+    ['T54 — a demo key and the same demo project, but no emulators', { ...key('demo-x'), GCLOUD_PROJECT: 'demo-x' }],
+    ['T54 — default credentials with a demo project configured', { K_SERVICE: 'server', GCLOUD_PROJECT: 'demo-x' }],
+  ])('%s: refused, our app removed, and T55 — still refused when asked again', async (_n, env) => {
+    const p = await start(env as Record<string, string>)
+    await expectClosed(p)
+    expect(initializeApp).toHaveBeenCalledTimes(1)
+    expect(deleteApp).toHaveBeenCalledTimes(1)
+    expect(apps).toEqual([])
+
+    // T55: neither corrected settings nor an app that now fits reopens it
+    vi.stubEnv('GCLOUD_PROJECT', 'real-project')
+    apps = [app('real-project')]
+    await expectClosed(p)
+    expect(initializeApp).toHaveBeenCalledTimes(1)
+    expect(output.join('\n')).not.toMatch(/SENTINEL|other-project|demo-x/)
+  })
+
+  it('T55 — an app left behind is refused by a module that starts over (dev reload)', async () => {
+    const left = { name: '[DEFAULT]', options: { credential: { projectId: 'other-project' } } } as unknown as App
+    await expectClosed(await start({ ...key('other-project'), GCLOUD_PROJECT: 'real-project' }, { apps: [left] }))
+    // Not ours to remove
+    expect(deleteApp).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['the deployed function', { K_SERVICE: 'server', GCLOUD_PROJECT: 'real-project' }],
+    ['a credentials file', { GOOGLE_APPLICATION_CREDENTIALS: '/dev/null', GCLOUD_PROJECT: 'real-project' }],
+  ])('T56 — default credentials that name no project, %s: accepted', async (_n, env) => {
+    const p = await start(env as Record<string, string>)
+    expect(p.getAdminDb()).toEqual({ of: apps[0] })
+    expect(deleteApp).not.toHaveBeenCalled()
   })
 })
 

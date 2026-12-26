@@ -1,4 +1,4 @@
-import { initializeApp, cert, getApps, type App } from 'firebase-admin/app'
+import { initializeApp, cert, deleteApp, getApps, type App } from 'firebase-admin/app'
 import { getAuth, type DecodedIdToken } from 'firebase-admin/auth'
 import { isDevRuntime } from './authRoutes'
 import type { EmulatorDecision } from '~~/shared/utils/emulatorEnv'
@@ -46,19 +46,35 @@ function projectOf(app: App): string | undefined {
 }
 
 /**
- * May an app somebody else created be used here? Finding one proves nothing
- * about the environment: for the emulators it must be the same demo- project;
- * otherwise it must not be a demo- app, nor one for another project than the
- * one configured. An app that names no project (Application Default Credentials)
- * is accepted outside the emulators — there is nothing to compare.
+ * May this app be used here? One rule for an app found and one just created
+ * (F132): neither proves anything about the environment. For the emulators it
+ * must be the same demo- project; otherwise nothing may be a demo- project, and
+ * the app must be for the project that is configured. An app that names no
+ * project is accepted outside the emulators, as there is nothing to compare:
+ * Application Default Credentials, a GOOGLE_APPLICATION_CREDENTIALS file
+ * included, learn their project only by asking for it later.
  */
 function appMatches(app: App, environment: EmulatorDecision): boolean {
   const project = projectOf(app)
   if (environment.mode === 'emulator') return project === environment.projectId
-  if (!project) return true
-  if (project.startsWith('demo-')) return false
   const expected = process.env.GCLOUD_PROJECT || process.env.NUXT_PUBLIC_FIREBASE_PROJECT_ID
-  return !expected || project === expected
+  if (project?.startsWith('demo-') || expected?.startsWith('demo-')) return false
+  return !project || !expected || project === expected
+}
+
+/**
+ * Take an app this module has just created, or refuse it by the same rule as
+ * one that was already there. A refused app is ours, so it is removed: it leaves
+ * the SDK's list at once, and nothing can pick it up as the default app.
+ */
+function adopt(app: App, environment: EmulatorDecision, how: string): boolean {
+  if (appMatches(app, environment)) {
+    console.debug(`[firebaseAdmin] Initialized with ${how}`)
+    return ready(app)
+  }
+  console.error('❌ [firebaseAdmin] The credentials are not for the configured project')
+  deleteApp(app).catch(() => { /* already refused; nothing uses it */ })
+  return fail('app-mismatch')
 }
 
 /**
@@ -88,9 +104,8 @@ function ensureInitialized(): boolean {
     // Emulator run (npm run dev:emulator): no credentials, a demo- project, and
     // the Admin SDK routes Firestore and Auth to the hosts in the environment.
     if (environment.mode === 'emulator') {
-      const app = initializeApp({ projectId: environment.projectId })
       console.warn(`🧪 [firebaseAdmin] Emulator mode: project ${environment.projectId}, Auth ${environment.authHost}, Firestore ${environment.firestoreHost}`)
-      return ready(app)
+      return adopt(initializeApp({ projectId: environment.projectId }), environment, 'the emulators')
     }
 
     const config = useRuntimeConfig()
@@ -99,23 +114,17 @@ function ensureInitialized(): boolean {
 
     if (serviceAccountKey) {
       // Parse inline JSON service account
-      const app = initializeApp({ credential: cert(JSON.parse(serviceAccountKey)) })
-      console.debug('[firebaseAdmin] Initialized with service account key')
-      return ready(app)
+      return adopt(initializeApp({ credential: cert(JSON.parse(serviceAccountKey)) }), environment, 'service account key')
     }
 
     if (credentialsPath) {
       // Use file path (GOOGLE_APPLICATION_CREDENTIALS is auto-detected by Admin SDK)
-      const app = initializeApp()
-      console.debug('[firebaseAdmin] Initialized with GOOGLE_APPLICATION_CREDENTIALS')
-      return ready(app)
+      return adopt(initializeApp(), environment, 'GOOGLE_APPLICATION_CREDENTIALS')
     }
 
     // In Cloud Functions 2nd gen (Cloud Run), use Application Default Credentials.
     if (hasRuntimeIndicator()) {
-      const app = initializeApp()
-      console.debug('[firebaseAdmin] Initialized with Application Default Credentials (Cloud Functions)')
-      return ready(app)
+      return adopt(initializeApp(), environment, 'Application Default Credentials (Cloud Functions)')
     }
 
     if (isDevRuntime()) {
