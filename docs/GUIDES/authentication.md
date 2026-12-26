@@ -180,7 +180,7 @@ Look for a `DEACTIVATE_USER` audit entry with no `REVOKE_SESSIONS` or `REVOKE_SE
 
 An admin who turned off their own account cannot use the button. Another admin has to.
 
-If the page says the result is not known, read the status in the table and go on from there. If it also says the latest list could not be loaded, the table may still show the old status: press "โหลดรายการใหม่" until the warning is gone, then read it. That button only reads. It never repeats the change.
+If the page says the result is not known, read the status in the table and go on from there. A warning above the table means that it may still show an old status. The warning can also come back when an older answer arrives late. Press "โหลดรายการใหม่" until it is gone, then read the table. That button only reads. It never repeats the change.
 
 One account request runs at a time on the page. While it runs, the other buttons are off and the status switch only answers with a message.
 

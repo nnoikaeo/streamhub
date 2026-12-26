@@ -8,7 +8,7 @@
  */
 
 import { collection, getDocsFromServer } from 'firebase/firestore'
-import { computed, readonly, ref, shallowRef, toRaw } from 'vue'
+import { computed, readonly, ref, shallowRef } from 'vue'
 import { useAdminResource } from './useAdminResource'
 import type { User } from '~/types/dashboard'
 
@@ -118,7 +118,7 @@ export function sessionErrorNotice(error: unknown, action: 'status' | 'revoke', 
   }
 }
 
-/** Longest the page waits for the list after a request. A list that arrives later is still shown. */
+/** Longest the page waits for the list after a request. A list that arrives later is shown, but not trusted. */
 export const RELOAD_BUDGET_MS = 15_000
 
 export function useAdminUsers(options?: { skipCompanyFilter?: boolean }) {
@@ -139,44 +139,81 @@ export function useAdminUsers(options?: { skipCompanyFilter?: boolean }) {
 
   const { isFirestore } = useServiceMode()
 
-  /** The list a failed reload left on screen. Any list loaded after it is another array. */
-  const staleItems = shallowRef<unknown>(null)
-  const currentItems = () => toRaw(resource.items.value)
-  /** The last reload failed and nothing has been loaded since */
-  const listStale = computed(() => staleItems.value !== null && staleItems.value === currentItems())
+  /** What the last verified reload read from the server, by uid. Null when there is none to compare with. */
+  const verified = shallowRef<Map<string, Partial<User>> | null>(null)
+  /** A reload failed, or an older one landed late, and none has been verified since */
+  const unverified = ref(false)
 
   /**
-   * Is the list on screen the one the server holds? Offline, Firestore answers
-   * `getDocs` from its cache with the old rows and no error, so `resource.fetch`
-   * looks the same either way. This read never uses the cache: it fails when
-   * there is no connection. It costs one more read of the list, after an
-   * account request only.
+   * May the table be out of date? Only a reload checked against the server
+   * answers no. A new array on its own proves nothing: it can come from
+   * Firestore's cache, from a slow older request or from another caller (F133).
+   * After a verified reload the table is still held to it, so rows with another
+   * status or another set of accounts bring the warning back. An account that
+   * really changed since does too: the page cannot tell which one is newer.
    */
-  const readStatuses = async (): Promise<Map<string, unknown>> => {
+  const listStale = computed(() =>
+    unverified.value || (verified.value !== null && !matches(verified.value, ['isActive'])))
+
+  /** What the table shows of a user, and a late list could show wrongly */
+  const SHOWN = ['isActive', 'email', 'firstName', 'lastName', 'role', 'company', 'groups'] as const satisfies readonly (keyof User)[]
+
+  const matches = (server: Map<string, Partial<User>>, fields: readonly (keyof User)[]): boolean =>
+    server.size === resource.items.value.length
+    && resource.items.value.every((user) => {
+      const there = server.get(user.uid)
+      return there !== undefined && fields.every(f => JSON.stringify(there[f]) === JSON.stringify(user[f]))
+    })
+
+  /**
+   * The list as the server holds it. Offline, Firestore answers `getDocs` from
+   * its cache with the old rows and no error, so `resource.fetch` looks the same
+   * either way. This read never uses the cache: it fails when there is no
+   * connection. It costs one more read of the list, on a reload only.
+   */
+  const readFromServer = async (): Promise<Map<string, Partial<User>>> => {
     const { $firebase } = useNuxtApp()
     const snapshot = await getDocsFromServer(collection($firebase.db, 'users'))
-    return new Map(snapshot.docs.map(d => [String(d.data().uid ?? d.id), d.data().isActive]))
+    return new Map(snapshot.docs.map((d) => {
+      const data = d.data() as Partial<User>
+      return [data.uid ?? d.id, data]
+    }))
   }
-  const isSameList = (server: Map<string, unknown>): boolean =>
-    server.size === resource.items.value.length
-    && resource.items.value.every(u => server.has(u.uid) && server.get(u.uid) === u.isActive)
+
+  let latestReload = 0
 
   /**
    * Load the list again and say whether that worked. `resource.fetch` resolves
    * on a 403 as well, with an empty list. An admin's list always holds at least
    * the admin, so empty is not loaded.
+   *
+   * Giving up does not stop the request, and nothing here can keep its answer
+   * off the table: `resource.fetch` writes it. So an answer that lands after its
+   * reload ended, or after a newer one started, is checked against what was
+   * verified and raises the warning when it differs.
    */
   const reloadUsers = async (): Promise<boolean> => {
+    const mine = ++latestReload
+    let ended = false
     let timer: ReturnType<typeof setTimeout> | undefined
-    const loaded = await Promise.race([
-      Promise.all([resource.fetch(), isFirestore ? readStatuses() : null]).then(
-        ([, server]) => resource.items.value.length > 0 && (!server || isSameList(server)),
-        () => false,
-      ),
-      new Promise<false>((resolve) => { timer = setTimeout(() => resolve(false), RELOAD_BUDGET_MS) }),
+    verified.value = null
+
+    const fetched = resource.fetch().then(() => {
+      if (!ended && mine === latestReload) return
+      if (!verified.value || !matches(verified.value, SHOWN)) unverified.value = true
+    })
+    const server = await Promise.race([
+      Promise.all([fetched, isFirestore ? readFromServer() : null]).then(([, read]) => ({ read }), () => null),
+      new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), RELOAD_BUDGET_MS) }),
     ])
     clearTimeout(timer)
-    staleItems.value = loaded ? null : currentItems()
+    ended = true
+
+    // A newer reload speaks for the table now
+    if (mine !== latestReload) return false
+    const loaded = server !== null && resource.items.value.length > 0 && (!server.read || matches(server.read, SHOWN))
+    verified.value = loaded ? server.read : null
+    unverified.value = !loaded
     return loaded
   }
 

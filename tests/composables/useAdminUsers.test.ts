@@ -3,12 +3,12 @@
  * and that the list is reloaded whatever the server answered.
  */
 
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { readFileSync } from 'node:fs'
-import { ref } from 'vue'
+import { effectScope, ref } from 'vue'
 import { sessionErrorNotice, sessionNotice, useAdminUsers, RELOAD_BUDGET_MS, type SessionReport } from '../../app/composables/useAdminUsers'
 
-interface Row { uid: string, isActive?: boolean }
+interface Row { uid: string, isActive?: boolean, role?: string }
 const items = ref<Row[]>([])
 /** What the server holds, read past Firestore's cache */
 let server: Row[] = []
@@ -183,7 +183,7 @@ describe('F133 — the answer, and whether the list was loaded after it', () => 
     expect(n.message).toContain('ต้องยกเลิก session ให้สำเร็จก่อนเปิดบัญชีกลับ')
   })
 
-  it('T61 — a list that loads later clears the mark, whoever loaded it', async () => {
+  it('T61 — only a reload checked against the server clears the mark', async () => {
     const u = useAdminUsers()
     $fetch.mockResolvedValue(report('revoked'))
     offline(); await u.setUserActive('u', false)
@@ -195,7 +195,10 @@ describe('F133 — the answer, and whether the list was loaded after it', () => 
 
     offline(); await u.setUserActive('u', false)
     expect(u.listStale.value).toBe(true)
+    // T69 — another caller loads a new array: nobody checked it, even if it is right
     await u.fetchUsers()
+    expect(u.listStale.value).toBe(true)
+    expect(await u.reloadUsers()).toBe(true)
     expect(u.listStale.value).toBe(false)
     // Reloading never sends the change again
     expect($fetch).toHaveBeenCalledTimes(2)
@@ -243,23 +246,6 @@ describe('F133 — the answer, and whether the list was loaded after it', () => 
     expect(await useAdminUsers().reloadUsers()).toBe(false)
   })
 
-  it('a reload that never answers is given up on, and still counts if it lands later', async () => {
-    vi.useFakeTimers()
-    try {
-      const u = useAdminUsers()
-      $fetch.mockResolvedValue(report('revoked'))
-      let land = () => {}
-      reload.mockImplementationOnce(() => new Promise((resolve) => { land = () => { items.value = [{ uid: 'me' }]; resolve() } }))
-      const answer = u.setUserActive('u', false)
-      await vi.advanceTimersByTimeAsync(RELOAD_BUDGET_MS)
-      expect(await answer).toEqual(report('revoked'))
-      expect(u.listStale.value).toBe(true)
-      expect(u.accountRequest.value).toBeNull()
-      land()
-      expect(u.listStale.value).toBe(false)
-    } finally { vi.useRealTimers() }
-  })
-
   it('an account turned back on by somebody else: says so, and that the table may not', () => {
     const n = sessionNotice({ revoke: { outcome: 'not-attempted', reason: 'account-reactivated' }, warnings: [failed] }, 'A', false, true)!
     expect(n.title).toBe('บัญชีถูกเปิดกลับแล้ว')
@@ -282,6 +268,215 @@ describe('F133 — the answer, and whether the list was loaded after it', () => 
       expect(n.message).not.toMatch(claimsLoaded)
       if (code !== 'AUTH_MUTATION_DISABLED') expect(n.message).toMatch(saysStale)
     }
+  })
+})
+
+describe('F133 — a list that lands late', () => {
+  beforeEach(() => { vi.useFakeTimers() })
+  afterEach(() => { vi.useRealTimers() })
+
+  const on: Row = { uid: 'u', isActive: true }, off: Row = { uid: 'u', isActive: false }
+  const tick = () => vi.advanceTimersByTimeAsync(0)
+  const giveUp = () => vi.advanceTimersByTimeAsync(RELOAD_BUDGET_MS)
+
+  /** The next resource.fetch waits: `land` writes these rows as it resolves, `fail` rejects */
+  const holdList = () => {
+    let land!: (rows: Row[]) => void, fail!: () => void
+    reload.mockImplementationOnce(() => new Promise<void>((resolve, reject) => {
+      land = (rows) => { items.value = rows; resolve() }
+      fail = () => reject(new Error('late'))
+    }))
+    return { land: async (rows: Row[]) => { land(rows); await tick() }, fail: async () => { fail(); await tick() } }
+  }
+  /** The next resource.fetch loads these rows at once */
+  const loads = (rows: Row[]) => reload.mockImplementationOnce(async () => { items.value = rows })
+  const unavailable = () => fromServer.mockRejectedValueOnce(Object.assign(new Error('x'), { code: 'unavailable' }))
+
+  /** Reload A gives up; reload B is verified. Returns A, still to land. */
+  const aThenB = async (rows: Row[]) => {
+    const u = useAdminUsers()
+    server = rows
+    const a = holdList(), first = u.reloadUsers()
+    await giveUp()
+    expect(await first).toBe(false)
+    loads(rows)
+    expect(await u.reloadUsers()).toBe(true)
+    expect(u.listStale.value).toBe(false)
+    return { u, a }
+  }
+
+  it.each([['the old rows', [on]], ['rows that happen to be right', [off]], ['nothing (403)', []]])(
+    'T66 — the server read fails first, then the list lands with %s: still marked', async (_n, rows: Row[]) => {
+      const u = useAdminUsers(), list = holdList()
+      server = [off]
+      $fetch.mockResolvedValue(report('revoked'))
+      unavailable()
+      expect(await u.setUserActive('u', false)).toEqual(report('revoked'))
+      expect(u.listStale.value).toBe(true)
+      await list.land(rows)
+      expect(items.value).toEqual(rows)
+      expect(u.listStale.value).toBe(true)
+    })
+
+  it('T67 — no list within the time: given up on, and still marked when it lands', async () => {
+    const u = useAdminUsers(), list = holdList()
+    server = [off]
+    $fetch.mockResolvedValue(report('revoked'))
+    const answer = u.setUserActive('u', false)
+    await giveUp()
+    expect(await answer).toEqual(report('revoked'))
+    expect(u.accountRequest.value).toBeNull()
+    expect(u.listStale.value).toBe(true)
+    await list.land([off])
+    expect(u.listStale.value).toBe(true)
+  })
+
+  it('a server read that never answers is given up on too', async () => {
+    const u = useAdminUsers()
+    fromServer.mockImplementationOnce(() => new Promise(() => {}))
+    const reloaded = u.reloadUsers()
+    await giveUp()
+    expect(await reloaded).toBe(false)
+    expect(u.listStale.value).toBe(true)
+  })
+
+  it.each([
+    ['the old status', [on]],
+    ['an old value in another column', [{ ...off, role: 'admin' }]],
+    ['nothing (403)', []],
+  ])('T68 — A gives up, B is verified, A lands with %s: marked again, until a verified reload', async (_n, rows: Row[]) => {
+    const { u, a } = await aThenB([off])
+    await a.land(rows)
+    expect(u.listStale.value).toBe(true)
+    loads([off])
+    expect(await u.reloadUsers()).toBe(true)
+    expect(u.listStale.value).toBe(false)
+  })
+
+  it('T68 — A lands while B is still loading: B decides, on what is on screen', async () => {
+    const u = useAdminUsers()
+    server = [off]
+    const a = holdList(), first = u.reloadUsers()
+    await giveUp(); await first
+    const b = holdList()
+    let second = u.reloadUsers()
+    await b.land([off])
+    expect(await second).toBe(true)
+    // The same, but A writes last, before the server read is in
+    let read!: () => void
+    fromServer.mockImplementationOnce(() => new Promise((resolve) => { read = () => resolve({ docs: [{ id: 'u', data: () => off }] }) }))
+    loads([off])
+    second = u.reloadUsers()
+    await tick()
+    await a.land([{ ...off, role: 'admin' }])
+    read()
+    expect(await second).toBe(false)
+    expect(u.listStale.value).toBe(true)
+  })
+
+  it('an older reload that answers after a newer one says nothing about the table', async () => {
+    const u = useAdminUsers()
+    server = [off]
+    fromServer.mockImplementationOnce(() => new Promise((_, reject) => { setTimeout(() => reject(new Error('late')), 1000) }))
+    loads([off])
+    const a = u.reloadUsers()
+    loads([off])
+    expect(await u.reloadUsers()).toBe(true)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(await a).toBe(false)
+    expect(u.listStale.value).toBe(false)
+  })
+
+  it('T69 — after a verified reload, another caller loads old rows: marked', async () => {
+    const u = useAdminUsers()
+    server = [off]
+    loads([off])
+    await u.reloadUsers()
+    loads([on])
+    await u.fetchUsers()
+    expect(u.listStale.value).toBe(true)
+    loads([off, { uid: 'new', isActive: true }])
+    await u.fetchUsers()
+    expect(u.listStale.value).toBe(true)
+    // The verified rows again, or an edit of another column: nothing to warn about
+    loads([{ ...off, role: 'moderator' }])
+    await u.fetchUsers()
+    expect(u.listStale.value).toBe(false)
+  })
+
+  it('before any reload there is nothing to compare with, so no mark', async () => {
+    const u = useAdminUsers()
+    loads([on])
+    await u.fetchUsers()
+    expect(u.listStale.value).toBe(false)
+  })
+
+  it('T70 — the reload button: clears the mark and sends no account request', async () => {
+    const u = useAdminUsers()
+    server = [off]
+    $fetch.mockResolvedValue(report('failed', failed))
+    loads([on]); unavailable()
+    await u.setUserActive('u', false)
+    expect(u.listStale.value).toBe(true)
+    loads([off])
+    expect(await u.reloadUsers()).toBe(true)
+    expect(u.listStale.value).toBe(false)
+    expect($fetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('T71 — a late list changes what is said of the table, never of the request', async () => {
+    const u = useAdminUsers()
+    server = [off]
+    $fetch.mockResolvedValue(report('unknown', failed, audit))
+    const list = holdList(), sent = u.setUserActive('u', false)
+    await giveUp()
+    const answer = (await sent)!
+    await list.land([on])
+    expect(answer).toEqual(report('unknown', failed, audit))
+    const n = sessionNotice(answer, 'A', false, u.listStale.value)!
+    expect(n.canRetry).toBe(true)
+    for (const part of [/ยังยืนยันไม่ได้ว่ายกเลิก session/, /ต้องยกเลิก session ให้สำเร็จก่อนเปิดบัญชีกลับ/, /audit/, /โหลดรายการล่าสุดไม่ได้/]) expect(n.message).toMatch(part)
+
+    // The same for a change nobody could confirm, on the admin's own account
+    $fetch.mockRejectedValueOnce(thrown(503, { code: 'COMMIT_OUTCOME_UNKNOWN' }))
+    const again = holdList(), failing = u.setUserActive('u', false).catch((e: unknown) => e)
+    await giveUp()
+    const error = await failing
+    await again.land([off])
+    const unknown = sessionErrorNotice(error, 'status', 'A', true, u.listStale.value)!
+    expect(unknown.message).not.toMatch(/โหลดรายการล่าสุดให้แล้ว/)
+    expect(unknown.message).toContain('ผู้ดูแลคนอื่น')
+  })
+
+  it('T72 — A fails late, or lands late with the verified rows: B stands', async () => {
+    const failing = await aThenB([off])
+    await failing.a.fail()
+    expect(failing.u.listStale.value).toBe(false)
+    const landing = await aThenB([off])
+    await landing.a.land([{ ...off }])
+    expect(landing.u.listStale.value).toBe(false)
+  })
+
+  it('JSON mode: a late list is marked as well, with no read of Firestore', async () => {
+    isFirestore = false
+    const u = useAdminUsers(), list = holdList()
+    const first = u.reloadUsers()
+    await giveUp(); await first
+    expect(await u.reloadUsers()).toBe(true)
+    await list.land([on])
+    expect(u.listStale.value).toBe(true)
+    expect(fromServer).not.toHaveBeenCalled()
+  })
+
+  it('leaving the page: late answers and the timer end quietly', async () => {
+    const scope = effectScope()
+    const u = scope.run(() => useAdminUsers())!
+    const list = holdList(), pending = u.reloadUsers()
+    scope.stop()
+    await giveUp()
+    expect(await pending).toBe(false)
+    await list.fail()
+    expect(vi.getTimerCount()).toBe(0)
   })
 })
 
@@ -369,6 +564,8 @@ describe('/admin/users', () => {
     expect(page).toMatch(/const askToggleActive = \(user: User\) => \{\s+if \(busy\.value\) \{/)
     expect(page).toContain('@toggle-active="askToggleActive"')
     expect(page.match(/:disabled="busy"/g)).toHaveLength(2)
-    expect(page.match(/:loading="busy( \|\| loading)?"/g)).toHaveLength(2)
+    expect(page.match(/:loading="busy"/g)).toHaveLength(2)
+    // The open dialog follows the state of the list (F133)
+    expect(page).toContain('sessionNoticeOf.value?.text(listStale.value)')
   })
 })

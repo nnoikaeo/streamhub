@@ -321,12 +321,11 @@ const confirmToggleActive = async () => {
     if (report.revoke?.reason !== 'account-reactivated') {
       showToast(`${newStatus ? 'เปิดใช้งาน' : 'ปิดใช้งาน'} ${userLabel(user)} เรียบร้อยแล้ว${staleSuffix()}`)
     }
-    openSessionNotice(user, sessionNotice(report, userLabel(user), self, listStale.value))
+    openSessionNotice(user, stale => sessionNotice(report, userLabel(user), self, stale))
   } catch (error) {
     console.error('❌ Error toggling user status:', getErrorStatus(error))
-    const notice = sessionErrorNotice(error, 'status', userLabel(user), self, listStale.value)
-    if (notice) openSessionNotice(user, notice)
-    else showToast('เกิดข้อผิดพลาดในการเปลี่ยนสถานะผู้ใช้', 'error')
+    const told = openSessionNotice(user, stale => sessionErrorNotice(error, 'status', userLabel(user), self, stale))
+    if (!told) showToast('เกิดข้อผิดพลาดในการเปลี่ยนสถานะผู้ใช้', 'error')
   } finally {
     showToggleDialog.value = false
     userToToggle.value = null
@@ -350,16 +349,25 @@ const reloadList = async () => {
   reloading.value = true
   try {
     if (await reloadUsers()) showToast('โหลดรายการล่าสุดแล้ว')
+    else showToast('ยังโหลดรายการล่าสุดไม่ได้ ลองใหม่อีกครั้ง', 'error')
   } finally {
     reloading.value = false
   }
 }
 
-/** Stays open until the admin closes it — a toast would be gone in seconds */
-const sessionDialog = ref<(SessionNotice & { user: User }) | null>(null)
+/**
+ * Stays open until the admin closes it — a toast would be gone in seconds. The
+ * text follows `listStale`: a list that lands while the dialog is open can make
+ * "the latest list is loaded" untrue.
+ */
+type NoticeText = (stale: boolean) => SessionNotice | null
+const sessionNoticeOf = shallowRef<{ user: User, text: NoticeText } | null>(null)
+const sessionDialog = computed(() => sessionNoticeOf.value?.text(listStale.value) ?? null)
 
-const openSessionNotice = (user: User, notice: SessionNotice | null) => {
-  sessionDialog.value = notice && { ...notice, user }
+/** Returns whether there was anything to tell */
+const openSessionNotice = (user: User, text: NoticeText): boolean => {
+  sessionNoticeOf.value = { user, text }
+  return sessionDialog.value !== null
 }
 
 /** End a disabled account's sessions: the row's button and the dialog's retry */
@@ -368,21 +376,19 @@ const endSessions = async (user: User) => {
   try {
     const report = await revokeSessions(user.uid)
     if (!report) return
-    const notice = sessionNotice(report, userLabel(user), false, listStale.value)
-    openSessionNotice(user, notice)
-    if (!notice) showToast(`ยกเลิก session ของ ${userLabel(user)} แล้ว${staleSuffix()}`)
+    const told = openSessionNotice(user, stale => sessionNotice(report, userLabel(user), false, stale))
+    if (!told) showToast(`ยกเลิก session ของ ${userLabel(user)} แล้ว${staleSuffix()}`)
   } catch (error) {
     console.error('❌ Error ending sessions:', getErrorStatus(error))
-    const notice = sessionErrorNotice(error, 'revoke', userLabel(user), false, listStale.value)
-    openSessionNotice(user, notice)
-    if (!notice) showToast('ยกเลิก session ไม่ได้', 'error')
+    const told = openSessionNotice(user, stale => sessionErrorNotice(error, 'revoke', userLabel(user), false, stale))
+    if (!told) showToast('ยกเลิก session ไม่ได้', 'error')
   }
 }
 
 const onSessionDialogConfirm = () => {
-  const dialog = sessionDialog.value
-  if (dialog?.canRetry) void endSessions(dialog.user)
-  else sessionDialog.value = null
+  const user = sessionNoticeOf.value?.user
+  if (user && sessionDialog.value?.canRetry) void endSessions(user)
+  else sessionNoticeOf.value = null
 }
 
 const clearFilters = () => {
@@ -509,7 +515,7 @@ const groupBadgeClass = (id: string) => GROUP_COLOURS.has(id) ? `group-badge--${
       <template #summary>
         <HardDeleteNotice resource="users" />
         <div v-if="listStale" class="stale-list" role="alert">
-          <span>⚠️ โหลดรายการล่าสุดไม่สำเร็จ ข้อมูลในตารางอาจไม่เป็นปัจจุบัน</span>
+          <span>⚠️ ยังยืนยันไม่ได้ว่าตารางเป็นข้อมูลล่าสุด สถานะที่เห็นอาจเป็นของเดิม</span>
           <button
             type="button"
             class="theme-btn theme-btn--ghost theme-btn--sm"
@@ -633,7 +639,7 @@ const groupBadgeClass = (id: string) => GROUP_COLOURS.has(id) ? `group-badge--${
         :message="userToToggle?.isActive
           ? `คุณแน่ใจว่าต้องการปิดใช้งาน ${nameWithEmail(userToToggle)} หรือไม่? ผู้ใช้จะไม่สามารถเข้าสู่ระบบได้`
           : `คุณแน่ใจว่าต้องการเปิดใช้งาน ${nameWithEmail(userToToggle)} หรือไม่?${isFirestore ? ' ถ้ายังไม่ได้ยกเลิก session ให้สำเร็จ session เดิมอาจกลับมาใช้งานได้ ให้กด ยกเลิก session ในแถวนี้ก่อน' : ''}`"
-        :loading="busy || loading"
+        :loading="busy"
         :is-danger="userToToggle?.isActive"
         :confirm-text="userToToggle?.isActive ? 'ปิดใช้งาน' : 'เปิดใช้งาน'"
         @confirm="confirmToggleActive"
@@ -650,7 +656,7 @@ const groupBadgeClass = (id: string) => GROUP_COLOURS.has(id) ? `group-badge--${
         :hide-cancel="!sessionDialog?.canRetry"
         :loading="busy"
         @confirm="onSessionDialogConfirm"
-        @cancel="sessionDialog = null"
+        @cancel="sessionNoticeOf = null"
       />
     </AdminPageContent>
   </PageLayout>
