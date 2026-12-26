@@ -197,6 +197,9 @@ well under a second. Before D7 the proposal is:
 - **StreamHub policy only.** Anyone holding a link-shared Looker report or
   Google Sheet URL can open it on Google's side, whatever this report says
   ([looker-sharing-policy.md](looker-sharing-policy.md)).
+- It counts the view decision, which does not read `isArchived`. The embed
+  routes check the archive after it and open an archived dashboard for active
+  admins only (PR-1a), so archived dashboards are listed apart.
 - It describes `POST /api/embed/request`. Today the client hides or shows
   dashboards by its own check; *Client vs server* measures that difference.
 - `folders.isActive` is counted but does not change access: the server walks

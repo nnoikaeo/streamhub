@@ -663,7 +663,10 @@ collections. It is temporary.
 
 - **A folder's `isActive` is not a replacement for delete.** It does not control access, so `/admin/folders` shows
   it read-only and has no switch.
-- Archive hides a dashboard from lists. It does not yet stop every way of opening the report.
+- Archive hides a dashboard from lists, and since PR-1a only an active admin can open its report through StreamHub.
+  Everyone else gets a message, even with a grant. Three things it does not do: close a report that is already open
+  on someone's screen, block the Looker or Google Sheets URL itself, or stop a moderator in scope from undoing the
+  archive in the dashboard form.
 - Groups, tags, companies and regions can still be deleted by an admin.
 - The Firebase Console and the Admin SDK are outside the client rules, so whoever holds those rights can still delete.
 - Admins and moderators can still overwrite dashboard and folder documents from the client until R1.

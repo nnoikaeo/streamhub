@@ -353,6 +353,53 @@ Residual risks ที่ Emulator และข้อมูลสังเคร�
 - **ลำดับ release:** hosting และ functions ก่อน แล้ว rules เป็นอย่างสุดท้าย ตามด้วย `npm run rules:verify` ห้าม rollback rules ไปชุดที่อนุญาตให้ลบ และการถอย hosting อาจนำสวิตช์ `isActive` ที่ยังเขียนได้จริงกลับมา ดู [deployment.md](deployment.md)
 - **อยู่ใน PR ถัดไป:** ย้ายการมอบหมาย Moderator ไป server, API ปิดและเปิดโฟลเดอร์, Moderator archive พร้อม audit, Unarchive เฉพาะ Admin ที่ active
 
+### PR-1a as built
+
+| สถานะ | ผล (26 ธ.ค. 2569) |
+|---|---|
+| Implemented | ใช่ บน branch `feat/pr-1a-server-hardening` |
+| Awaiting Independent Review | ใช่ เป็น Draft PR |
+| Merged | ยัง |
+| Released | ยัง |
+| Deployed | ยัง |
+| Production Verified | ยัง |
+
+- **ขอบเขต:** server hardening ตาม §7.1 แถว 1a ไม่แตะ `firestore.rules`, dependency หรือ lockfile
+- **บัญชีที่ active:** `GET /api/audit`, `GET /api/audit/export` และ `GET /api/health` ใช้ `requireActiveAdmin` ส่วน `POST /api/audit/log` ต้องเป็นบัญชีที่ `isActive === true` ตรวจก่อนอ่าน body และก่อนแตะ log การอ่านโปรไฟล์ล้มเหลวให้ผล 403 ถอด `resolveUserRole()` ซึ่งตรวจแค่ role และไม่มีผู้เรียกแล้ว
+  - รูปแบบของ 401 และ 403 จากสาม route แรกเปลี่ยนเป็น error ของ h3 แบบเดียวกับ route คำเชิญ ฟิลด์ `message` และ status คงเดิม
+- **livez:** `GET /api/livez` ไม่ต้อง sign in ตอบแค่ `{ status: 'ok' }` ไม่อ่าน Firestore หรือ Auth จึงบอกได้แค่ว่า function ตอบอยู่ ไม่ได้บอกว่าฐานข้อมูลใช้งานได้
+- **thumbnail:** ถอด `GET /api/thumbnail/:dashboardId` ไม่มีผู้เรียกในแอป (`mode="thumbnail"` ของ `DashboardPreview` วาดเองฝั่ง client)
+- **เปิดรายงาน:** ทั้ง `POST /api/embed/request` และ `GET /api/embed/{token}` เรียก `resolveEmbedAccess()` ([embedAccess.ts](../../server/utils/embedAccess.ts)) ตัวเดียวกัน ตามลำดับ: บัญชี active → มีแดชบอร์ด → `canOpenEmbed()` → มี URL
+  - `canOpenEmbed()` อยู่ใน [dashboardAccess.ts](../../shared/utils/dashboardAccess.ts) = view decision เดิม แล้วจึงตรวจ archive ผลใหม่คือ code `ARCHIVED` ส่วน `checkDashboardAccess` และผลของทุกช่องใน access matrix ไม่เปลี่ยน
+  - `isArchived` ที่เป็น truthy ทุกแบบถือว่า archive เหมือนที่รายการฝั่ง client อ่าน
+  - ตรวจ archive หลัง grant ผู้ที่ไม่มีสิทธิ์จึงได้ข้อความเดิม และไม่รู้ว่าแดชบอร์ดถูกเก็บถาวร
+- **Token:** payload เป็น `{ dashboardId, uid, exp }` ไม่มี URL แล้ว อายุ 300 วินาทีและ cookie `__session` คงเดิม ตอนแลกจึงใช้ URL ปัจจุบันเสมอ
+  - token แบบเดิมที่ไม่มี `dashboardId` ได้ 403 กระทบไม่เกิน 300 วินาทีหลัง deploy
+  - cookie ต้องเป็น payload ของ session เท่านั้น
+  - อ่าน Firestore ล้มเหลวได้ 503 ไม่ redirect และสาเหตุอยู่ใน log ของ server เท่านั้น
+- **หน้า `/dashboard/view/{id}`:** ผู้มีสิทธิ์ที่ไม่ใช่ Admin เห็น "แดชบอร์ดนี้ถูกเก็บถาวร" และหน้าไม่ขอ embed การตรวจสิทธิ์ฝั่ง client ยังเป็น `checkAccess` เดิมจนถึง PR-3b
+- **ผลสิทธิ์เปิดรายงาน:**
+
+| ผู้ใช้ | ปกติ | Archive ก่อน 1a | Archive หลัง 1a |
+|---|---|---|---|
+| Admin ที่ active | ได้ | ได้ | ได้ |
+| Admin ที่ถูก revoke | ไม่ได้ | ไม่ได้ | ไม่ได้ |
+| Moderator ในขอบเขต | ได้ | ได้ | **ไม่ได้** |
+| User ที่มี grant | ได้ | ได้ | **ไม่ได้** |
+| Moderator นอกขอบเขตหรือ User ที่ไม่มี grant | ไม่ได้ | ไม่ได้ | ไม่ได้ |
+| บัญชีที่ถูกปิด ไม่มีสถานะ หรือไม่มีโปรไฟล์ | ไม่ได้ | ไม่ได้ | ไม่ได้ |
+
+- **Tests:** [embedProxy.test.ts](../../tests/server/embedProxy.test.ts) (ทั้งโหมด Firestore และ JSON ด้วยการเข้ารหัสจริง), [auditRoutes.test.ts](../../tests/server/auditRoutes.test.ts), [routeInventory.test.ts](../../tests/server/routeInventory.test.ts) (route ใหม่ที่เปิดโดยไม่ต้อง sign in ทำให้ test ล้ม), [accessMatrix.test.ts](../../tests/server/accessMatrix.test.ts) และ [embed.emulator.test.ts](../../tests/emulator/embed.emulator.test.ts)
+- **ผลตรวจของ Claude (Dev) ในเครื่อง ด้วยข้อมูลสังเคราะห์:** Vitest 1734 passed, 2 skipped (สองข้อเดิม); rules emulator 524 passed; emulator tests 25 passed; ลองทำโค้ดให้ผิด 15 แบบ test จับได้ครบ; HTTP 9 บทบาทบน emulator; Chrome headless บน emulator 4 บทบาท
+- **ข้อจำกัดที่ยังมี:**
+  - รายงานที่เปิดค้างอยู่ในกรอบใช้ต่อได้จนออกจากหน้า (B4)
+  - ลิงก์ต้นทางของ Looker และ Google Sheets เปิดได้ตามการแชร์ของต้นทาง StreamHub ปิดไม่ได้
+  - ผู้ sign in ยังอ่านเอกสาร `dashboards` พร้อม URL ตรงจาก Firestore ได้จนถึง R1, migration และ R2
+  - Moderator ในขอบเขตยังยกเลิกการเก็บถาวรผ่านฟอร์มได้จนถึง PR-2b, 3a และ R1
+  - ยังไม่ตรวจ `checkRevoked` (PR-1b)
+  - embed ยังปฏิเสธด้วย `!isActive` ตามเดิม ค่า `isActive` ผิดชนิดที่เป็น truthy จึงยังผ่าน ตรงกับที่รายงาน effective-access นับแยกไว้
+  - ยังไม่ได้ทดสอบ Safari, Firefox, มือถือ, การแสดงรายงานจริงในกรอบ และทุกขั้นบน production
+
 ### มติที่ใช้แทนข้อเสนอเดิม
 
 | หัวข้อเดิม | ข้อกำหนดที่ใช้ |

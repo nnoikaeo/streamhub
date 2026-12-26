@@ -161,8 +161,8 @@ streamhub/
 │
 ├── 📁 server/
 │   └── 📁 api/
-│       ├── 📁 thumbnail/            # Dashboard thumbnail generation
-│       │   └── [dashboardId].get.ts # Generate SVG placeholder thumbnail
+│       ├── health.get.ts            # Service checks (active admin)
+│       ├── livez.get.ts             # Liveness, no sign-in
 │       └── 📁 mock/                 # Nitro mock API handlers
 │           ├── companies/
 │           ├── dashboards/
@@ -176,6 +176,7 @@ streamhub/
 │       ├── apiResponse.ts           # sendUnauthorized / sendForbidden envelopes
 │       ├── auditLog.ts              # Audit entry write + normalise
 │       ├── companyAccess.ts         # validateCompanyAccess (caller lookup + company match)
+│       ├── embedAccess.ts           # May this account open this report now, and at which URL
 │       ├── firebaseAdmin.ts         # Admin SDK init + token verification
 │       ├── firestoreAdmin.ts        # Firestore Admin read/write helpers
 │       └── jsonDatabase.ts          # .data/*.json CRUD (exports the JsonRecord constraint)

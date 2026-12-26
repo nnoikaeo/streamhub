@@ -57,18 +57,25 @@ dashboard/view/[id].vue
   │
   ├─(1) POST /api/embed/request  { dashboardId }
   │        ├─ event.context.auth.uid           ← identity, from server middleware
-  │        ├─ user active?  dashboard exists?
-  │        ├─ checkDashboardAccess(user, dashboard, folders)
-  │        ├─ createEmbedToken({ embedUrl, uid, exp })   AES-256-GCM, 5-minute TTL
+  │        ├─ resolveEmbedAccess(uid, dashboardId)
+  │        │    user active? → dashboard exists? → canOpenEmbed (access, then archive) → URL set?
+  │        ├─ createEmbedToken({ dashboardId, uid, exp })   AES-256-GCM, 5-minute TTL
   │        └─ setCookie(__session)             ← binds the token to this browser
   │
   └─(2) <iframe src="/api/embed/{token}">
            ├─ decrypt, check exp, match __session
-           └─ 302 → the real Looker URL
+           ├─ resolveEmbedAccess(uid, dashboardId)   ← everything asked again
+           └─ 302 → the dashboard's current URL
 ```
 
-The real report URL never reaches the client — it is encrypted inside the token, which is why
-the payload is encrypted rather than merely signed. The token is stateless, so it survives an
+The token names the dashboard and does not carry its URL. Whatever changed after it was minted
+counts when it is redeemed: a disabled account, a removed grant, an archive, a new URL. An archived
+dashboard opens for an active admin only. If a read fails, the route answers 503 and does not
+redirect, and no refusal contains the URL. A token from before PR-1a has no `dashboardId` and is
+refused; reloading the page mints a new one.
+
+A report already open in the iframe is not checked again, so it stays until the user leaves the
+page. The token is stateless, so it survives an
 instance change and can be redeemed more than once within its TTL. That is the fix for BUG-031;
 the earlier in-memory `Map` produced random 403s across autoscaled instances.
 
