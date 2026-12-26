@@ -409,7 +409,7 @@ Residual risks ที่ Emulator และข้อมูลสังเคร�
   - Moderator ในขอบเขตยังยกเลิกการเก็บถาวรผ่านฟอร์มได้จนถึง PR-2b, 3a และ R1
   - ยังไม่ตรวจ `checkRevoked` (เพิ่มแล้วใน [PR-1b](#pr-1b-as-built) #569 บน `develop`)
   - หน้า view ตัดสินสิทธิ์ด้วย `checkAccess` ของ client ซึ่งกว้างกว่า server บางกรณี ดูหัวข้อถัดไป
-  - `POST /api/sheet/check-sharing` และ `validateCompanyAccess` ยังตรวจสถานะบัญชีด้วย `!user.isActive` ขั้นตรวจนี้จึงยังยอมรับค่าผิดชนิดที่เป็น truthy ส่วนการตรวจขั้นอื่นของแต่ละจุดยังมีผลตามเดิม ทั้งสองจุดอยู่นอกขอบเขตของ PR นี้ และไม่กระทบการขอหรือแลก token ของ embed ซึ่งรับเฉพาะ `isActive === true` (แก้ใน [F122](#f122-as-built) ซึ่งยังไม่ merge)
+  - ณ PR นี้ `POST /api/sheet/check-sharing` และ `validateCompanyAccess` ยังตรวจสถานะบัญชีด้วย `!user.isActive` ขั้นตรวจนี้จึงยังยอมรับค่าผิดชนิดที่เป็น truthy ส่วนการตรวจขั้นอื่นของแต่ละจุดยังมีผลตามเดิม ทั้งสองจุดอยู่นอกขอบเขตของ PR นี้ และไม่กระทบการขอหรือแลก token ของ embed ซึ่งรับเฉพาะ `isActive === true` (แก้ภายหลังใน [F122](#f122-as-built) [#571](https://github.com/nnoikaeo/streamhub/pull/571) ซึ่ง merge เข้า `develop` แล้ว)
   - ยังไม่ได้ทดสอบ Safari, Firefox, มือถือ, การแสดงรายงานจริงในกรอบ และทุกขั้นบน production
 
 #### ข้อจำกัดที่ทราบ: หน้า view กับ server ตัดสินสิทธิ์ไม่ตรงกัน
@@ -616,11 +616,11 @@ Function มี 60 วินาที แอปวางแผนไว้ 50 �
   - การโหลดใหม่ที่ตรวจกับ server อ่าน Firestore ประมาณ 2N เมื่อ N คือจำนวนบัญชี เดิมประมาณ 1N
   - `requireActiveAdmin` ตอบ 403 เมื่ออ่านโปรไฟล์ผู้เรียกไม่ได้ ตามพฤติกรรมเดิม
   - หน้าแดชบอร์ดยังไม่บอกสาเหตุของ 401 และ 503 จนถึง PR-1c
-  - F122 ยังอยู่ที่ check-sharing การตรวจ revocation ไม่ได้แก้ข้อนี้ (แก้ใน [F122](#f122-as-built) ซึ่งยังไม่ merge)
+  - ณ PR นี้ F122 ยังอยู่ที่ check-sharing การตรวจ revocation ไม่ได้แก้ข้อนี้ (แก้ภายหลังใน [F122](#f122-as-built) [#571](https://github.com/nnoikaeo/streamhub/pull/571) ซึ่ง merge เข้า `develop` แล้ว)
 
 #### ต้องทำก่อนและหลัง Rel-1
 
-1. F122 (OD-7) และ PR-1c ต้องเข้า `develop` ก่อน [F122](#f122-as-built) ทำแล้วใน PR ของตัวเองและยังไม่ merge ส่วน PR-1c ยังไม่ได้เริ่ม
+1. F122 (OD-7) และ PR-1c ต้องเข้า `develop` ก่อน [F122](#f122-as-built) เข้าแล้วใน [#571](https://github.com/nnoikaeo/streamhub/pull/571) ส่วน PR-1c ยังไม่ได้เริ่มและต้องอนุมัติแยก
 2. เจ้าของตรวจสิทธิ์ของ service account ที่ function ใช้ (OD-8) ผลของการขาดแต่ละสิทธิ์ต่างกัน
    - `firebaseauth.users.get`: ถ้าอ่านบัญชี Auth ไม่ได้ การตรวจ revocation อาจล้ม และ route ใน D6 ตอบ 503
    - `firebaseauth.users.update`: ถ้า revoke ไม่สำเร็จหลัง commit แล้ว PUT ยังตอบ 200 พร้อม warning เมื่อแอปยังส่งคำตอบได้ ส่วน Retry อาจตอบ 503
@@ -629,7 +629,33 @@ Function มี 60 วินาที แอปวางแผนไว้ 50 �
 
 ### F122 as built
 
-สถานะ: ทำแล้วบน branch `fix/f122-strict-active-account` รอ Independent Review **ยังไม่ merge, release, deploy หรือตรวจบน production**
+| ขั้น | สถานะ (27 ธ.ค. 2569) |
+|---|---|
+| Developer Validation | เสร็จ ในเครื่องด้วยข้อมูลสังเคราะห์และ emulator |
+| Independent Implementation Review | ผ่านในรอบแรกที่ head `b485554` พร้อมข้อสังเกตที่ไม่ขวางการ merge |
+| Merged into `develop` | ใช่ 27 ธ.ค. 00:15:24 ICT (26 ธ.ค. 17:15:24 UTC) [#571](https://github.com/nnoikaeo/streamhub/pull/571), squash `1155dc8` |
+| Independent Post-Merge Review | ผ่าน พร้อมข้อสังเกตที่ไม่ขวาง |
+| Released to `main` | ยัง |
+| Deployed to Production | ไม่พบ deployment จากการ merge นี้ |
+| Production Verified | ยัง |
+
+การ merge นี้ทำให้เงื่อนไขด้าน implementation ของ OD-7 ครบ การปิด finding F122 อย่างเป็นทางการเป็นการยืนยันของเจ้าของแยกต่างหาก
+
+#### หลักฐาน merge ของ F122
+
+| รายการ | ค่า |
+|---|---|
+| Base ที่อนุมัติ | `5e5884a107ef034e3554acb1b52bff249bf6e228` |
+| Head ที่อนุมัติ | `b485554f79d556926e2077368f482cc2de57e391` |
+| Tree ที่อนุมัติ | `2ddd061a982fb62ff535098157d156dddcbc9e55` |
+| Merge commit | `1155dc8a2677090810cbb8c04826857006b34096` |
+| Parent ของ merge commit | `5e5884a107ef034e3554acb1b52bff249bf6e228` ตัวเดียว ตรงกับ base ที่อนุมัติ |
+| Tree ของ merge commit | `2ddd061a982fb62ff535098157d156dddcbc9e55` ตรงกับ tree ที่อนุมัติ |
+| ขนาด | 7 ไฟล์ +485 −19 |
+
+ใช้ squash merge head ที่อนุมัติจึงไม่ได้เป็น ancestor ของ `develop` เหมือน PR-1b การ merge เข้า `develop` ไม่เรียก workflow deploy บันทึกนี้มาจาก Git และ GitHub ไม่ได้ตรวจ production
+
+#### พฤติกรรมของ F122
 
 F122 คือสองจุดที่ตรวจสถานะบัญชีด้วย `!user.isActive` จึงนับค่าผิดชนิดที่เป็น truthy ว่าเปิดใช้งาน ตอนนี้ทั้งสองจุดรับเฉพาะ boolean `true` เหมือน route ของ embed
 
@@ -638,28 +664,63 @@ F122 คือสองจุดที่ตรวจสถานะบัญช
 | [check-sharing.post.ts](../../server/api/sheet/check-sharing.post.ts) | `POST /api/sheet/check-sharing` ทั้งโหมด Firestore และ JSON |
 | `validateCompanyAccess` ใน [companyAccess.ts](../../server/utils/companyAccess.ts) | check-sharing ในโหมด JSON และ mock routes 4 เส้นทาง ตรวจก่อนทางผ่านของ Admin |
 
+ผลของการตรวจสถานะบัญชี (ขั้นอื่น เช่น บทบาท ตรวจต่อจากนี้):
+
 | `isActive` ที่เก็บไว้ | เดิม | ตอนนี้ |
 |---|---|---|
 | `true` | ผ่าน | ผ่าน |
 | `false`, ไม่มี field, `null`, `0` | 403 | 403 |
 | `"true"`, `"false"`, `1`, `{}`, `[]` | **ผ่าน** | 403 |
 
-- **ผลที่ check-sharing:** Admin และ Moderator ที่มีค่าผิดชนิดได้ 403 และระบบไม่เรียก Google ส่วนบทบาท `user` ได้ 403 อยู่แล้ว ข้อความเปลี่ยนจากเรื่องบทบาทเป็นเรื่องสถานะบัญชี
+คำตอบของ check-sharing ที่เปลี่ยนไป เมื่อ `isActive` เป็นค่าผิดชนิดที่เป็น truthy:
+
+| บทบาท | URL | เดิม | ตอนนี้ |
+|---|---|---|---|
+| Admin, Moderator | ถูกต้อง | เรียก Google แล้วตอบผล | 403 เรื่องสถานะบัญชี ไม่เรียก Google |
+| Admin, Moderator | ไม่ใช่ชีต | 400 | 403 เรื่องสถานะบัญชี ก่อนตรวจ URL |
+| User | ใดก็ได้ | 403 เรื่องบทบาท | 403 เรื่องสถานะบัญชี |
+
 - **ผลที่ mock routes:** ใช้เฉพาะตอนพัฒนา ทุกบทบาทที่มีค่าผิดชนิดได้ 403
-- **ไม่เปลี่ยน:** ลำดับการตรวจ, ข้อความและรูปแบบของคำตอบ, การตรวจบทบาทและบริษัท, uid จาก token ที่มาก่อน `?uid=`, การสร้าง URL ที่ใช้ตรวจ และการตรวจ revocation ของ PR-1b
+- **ไม่เปลี่ยน:** ลำดับการตรวจ, โครงสร้างของคำตอบ, ข้อความ error ที่กำหนดไว้ในโค้ด, การตรวจบทบาทและบริษัท, uid จาก token ที่มาก่อน `?uid=`, การสร้าง URL ที่ใช้ตรวจ และการตรวจ revocation ของ PR-1b
 - **Tests:** [sheetCheckSharing.test.ts](../../tests/server/sheetCheckSharing.test.ts) และ [companyAccess.test.ts](../../tests/server/companyAccess.test.ts) ใช้ handler, ฟังก์ชันตรวจ และ JSON store ตัวจริงกับข้อมูลจำลอง `fetch` เป็น stub เสมอ
 
-| หลักฐานของ Claude (Dev) ในเครื่อง | ผล |
-|---|---|
-| Vitest | 90 ไฟล์ 2475 passed, 2 skipped |
-| Rules emulator | 524 passed |
-| Emulator tests | 45 passed ใน 5 ไฟล์ |
-| ทำโค้ดให้ผิดในสำเนาชั่วคราว | จับได้ 18 จาก 18 แบบ โค้ดที่ไม่แก้ได้ 281 passed ทั้งก่อนและหลัง |
+#### หลักฐานการทดสอบ F122
 
+| แหล่ง | Commit | ผล |
+|---|---|---|
+| Claude (Dev) ในเครื่อง | `b485554` | Vitest 90 ไฟล์ 2475 passed, 2 skipped · ESLint และ docs checks 0 |
+| Claude (Dev) ในเครื่อง | `4569ec2` | typecheck ทั้ง 3 ชุด 0 · rules emulator 524 passed · emulator tests 45 passed ใน 5 ไฟล์ |
+| Claude (Dev) ทำโค้ดให้ผิดในสำเนาชั่วคราว | `4569ec2` | จับได้ 18 จาก 18 แบบ รอด 0 โค้ดที่ไม่แก้ได้ 281 จาก 281 ทั้งก่อนและหลัง |
+| GitHub CI ก่อน merge | `b485554` | [checks](https://github.com/nnoikaeo/streamhub/actions/runs/51979043998): 90 ไฟล์ 2473 passed, 4 skipped · [rules](https://github.com/nnoikaeo/streamhub/actions/runs/51979043965): 524 passed · [Docs](https://github.com/nnoikaeo/streamhub/actions/runs/51979043985) ผ่าน |
+| GitHub CI หลัง merge | `1155dc8` | [Docs](https://github.com/nnoikaeo/streamhub/actions/runs/51981075028) ผ่าน |
+| Codex ก่อน merge | `b485554` | ตรวจ source, diff, PR, log ของ CI และหลักฐาน mutation ผลคือ PASS WITH NON-BLOCKING OBSERVATIONS |
+| Codex หลัง merge | `1155dc8` | ตรวจ merge commit, parent, tree และ Actions ผลคือ PASS WITH NON-BLOCKING OBSERVATIONS |
+| Codex รัน tests ในเครื่องหรือ mutation ซ้ำ | — | **ไม่มีบันทึกว่าได้ทำ** |
+
+- `b485554` ต่างจาก `4569ec2` เฉพาะเอกสาร source และ tests เหมือนกัน
+- **แบบ M14:** รอบแรก script ระบุว่าผลใช้ไม่ได้ เพราะไม่รู้จักข้อความของ `.rejects` ใน Vitest แก้ script แล้วรันใหม่ทั้ง 18 แบบโดยไม่แก้ source หรือ tests Codex ยอมรับว่าเป็นการจับได้จริง
+- **Unit และ rules ไม่ได้รันซ้ำบน merge commit** แต่ tree ตรงกับ head ที่ CI ตรวจแล้ว
 - **ข้อจำกัดของหลักฐาน:** tests เรียก handler โดยตรง ไม่ได้ผ่าน HTTP server ของ Nitro และไม่ได้ตรวจ Google Sheet จริง
 - **ข้อจำกัดที่ยังมี:**
   - บัญชีที่เก็บค่าผิดชนิดไว้จริงจะใช้ check-sharing ไม่ได้จนกว่า Admin ตั้งสถานะใหม่ ยังไม่ได้ตรวจว่ามีบัญชีแบบนี้บน production หรือไม่
   - อ่านโปรไฟล์จาก Firestore ไม่ได้ handler จะโยน error ตามเดิม ไม่ได้ตอบ 503 เหมือน route ของ embed
+  - **การบันทึกชีตในฟอร์มไม่เปลี่ยน:** เมื่อ check-sharing ตอบ 403 [SheetUrlInput.vue](../../app/components/features/SheetUrlInput.vue) ตั้งผลการตรวจเป็น `error` แต่ [sheetSharingGuard.ts](../../app/utils/sheetSharingGuard.ts) หยุดการบันทึกเฉพาะ `not-shared` และ `checking` จึงยังบันทึกได้ถ้าเงื่อนไขอื่นอนุญาต F122 ตรวจสถานะบัญชีก่อนเรียก Google เท่านั้น ไม่ได้แก้นโยบายการแชร์, หน้าฟอร์ม หรือตัวกันการบันทึก
+
+#### เวลาจริงของ F122
+
+| เหตุการณ์ (ICT) | เวลา | นับจากสร้าง branch |
+|---|---|---|
+| สร้าง branch | 26 ธ.ค. 23:53:16 | — |
+| เปิด Draft PR | 26 ธ.ค. 23:58:51 | 5 นาที 35 วินาที |
+| CI เริ่ม | 26 ธ.ค. 23:58:54 | 5 นาที 38 วินาที |
+| PR Checks เสร็จ | 27 ธ.ค. 00:01:32 | 8 นาที 16 วินาที |
+| Developer ตรวจงานเสร็จ | 27 ธ.ค. 00:02:00 | 8 นาที 44 วินาที |
+| Ready for Review | 27 ธ.ค. 00:14:47 | 21 นาที 31 วินาที |
+| Merge | 27 ธ.ค. 00:15:24 | 22 นาที 8 วินาที |
+| Docs หลัง merge เสร็จ | 27 ธ.ค. 00:15:40 | 22 นาที 24 วินาที |
+| Developer ตรวจหลัง merge เสร็จ | 27 ธ.ค. 00:15:44 | 22 นาที 28 วินาที |
+
+เวลามาจาก reflog และ GitHub ยกเว้นสองแถวที่ Developer ตรวจงานเสร็จ ซึ่งมาจากรายงานของ Developer รอบแก้หลัง Implementation Review คือ 0 รอบ scope ก่อนสร้าง branch ไม่ได้จับเวลา
 
 ### มติที่ใช้แทนข้อเสนอเดิม
 
