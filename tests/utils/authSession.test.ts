@@ -1117,6 +1117,203 @@ describe('F135-B: an event whose token cannot be read', () => {
   })
 })
 
+describe('F135-B: a token that was read proves the new session, whatever the next read does', () => {
+  const second = person('a', { authTime: 200 })
+  const third = person('a', { authTime: 300 })
+  const info = (user: typeof A) => ({ token: `token-${user.uid}-${user.authTime}`, uid: user.uid, authTime: user.authTime })
+  /** Admin A inside the app; the same account has signed in again, and the event for it could not read the token */
+  async function missedEvent(place: 'app' | 'login' = 'app') {
+    const tab = await signedIn(A, active({ role: 'admin' }))
+    tab.place = place
+    tab.readToken.mockRejectedValueOnce(networkDown())
+    tab.emit(second)
+    await settle()
+    // Never read: nothing says it is not a refresh
+    expect(tab.view()).toMatchObject({ phase: 'active', user: { role: 'admin' } })
+    return tab
+  }
+  const nextReads = {
+    'fails (B1)': (tab: Tab) => { tab.readToken.mockRejectedValue(networkDown()) },
+    'never answers (B2)': (tab: Tab) => { tab.readToken.mockReturnValue(new Promise(() => {})) },
+  }
+
+  describe.each(Object.keys(nextReads) as (keyof typeof nextReads)[])('the read after it %s', (how) => {
+    const once = (tab: Tab, user = second) => { nextReads[how](tab); tab.readToken.mockResolvedValueOnce(info(user)) }
+
+    it('before an API call: not sent, and the old user and page are gone', async () => {
+      const tab = await missedEvent()
+      once(tab)
+      const send = vi.fn(async () => 'x')
+      expect(await tab.session.request(send)).toEqual({ kind: 'stale' })
+      expect(send).not.toHaveBeenCalled()
+      // At once, not when some later read comes back
+      expect(tab.view()).toMatchObject({ phase: 'loading', user: null })
+      expect(tab.left).toEqual(['signed-in-again'])
+      expect(tab.signOut).not.toHaveBeenCalled()
+      await settle()
+      expect(tab.view().user).toBeNull()
+      expect(tab.left).toEqual(['signed-in-again'])
+    })
+
+    it('while confirming an answer that would sign out: the same, and the new session is not signed out', async () => {
+      const tab = await signedIn(A, active({ role: 'admin' }))
+      const outcome = await tab.session.request(async () => {
+        tab.current = second
+        once(tab)
+        throw authError('TOKEN_REVOKED')
+      })
+      expect(outcome).toEqual({ kind: 'stale' })
+      expect(tab.view().user).toBeNull()
+      expect(tab.left).toEqual(['signed-in-again'])
+      expect(tab.signOut).not.toHaveBeenCalled()
+    })
+
+    it('at /login: closed until the new session has its own profile', async () => {
+      const tab = await missedEvent('login')
+      const slow = deferred<ProfileRead>()
+      tab.readProfile.mockReturnValue(slow.promise)
+      once(tab)
+      await tab.session.request(async () => 'x')
+      await settle()
+      expect(tab.view()).toMatchObject({ phase: 'loading', user: null })
+      expect(tab.left).toEqual([])
+      expect(tab.signOut).not.toHaveBeenCalled()
+    })
+
+    it('auth_time unknown from the start, then read once: a later one is told apart from it', async () => {
+      const tab = openTab()
+      tab.profiles.a = active({ role: 'admin' })
+      tab.readToken.mockRejectedValue(networkDown())
+      await tab.load(A)
+      expect(tab.view().phase).toBe('active')
+      // The first that can be read, by a call and not by an event, is this session's own
+      tab.readToken.mockResolvedValueOnce(info(A))
+      expect(await tab.session.request(async () => 'x')).toEqual({ kind: 'ok', value: 'x' })
+      expect(tab.left).toEqual([])
+      tab.current = second
+      once(tab)
+      expect(await tab.session.request(async () => 'x')).toEqual({ kind: 'stale' })
+      expect(tab.view().user).toBeNull()
+      expect(tab.left).toEqual(['signed-in-again'])
+    })
+  })
+
+  it('a context from before auth_time was known is held to it as well', async () => {
+    const tab = openTab()
+    tab.profiles.a = active({ role: 'admin' })
+    tab.readToken.mockRejectedValueOnce(networkDown()).mockRejectedValueOnce(networkDown())
+    await tab.load(A)
+    const context = tab.session.capture()!
+    expect(context.authTime).toBeNull()
+    tab.emit(A)
+    await settle()
+    tab.current = second
+    const send = vi.fn(async () => 'x')
+    expect(await tab.session.request(send, { context })).toEqual({ kind: 'stale' })
+    expect(send).not.toHaveBeenCalled()
+    expect(tab.left).toEqual(['signed-in-again'])
+  })
+
+  it.each(['missing', 'active'] as const)('B3: a third session in between, profile %s: only the last one decides', async (kind) => {
+    const tab = await missedEvent('login')
+    tab.profiles.a = kind === 'missing' ? unavailable : active({ role: 'moderator' })
+    const old = tab.session.capture()!
+    const late = deferred<ReturnType<typeof info>>()
+    tab.readToken.mockReturnValueOnce(late.promise)
+    const send = vi.fn(async () => 'x')
+    const outcome = tab.session.request(send, { context: old })
+    // The third arrives and is taken up while the read for the second is out
+    tab.emit(third)
+    await settle()
+    const now = tab.session.capture()!
+    expect(now.authTime).toBe(300)
+    const phases = tab.views.length
+    late.resolve(info(second))
+    expect(await outcome).toEqual({ kind: 'stale' })
+    await settle()
+    expect(send).not.toHaveBeenCalled()
+    expect(tab.session.capture()).toEqual(now)
+    expect(tab.views).toHaveLength(phases)
+    expect(tab.signOut).not.toHaveBeenCalled()
+  })
+
+  it('B3: the same while an answer is being confirmed', async () => {
+    const tab = await signedIn(A, active({ role: 'admin' }))
+    tab.place = 'login'
+    const late = deferred<ReturnType<typeof info>>()
+    const outcome = tab.session.request(async () => {
+      tab.readToken.mockReturnValueOnce(late.promise)
+      throw authError('TOKEN_REVOKED')
+    })
+    await settle()
+    tab.emit(third)
+    await settle()
+    const now = tab.session.capture()!
+    const phases = tab.views.length
+    late.resolve(info(second))
+    expect(await outcome).toEqual({ kind: 'stale' })
+    await settle()
+    expect(now.authTime).toBe(300)
+    expect(tab.session.capture()).toEqual(now)
+    expect(tab.views).toHaveLength(phases)
+    expect(tab.signOut).not.toHaveBeenCalled()
+  })
+
+  it('B3: the second is read when the third is already there, with no event: the third is found too', async () => {
+    const tab = await missedEvent('login')
+    tab.profiles.a = active({ role: 'moderator' })
+    tab.current = third
+    tab.readToken.mockResolvedValueOnce(info(second))
+    await tab.session.request(async () => 'x')
+    await settle()
+    expect(tab.session.capture()?.authTime).toBe(300)
+    expect(tab.view()).toMatchObject({ phase: 'active', user: { role: 'moderator' } })
+    expect(tab.signOut).not.toHaveBeenCalled()
+  })
+
+  it('B3: an event read from before the new session, answered after it, does not bring the old one back', async () => {
+    const tab = await signedIn(A, active({ role: 'admin' }))
+    tab.place = 'login'
+    const slowEvent = deferred<ReturnType<typeof info>>()
+    tab.readToken.mockReturnValueOnce(slowEvent.promise)
+    tab.emit(A)
+    await settle()
+    tab.current = second
+    tab.profiles.a = active({ role: 'user' })
+    await tab.session.request(async () => 'x')
+    await settle()
+    expect(tab.session.capture()?.authTime).toBe(200)
+    slowEvent.resolve(info(A))
+    await settle()
+    expect(tab.session.capture()?.authTime).toBe(200)
+    expect(tab.view()).toMatchObject({ phase: 'active', user: { role: 'user' } })
+  })
+
+  it('B4: refreshes and calls with the network going up and down: never closed, signed out or loaded again', async () => {
+    const tab = await signedIn(A, active({ role: 'admin' }))
+    tab.readProfile.mockClear()
+    const from = tab.views.length
+    for (let i = 0; i < 6; i++) {
+      const down = i % 2 === 0
+      if (down) tab.readToken.mockRejectedValueOnce(networkDown())
+      tab.emit(person('a', { refreshToken: `rotated-${i}` }))
+      await settle()
+      if (down) tab.readToken.mockRejectedValueOnce(networkDown())
+      expect((await tab.session.request(async () => 'x')).kind).toBe(down ? 'failed' : 'ok')
+    }
+    // Nor when the token cannot be read to confirm an answer that would sign out
+    expect(await tab.session.request(async () => {
+      tab.readToken.mockRejectedValueOnce(networkDown())
+      throw authError('TOKEN_REVOKED')
+    })).toMatchObject({ kind: 'failed' })
+    await settle()
+    expect(tab.views).toHaveLength(from)
+    expect(tab.left).toEqual([])
+    expect(tab.readProfile).not.toHaveBeenCalled()
+    expect(tab.signOut).not.toHaveBeenCalled()
+  })
+})
+
 describe('F136: a code means something only with its status', () => {
   const CODES = ['TOKEN_REVOKED', 'AUTH_USER_DISABLED', 'AUTH_USER_NOT_FOUND', 'TOKEN_EXPIRED', 'TOKEN_INVALID']
   const answers = [400, 403, 404, 408, 409, 500, 503, undefined].flatMap(status => CODES.flatMap(code => [

@@ -254,7 +254,7 @@ export function createAuthSession(deps: SessionDeps) {
     if (!user || verdict(context) === 'stale') return 'stale'
     try {
       const info = await deps.readToken(user, false)
-      if (!isFrom(info, context, user)) return 'stale'
+      if (verdict(context) === 'stale' || !isFrom(info, context, user)) return 'stale'
     } catch {
       // Not confirmed is not the same session for sure: nothing destructive
       return verdict(context) === 'stale' ? 'stale' : 'uncertain'
@@ -263,13 +263,24 @@ export function createAuthSession(deps: SessionDeps) {
   }
 
   /**
-   * Is this token of the session `context` is for? One of a later sign-in that
-   * no event told us about — its token could not be read then — is taken up now.
+   * Is this token of the session `context` is for? Ask only while `context` is
+   * not stale, so a slow read cannot speak over a session taken up since.
+   *
+   * Another `auth_time` is proof of a later sign-in that no event told us
+   * about. It is acted on here and now: reading the token again could fail or
+   * hang, and would leave the last session's user and rights in place.
    */
   function isFrom(info: TokenInfo, context: SessionContext, user: SessionUser): boolean {
-    if (info.uid !== context.uid) return false
-    if (context.authTime === null || info.authTime === context.authTime) return true
-    if (known?.uid === info.uid && known.authTime !== null && known.authTime !== info.authTime) void onSession(user)
+    if (info.uid !== context.uid || !known) return false
+    const authTime = context.authTime ?? known.authTime
+    if (authTime === null || info.authTime === authTime) {
+      // The first that could be read is this session's own; a later one is told apart from it
+      known.authTime ??= info.authTime
+      return true
+    }
+    void arrive(user, info.authTime)
+    // Outdates any event still being read, and finds a session later than this one
+    void onSession(deps.currentUser())
     return false
   }
 
@@ -731,7 +742,11 @@ export function createAuthSession(deps: SessionDeps) {
   async function onUser(user: SessionUser, seq: number) {
     const authTime = await deps.readToken(user, false).then(info => info.authTime, () => null)
     if (seq !== eventSeq || left || deps.currentUser()?.uid !== user.uid) return
+    await arrive(user, authTime)
+  }
 
+  /** This user is here, with this `auth_time` (`null`: could not be read). Closes what is not theirs before it waits for anything. */
+  async function arrive(user: SessionUser, authTime: number | null) {
     if (lock) {
       const same = user.uid === lock.uid && (authTime === null || lock.authTime === null || authTime === lock.authTime)
       // The session being ended came back from storage. It opens nothing.
