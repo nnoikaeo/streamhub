@@ -615,12 +615,12 @@ Function มี 60 วินาที แอปวางแผนไว้ 50 �
   - หน้า `/admin/users` ห้ามรายการที่มาช้าเขียนทับตารางไม่ได้ ทำได้เพียงตรวจพบและเตือน เพราะ `useAdminResource` ใช้ร่วมกันหลายหน้า
   - การโหลดใหม่ที่ตรวจกับ server อ่าน Firestore ประมาณ 2N เมื่อ N คือจำนวนบัญชี เดิมประมาณ 1N
   - `requireActiveAdmin` ตอบ 403 เมื่ออ่านโปรไฟล์ผู้เรียกไม่ได้ ตามพฤติกรรมเดิม
-  - หน้าแดชบอร์ดยังไม่บอกสาเหตุของ 401 และ 503 จนถึง PR-1c
+  - หน้าแดชบอร์ดยังไม่บอกสาเหตุของ 401 และ 503 จนถึง [PR-1c](#pr-1c-as-built)
   - ณ PR นี้ F122 ยังอยู่ที่ check-sharing การตรวจ revocation ไม่ได้แก้ข้อนี้ (แก้ภายหลังใน [F122](#f122-as-built) [#571](https://github.com/nnoikaeo/streamhub/pull/571) ซึ่ง merge เข้า `develop` แล้ว)
 
 #### ต้องทำก่อนและหลัง Rel-1
 
-1. F122 (OD-7) และ PR-1c ต้องเข้า `develop` ก่อน [F122](#f122-as-built) เข้าแล้วใน [#571](https://github.com/nnoikaeo/streamhub/pull/571) ส่วน PR-1c ยังไม่ได้เริ่มและต้องอนุมัติแยก
+1. F122 (OD-7) และ PR-1c ต้องเข้า `develop` ก่อน [F122](#f122-as-built) เข้าแล้วใน [#571](https://github.com/nnoikaeo/streamhub/pull/571) ส่วน [PR-1c](#pr-1c-as-built) พัฒนาแล้ว ยังไม่ได้เข้า `develop`
 2. เจ้าของตรวจสิทธิ์ของ service account ที่ function ใช้ (OD-8) ผลของการขาดแต่ละสิทธิ์ต่างกัน
    - `firebaseauth.users.get`: ถ้าอ่านบัญชี Auth ไม่ได้ การตรวจ revocation อาจล้ม และ route ใน D6 ตอบ 503
    - `firebaseauth.users.update`: ถ้า revoke ไม่สำเร็จหลัง commit แล้ว PUT ยังตอบ 200 พร้อม warning เมื่อแอปยังส่งคำตอบได้ ส่วน Retry อาจตอบ 503
@@ -722,13 +722,103 @@ F122 คือสองจุดที่ตรวจสถานะบัญช
 
 เวลามาจาก reflog และ GitHub ยกเว้นสองแถวที่ Developer ตรวจงานเสร็จ ซึ่งมาจากรายงานของ Developer รอบแก้หลัง Implementation Review คือ 0 รอบ scope ก่อนสร้าง branch ไม่ได้จับเวลา
 
+### PR-1c as built
+
+สถานะ: พัฒนาและทดสอบในเครื่องแล้ว (27 ธ.ค. 2569) ยังไม่เปิด PR ยังไม่ merge ยังไม่ release และไม่ได้ตรวจ production
+
+#### ขอบเขตของ PR-1c
+
+ฝั่ง client เท่านั้น ไม่แตะ `server/**`, `firestore.rules`, schema, dependency หรือ CI ไม่เปลี่ยน `checkAccess` และไม่เปลี่ยนนโยบาย login ของ F122: หน้า login ปฏิเสธเฉพาะ `isActive === false` ส่วน server รับเฉพาะ `true`
+
+| ไฟล์ | หน้าที่ |
+|---|---|
+| [authSession.ts](../../app/utils/authSession.ts) | กติกาของ session ทั้งหมด ไม่ผูกกับ Vue, Nuxt หรือ Firebase |
+| [authFailure.ts](../../app/utils/authFailure.ts) | ความหมายของคำตอบที่ล้ม, คำขอ embed และ audit ของการเปิดหน้าหนึ่งครั้ง |
+| [useAuth.ts](../../app/composables/useAuth.ts) | ต่อกติกากับ Firebase, store และ route มี listener เดียวต่อ tab |
+| [returnTo.ts](../../app/utils/returnTo.ts) | ตรวจ path และ query ที่พากลับหลัง login |
+| [firebase.ts](../../app/plugins/firebase.ts) | ตั้ง localStorage ตอนสร้าง Auth เพื่อให้ tab อื่นรับรู้ |
+
+#### กติกาของ session
+
+- **ผลลัพธ์เป็นของ session ที่ถาม** session คือ uid, `auth_time` และ `generation` ที่เอกสารนับเอง ผลที่กลับมาให้ session อื่นถูกทิ้ง ไม่แก้ store ไม่ navigate ไม่เขียน audit และไม่ sign out
+- **ปิดแอปกับ sign out เป็นคนละเรื่อง** ถ้ายังไม่รู้ผล (503, เครือข่ายล่ม, อ่าน profile ไม่ได้) แอปปิด แต่เก็บ Firebase session ไว้ให้ลองใหม่
+- **sign out ที่ยังไม่ยืนยันเป็นสถานะของตัวเอง** SDK ลืมผู้ใช้ก่อนลบ session ที่เก็บไว้ `currentUser === null` จึงไม่พิสูจน์อะไร หลังครบ 3 วินาทีหรือถูกปฏิเสธ หน้าแสดง `end-failed` พร้อมปุ่มลองใหม่ คำสั่งเดิมไม่ถูกยกเลิก และไม่มีสองคำสั่งพร้อมกัน
+- **refresh token เป็นเพียงสัญญาณประกอบ** ถ้าเปลี่ยน ระบบงด sign out และงด retry อัตโนมัติ แต่ไม่ถือว่าเป็นการ sign in ใหม่ ไม่เก็บ token ใน storage, Pinia, URL, audit หรือ log
+
+สถานะที่มี: `initializing`, `signed-out`, `loading`, `active`, `pending-invite`, `unavailable`, `ending`, `end-failed` มีเพียง `active` ที่ตั้ง `user`
+
+| คำตอบ | ผลกับ session | ลองใหม่ |
+|---|---|---|
+| `TOKEN_REVOKED`, `AUTH_USER_DISABLED`, `AUTH_USER_NOT_FOUND` ของ session ปัจจุบัน | จบ session แล้วไป `/login?reason=…` | — |
+| `TOKEN_EXPIRED` | คงไว้ | คำขอ embed ลองเองหนึ่งครั้งหลัง refresh ส่วน accept ไม่ลองเอง |
+| `TOKEN_INVALID` | คงไว้ | เมื่อผู้ใช้กด โดยขอ token ใหม่ |
+| 401 ที่ไม่มี code, 403, 404, 408, 5xx, เครือข่ายล่ม | คงไว้ | เมื่อผู้ใช้กด |
+
+`reason` ใน URL รับเฉพาะ `session`, `revoked`, `disabled` และ `account-changed` ข้อความมาจากโค้ดเท่านั้น
+
+#### คำเชิญ
+
+- ผู้ที่ยังไม่มี profile เป็น `pending-invite` เข้าแอปไม่ได้ ออกจากหน้าโดยยังไม่ accept หรืออีเมลไม่ตรง ระบบ sign out ให้ ส่วนผู้ที่มี profile คง session ไว้เสมอ
+- accept ส่งครั้งเดียว ถ้าคำตอบหาย ระบบอ่าน profile หนึ่งครั้งแทนการส่งซ้ำ `Already processed` และ `Profile exists` ไม่ถูกบอกว่า "รับคำเชิญสำเร็จ"
+- ออกจากหน้าระหว่าง accept: คำตอบยังมีผลกับ session ที่ส่ง แต่ไม่มีผลกับบัญชีที่ login เข้ามาแทน
+
+#### Audit ของหน้าแดชบอร์ด
+
+`view` บันทึกเมื่อ server ออก proxy URL ให้ session ที่เปิดหน้านั้น หมายความว่า server อนุญาต ไม่ได้พิสูจน์ว่ารายงานแสดงสำเร็จ `denied` บันทึกเมื่อได้ 403 หรือเมื่อ client ปฏิเสธก่อนแล้ว แต่ละ action บันทึกหนึ่งครั้งต่อการเปิดหน้า ส่วน 401, 404 และ 5xx ไม่บันทึก
+
+#### มติเจ้าของสำหรับ PR-1c
+
+| มติ | ผล |
+|---|---|
+| D1 | หน้าคำเชิญ sign out อัตโนมัติเฉพาะผู้ที่ไม่มี profile |
+| D2 | อ่าน profile ไม่ได้: ปิดแอป เก็บ Firebase session ให้ลองใหม่ |
+| D3 | sign out อัตโนมัติเฉพาะสาม code ในตารางข้างบน |
+| D4 | ข้อความของ 401 และ 503 จำกัดที่หน้าแดชบอร์ด, login และคำเชิญ |
+| D5 | โหลดเอกสารใหม่หลัง sign out สำเร็จเท่านั้น นอกนั้นใช้ lock ในหน่วยความจำ ไม่เก็บ marker |
+| D6 | logout และการเปลี่ยนบัญชีมีผลข้าม tab |
+| D7 | ความหมายของ `view` และ `denied` ตามหัวข้อ audit |
+| D8 | เอกสารและ CLAUDE.md อยู่ใน PR เดียวกัน |
+| D9 | auto-accept ล้มชั่วคราว: เก็บ session |
+| D10 | profile หลัง accept มาจากคำตอบของ accept (BUG-044) |
+| D11 | ไม่ส่ง accept ซ้ำอัตโนมัติ |
+
+#### ต่างจาก §4.9
+
+| §4.9 เดิม | ที่ทำจริง |
+|---|---|
+| check หรือ accept ล้ม แล้ว `signOut()` | sign out เฉพาะเมื่อได้คำตอบชัดเจนว่าไม่มีสิทธิ์ (D9) |
+| accept สำเร็จ แล้วโหลด profile ใหม่ | ใช้คำตอบของ accept (D10) |
+| ออกจากหน้าคำเชิญหรืออีเมลไม่ตรง แล้ว sign out ทุกคน | เฉพาะผู้ที่ไม่มี profile (D1) |
+| ตั้ง user ชั่วคราวบนหน้าคำเชิญ | ใช้ `pendingIdentity` แยกจาก `user` |
+| flag `authFlow` | ใช้ session context และ `generation` |
+
+#### การรับรู้ข้าม tab
+
+SDK ฟังการเปลี่ยนแปลงจาก tab อื่นที่ storage ตัวแรกตอนสร้าง Auth เท่านั้น และ `setPersistence()` ย้าย session โดยไม่ย้าย listener plugin เดิมเรียก `getAuth()` แล้วตามด้วย `setPersistence()` tab อื่นจึงไม่เคยรู้ว่ามีการ logout หรือเปลี่ยนบัญชี ตอนนี้ใช้ `initializeAuth()` โดยให้ localStorage เป็นตัวแรก session เดิมอยู่ที่เดิม ผู้ใช้ไม่ต้อง login ใหม่ [authPersistence.test.ts](../../tests/config/authPersistence.test.ts) ป้องกันไม่ให้ย้อนกลับ
+
+#### ข้อจำกัดของ PR-1c
+
+- **RR-1:** ระหว่างการตรวจบัญชีครั้งสุดท้ายกับการทำงานของ `signOut()` อีก tab ยัง sign in แทรกได้
+- **RR-2:** ถ้าลบ session ใน storage ไม่สำเร็จ การเปิดหน้าใหม่ทำให้บัญชีที่ยังเปิดใช้งานกลับเข้ามาได้ หน้าจึงไม่บอกว่าออกจากระบบสำเร็จ และไม่แนะนำให้ปิดเบราว์เซอร์แทน
+- sign in บัญชีเดิมจากอีก tab ภายในวินาทีเดียวกันแยกจาก token refresh ไม่ได้ เพราะ `auth_time` เท่ากัน และบน emulator refresh token เป็นค่าเดียวต่อบัญชี
+- ถ้าบัญชีถูกปิดที่ Firebase Auth แล้วผู้ใช้ reload SDK จะ sign out เองก่อนที่แอปทำงาน หน้า login จึงไม่มีเหตุผลแสดง
+- ช่วงเปลี่ยนเวอร์ชัน tab ที่โหลดเวอร์ชันเดิมจะย้าย session ใน localStorage ชั่วขณะ tab เวอร์ชันใหม่อาจเห็นว่าถูก sign out
+- ข้อความของ 401 และ 503 บนหน้าอื่นยังเหมือนเดิม (D4)
+
+#### การทดสอบ PR-1c
+
+- Unit: [authSession.test.ts](../../tests/utils/authSession.test.ts), [authFailure.test.ts](../../tests/utils/authFailure.test.ts), [returnTo.test.ts](../../tests/utils/returnTo.test.ts), [useAuth.test.ts](../../tests/composables/useAuth.test.ts)
+- SDK จริงบน Auth Emulator: [authClient.emulator.test.ts](../../tests/emulator/authClient.emulator.test.ts)
+- Chrome จริงบน emulator รวมสอง tab ใช้สคริปต์ชั่วคราวที่ไม่ได้อยู่ใน repo
+- ผล emulator ไม่ใช่หลักฐานของ production หลัง release ทำ TC 1.1.7, 1.1.8, 1.2.7 และ 2.3.17
+
 ### มติที่ใช้แทนข้อเสนอเดิม
 
 | หัวข้อเดิม | ข้อกำหนดที่ใช้ |
 |---|---|
 | §4.1–4.4, §7.2, §8 | ยึดลำดับ §7.2 และ A3–A6 ตรวจ freeze กับ run ID ใน transaction ป้องกัน migration ซ้อน และตรวจข้อมูลเดิมราย ID ก่อนปลด freeze ต้องซ้อมและรออนุมัติก่อนดำเนินการจริง |
 | §4.5–4.8, §5 | ช่วงแรกใช้ Archive เป็นหลัก เฉพาะ Admin จัดการ grants ส่วน Moderator archive ได้ในขอบเขตพร้อม audit แต่ยังแก้ restrictions, inheritance หรือย้าย folder ไม่ได้ ย้ายการมอบหมาย Moderator ไป Server และแยก PR ปิด Hard Delete ของ users, dashboards และ folders (รวมโฟลเดอร์ว่าง) ชั่วคราวทั้ง UI และ Rules ก่อน R1 (มติ 24 ธ.ค. 2569 ขยายจากเดิมที่ปิดเฉพาะ User Delete) แทนข้อความ "users delete ยังเป็น client" ใน §4.8, §5 และ V7 |
-| §4.9 | ใช้ A9 สำหรับ session และ token ที่ออกแล้ว ส่วน server ยึด [PR-1b as built](#pr-1b-as-built) รวมรายการ route ที่ตรวจ revocation, ผลของ revoke และเงื่อนไขของคำตอบ 200 |
+| §4.9 | ใช้ A9 สำหรับ session และ token ที่ออกแล้ว ส่วน server ยึด [PR-1b as built](#pr-1b-as-built) รวมรายการ route ที่ตรวจ revocation, ผลของ revoke และเงื่อนไขของคำตอบ 200 ส่วน client ยึด [PR-1c as built](#pr-1c-as-built) |
 | §7, §9–12 | เลือก Full Scope ประเมินกำหนดการใหม่หลัง 5 PR แรก วันที่ในต้นฉบับเป็นเพียงข้อเสนอ Pilot ผู้ใช้จริงข้ามบริษัทต้องรอ B และ R2 |
 
 ## ต้นฉบับ Technical Design v2 ณ 23 ธันวาคม 2569

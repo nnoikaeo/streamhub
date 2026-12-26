@@ -435,7 +435,13 @@ Progress:
   - **Not released, deployed or verified on production:** `main` does not have it, no deployment came from this merge, and production was not inspected for this record
   - `POST /api/sheet/check-sharing` and `validateCompanyAccess` used to refuse on `!isActive`, so a malformed truthy value counted as active. The response shapes, the error texts in the code and the order of the checks are the same, but an account with such a value can get a different answer: an admin or moderator gets 403 before the URL is checked or Google is called, and a `user` still gets 403, now for the account instead of the role
   - Known limit: it does not change what the dashboard form lets someone save. A 403 from the check counts as "could not check", which does not block saving
-- [ ] PR-1c (client authentication) onward: not started, each waiting on its own approval
+- [ ] **PR-1c — client authentication**: developed and tested locally 2026-12-27, no PR yet. **Not merged, released, deployed or verified on production.** Details: [Technical Design v2 § PR-1c](technical-design-v2.md#pr-1c-as-built)
+  - A session that is revoked, disabled or deleted ends in the browser with a reason, and signing in goes back to the same page. A 403, a 503 or a dropped connection never signs anyone out
+  - A failed embed request says why and can be tried again. `view` is logged only when the server issues a proxy URL
+  - A lost answer to accepting an invitation is looked up, never sent twice
+  - Signing out, or in as somebody else, reaches the other open tabs. It never did before: `setPersistence()` left the SDK's listener on another store
+  - After the release: TC 1.1.7, 1.1.8, 1.2.7 and 2.3.17
+- [ ] The PRs after PR-1c: not started, each waiting on its own approval
 
 Scope and timeline (2026-12-23):
 

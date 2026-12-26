@@ -54,44 +54,29 @@ async function handleGoogleSignIn() {
 
 ### 2. Auth Composable (`composables/useAuth.ts`)
 
+[useAuth.ts](../../app/composables/useAuth.ts) ต่อ Firebase เข้ากับกติกาของ session ใน [authSession.ts](../../app/utils/authSession.ts) ทุก component ที่เรียก `useAuth()` ใช้ session และ Firebase listener ตัวเดียวกันของ tab นั้น
+
 ```typescript
-export const useAuth = () => {
-  // เปิดหน้าต่าง Google — หน้าเดิมไม่ได้ถูก navigate ออกไปไหน
-  const signInWithGoogle = async (options?: { skipAutoAccept?: boolean }) => {
-    const provider = new GoogleAuthProvider()
-    const userCredential = await signInWithPopup(auth, provider)
+const { user, isAuthenticated, signInWithGoogle, logout, session } = useAuth()
 
-    // มี credential แล้วตั้งแต่บรรทัดนี้ — จากนั้นค่อยอ่านโปรไฟล์จาก users/{uid}
-    const mockUser = await fetchUserProfile(userCredential.user.uid, idToken)
+await signInWithGoogle()                                // หน้า login: รับคำเชิญที่ค้างอยู่ให้ด้วย
+await signInWithGoogle({ invite: { alive: () => alive } }) // หน้าคำเชิญ: หน้าเป็นผู้กดรับเอง
 
-    // ไม่มีเอกสารผู้ใช้ = ยังไม่เคยรับคำเชิญ → ตรวจ/รับคำเชิญให้อัตโนมัติ
-    // เว้นแต่ผู้เรียกขอจัดการเอง (หน้า invite/accept ใช้ skipAutoAccept)
-    ...
-    return { success: true }
-  }
-
-  return { user, loading, isAuthenticated, signInWithGoogle, logout, initAuth, getIdToken }
-}
+// เรียก API ในนามของ session นี้ ถ้าบัญชีเปลี่ยนระหว่างทาง ผลจะเป็น 'stale'
+const outcome = await session().request(token => $fetch(url, { headers: { Authorization: `Bearer ${token}` } }))
 ```
 
 > **ไม่มี `handleRedirectResult` แล้ว** — popup คืนผลกลับมาที่ promise เดิม หน้า `/login` จึงไม่ต้องมีขั้นตอน "ประมวลผลตอนกลับมา" ถ้าเจอโค้ดที่เรียก `getRedirectResult` แสดงว่าเป็นซากเก่า
 >
-> ผู้ใช้ปิดหน้าต่างเองไม่นับเป็น error — [useAuth.ts:132](../../app/composables/useAuth.ts#L132) กลืน `auth/popup-closed-by-user` และ `auth/cancelled-popup-request` แล้วคืน `{ success: false }` เฉย ๆ ไม่ตั้งข้อความแดง
+> ผู้ใช้ปิดหน้าต่างเองไม่นับเป็น error `signInWithGoogle` คืน `{ success: false }` เฉย ๆ
 
 ### 3. Auth Store (`stores/auth.ts`)
 
-```typescript
-export const useAuthStore = defineStore('auth', () => {
-  const user = ref<UserData | null>(null)
-  const isAuthenticated = computed(() => !!user.value)
-  
-  const setUser = (newUser: UserData | null) => {
-    user.value = newUser
-  }
-  
-  return { user, isAuthenticated, setUser }
-})
-```
+| ค่า | ความหมาย |
+|---|---|
+| `user` | ผู้ใช้ที่เข้าแอปได้ มีค่าเฉพาะเมื่อ session เป็น `active` |
+| `pendingIdentity` | ลงชื่อเข้า Google บนหน้าคำเชิญแล้วแต่ยังไม่มี profile ไม่นับเป็นผู้ใช้ของแอป |
+| `session.phase`, `session.notice` | สถานะของ session และเหตุผลล่าสุด ข้อความอยู่ใน [errorMessages.ts](../../app/utils/errorMessages.ts) |
 
 ### 4. Route Middleware (`middleware/auth.ts`)
 
@@ -186,15 +171,21 @@ One account request runs at a time on the page. While it runs, the other buttons
 
 ---
 
+### What the browser does with those answers
+
+Only `TOKEN_REVOKED`, `AUTH_USER_DISABLED` and `AUTH_USER_NOT_FOUND` for the current session sign the user out. The page goes to `/login?reason=…&returnTo=…`. Anything else keeps the session: the page says what happened and offers another try.
+
+The rules, the full table and the known limits are in [Technical Design v2 § PR-1c](../OPERATIONS/technical-design-v2.md#pr-1c-as-built).
+
+---
+
 ## Logout Implementation
 
-```typescript
-const logout = async () => {
-  await signOut(firebase.auth)
-  authStore.setUser(null)
-  await navigateTo('/login')
-}
-```
+`logout()` closes the app first, then signs out of Firebase, then loads a new document at `/login`. The new document comes only after the sign-out is confirmed.
+
+The SDK forgets the user before it deletes the stored session, so `currentUser === null` does not prove the sign-out worked. If it is refused, or takes over 3 seconds, the login page says so and offers "ลองออกจากระบบอีกครั้ง". Until that succeeds, opening the site again can restore the session. Do not hand over a shared computer before then.
+
+Other tabs follow a sign-out or a change of account. This needs localStorage to be the first store given to `initializeAuth()` in [firebase.ts](../../app/plugins/firebase.ts). Do not go back to `setPersistence()`: it moves the session but not the listener.
 
 ---
 
@@ -205,7 +196,7 @@ const logout = async () => {
 ```typescript
 const { success, error } = await signInWithGoogle()
 if (!success && error) {
-  // error = ข้อความสำหรับผู้ใช้ และถูกตั้งลง authStore.setAuthError() ไว้แล้ว
+  // error = ข้อความ ถ้า authStore.session.notice มีค่า ให้แสดงข้อความจาก SESSION_NOTICES
 }
 // success === false โดยไม่มี error = ผู้ใช้ปิดหน้าต่างเอง ไม่ต้องแสดงอะไร
 ```
@@ -214,7 +205,7 @@ if (!success && error) {
 |---|---|---|
 | `auth/popup-closed-by-user` | ผู้ใช้ปิดหน้าต่าง Google | เงียบ — `{ success: false }` ไม่มี error |
 | `auth/cancelled-popup-request` | เปิด popup ซ้อนกัน (กดปุ่มรัว) | เงียบเหมือนกัน |
-| `auth/popup-blocked` | เบราว์เซอร์บล็อก popup | ตกไปเส้นทางทั่วไป — ตั้ง `authStore.setAuthError()` แล้วแสดงข้อความ |
+| `auth/popup-blocked` | เบราว์เซอร์บล็อก popup | คืน `error` แล้วหน้า login แสดงข้อความ |
 | อื่น ๆ | เช่น เครือข่ายล่ม, บัญชีถูกปิดใช้งาน | เหมือนกัน |
 
 > ⚠️ `auth/popup-blocked` เป็นความเสี่ยงที่มีเฉพาะ flow นี้ และเป็นจุดที่เบราว์เซอร์ต่างกันมากที่สุด — ดู §7 ของ [manual-test-plan](../OPERATIONS/manual-test-plan.md) ก่อนทดสอบข้ามเบราว์เซอร์
