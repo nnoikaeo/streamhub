@@ -407,7 +407,7 @@ Residual risks ที่ Emulator และข้อมูลสังเคร�
   - ลิงก์ต้นทางของ Looker และ Google Sheets เปิดได้ตามการแชร์ของต้นทาง StreamHub ปิดไม่ได้
   - ผู้ sign in ยังอ่านเอกสาร `dashboards` พร้อม URL ตรงจาก Firestore ได้จนถึง R1, migration และ R2
   - Moderator ในขอบเขตยังยกเลิกการเก็บถาวรผ่านฟอร์มได้จนถึง PR-2b, 3a และ R1
-  - ยังไม่ตรวจ `checkRevoked` (PR-1b)
+  - ยังไม่ตรวจ `checkRevoked` (เพิ่มแล้วใน [PR-1b](#pr-1b-as-built) #569 บน `develop`)
   - หน้า view ตัดสินสิทธิ์ด้วย `checkAccess` ของ client ซึ่งกว้างกว่า server บางกรณี ดูหัวข้อถัดไป
   - `POST /api/sheet/check-sharing` และ `validateCompanyAccess` ยังตรวจสถานะบัญชีด้วย `!user.isActive` ขั้นตรวจนี้จึงยังยอมรับค่าผิดชนิดที่เป็น truthy ส่วนการตรวจขั้นอื่นของแต่ละจุดยังมีผลตามเดิม ทั้งสองจุดอยู่นอกขอบเขตของ PR นี้ และไม่กระทบการขอหรือแลก token ของ embed ซึ่งรับเฉพาะ `isActive === true`
   - ยังไม่ได้ทดสอบ Safari, Firefox, มือถือ, การแสดงรายงานจริงในกรอบ และทุกขั้นบน production
@@ -429,9 +429,31 @@ Residual risks ที่ Emulator และข้อมูลสังเคร�
 
 | ขั้น | สถานะ (26 ธ.ค. 2569) |
 |---|---|
-| Developer Validation | เสร็จในเครื่องด้วยข้อมูลสังเคราะห์และ emulator |
-| Independent Review | รอ |
-| Merged, Released, Deployed, Production Verified | ยัง |
+| Developer Validation | เสร็จ ในเครื่องด้วยข้อมูลสังเคราะห์และ emulator |
+| Independent Implementation Review | ผ่านในรอบ 4 ที่ head `9a16eb6` รอบ 1–3 ขอให้แก้ (`f254d4d`, `f64c885`, `4063366`) |
+| Merged into `develop` | ใช่ 20:34:26 ICT (13:34:26 UTC) [#569](https://github.com/nnoikaeo/streamhub/pull/569), squash `9e1eeb4` |
+| Independent Post-Merge Review | ผ่าน |
+| Released to `main` | ยัง |
+| Deployed to Production | ไม่พบ deployment จากการ merge นี้ |
+| Production Verified | ยัง |
+
+#### หลักฐาน merge
+
+| รายการ | ค่า |
+|---|---|
+| Base ที่อนุมัติ | `671590df50c4f8307d6a916982a7d67c3cd94be0` |
+| Head ที่อนุมัติ | `9a16eb627aea03b60c2eb613cdd64883893963a4` |
+| Tree ที่อนุมัติ | `49d80b70491be29791e5ccefffa9e822f3fe7b58` |
+| Merge commit | `9e1eeb4b68474f15ccf5ce2a2420842cf2dfff83` |
+| Parent ของ merge commit | `671590df50c4f8307d6a916982a7d67c3cd94be0` ตัวเดียว ตรงกับ base ที่อนุมัติ |
+| Tree ของ merge commit | `49d80b70491be29791e5ccefffa9e822f3fe7b58` ตรงกับ tree ที่อนุมัติ |
+| Diff ระหว่าง head ที่อนุมัติกับ merge commit | ไม่มี |
+
+PR นี้ใช้ squash merge ตาม [workflow.md](../CONTRIBUTING/workflow.md) head ที่อนุมัติจึง**ไม่ได้เป็น ancestor** ของ `develop` ซึ่งเป็นผลปกติของ squash หลักฐานที่ใช้รับรองคือ head ของ PR, parent, tree และ diff ข้างต้น commit ทั้งสี่ยังอยู่บน branch `feat/pr-1b-session-revocation`
+
+การ merge เข้า `develop` ไม่เรียก workflow deploy บันทึกนี้มาจาก Git และ GitHub ไม่ได้ตรวจ production โดยตรง
+
+#### ขอบเขตและโค้ด
 
 - **ขอบเขต:** §4.9 ส่วน server กับหน้า `/admin/users` ไม่แตะ `firestore.rules`, schema, dependency, CI หรือเวลาของ function การ sign out ฝั่ง client เป็นของ PR-1c
 - **โค้ดหลัก:** [firebaseAdmin.ts](../../server/utils/firebaseAdmin.ts) (environment, ตรวจ token), [auth.ts](../../server/middleware/auth.ts), [sessionRevocation.ts](../../server/utils/sessionRevocation.ts) (เวลา, guard, revoke, audit), [active.put.ts](<../../server/api/users/[uid]/active.put.ts>) และ [revoke-sessions.post.ts](<../../server/api/users/[uid]/revoke-sessions.post.ts>)
@@ -460,6 +482,8 @@ Residual risks ที่ Emulator และข้อมูลสังเคร�
 | ตรวจ (13) | `POST /api/embed/request`, `GET /api/audit`, `GET /api/audit/export`, `POST /api/audit/log`, `GET /api/health`, `POST /api/invitations`, `POST /api/invitations/bulk`, `PUT /api/invitations/:id`, `POST /api/invitations/reactivate`, `POST /api/invitations/accept`, `PUT /api/users/:uid/active`, `POST /api/users/:uid/revoke-sessions`, `POST /api/sheet/check-sharing` |
 | ยกเว้น (1) | `GET /api/invitations/check` อ่านอย่างเดียวและใช้ทันทีหลัง sign in |
 | ไม่ใช้ ID token (3) | `GET /api/invitations/verify`, `GET /api/embed/:token`, `GET /api/livez` |
+
+รวม route จริง 17 กับ mock 43 เป็น 60 ไฟล์ เดิม 59 ก่อนเพิ่ม `revoke-sessions`
 
 Route ใหม่ใต้ prefix ที่ป้องกันจะถูกตรวจเป็นค่าเริ่มต้น การยกเว้นระบุทั้ง method และ path [routeInventory.test.ts](../../tests/server/routeInventory.test.ts) เทียบทุกไฟล์กับตารางนี้
 
@@ -549,13 +573,47 @@ Function มี 60 วินาที แอปวางแผนไว้ 50 �
 | 6 | Retry พร้อมกับการเปิดบัญชีกลับ | เหมือนข้อ 1 |
 | 7 | บัญชีที่ปิดก่อน release ไม่ถูก revoke ย้อนหลัง | ใช้ปุ่มในแถวก่อนเปิดกลับ |
 
+#### ผลของ findings
+
+ทั้ง 11 ข้อปิดแล้วใน Independent Implementation Review และ Independent Post-Merge Review การปิดนี้ไม่ได้หมายความว่าตรวจบน production แล้ว
+
+| Finding | ระดับ | เรื่อง |
+|---|---|---|
+| F124 | High | การจำแนก error ของการตรวจตัวตน |
+| F125 | High | การลองซ้ำและการชนกันของคำขอ ตาม OD-9 โดยความเสี่ยงคงเหลือยังอยู่ |
+| F126 | High | การแยก environment |
+| F127 | Medium | Audit ที่ล้มเหลวและข้อมูลอ่อนไหวใน log |
+| F128 | Medium | รายการ route ของ D6 |
+| F129 | Medium | ขอบเขตของหลักฐานจาก emulator |
+| F130 | Medium | Test ของ transaction |
+| F131 | Medium | เวลาของคำขอและ commit ที่คำตอบหาย |
+| F132 | High | โปรเจกต์ของ Admin app ตอน cold start |
+| F133 | Medium | ความถูกต้องของการโหลดรายการและแถบเตือนที่ต้องค้างไว้ |
+| F134 | Medium | คำสั่งต่างชนิดที่ซ้อนกันบนหน้า |
+
 #### Tests และขอบเขตของหลักฐาน
 
-- **ผลของ Claude (Dev) ในเครื่อง:** Vitest 2206 passed, 2 skipped (สองข้อเดิม); emulator tests 45 passed; rules emulator 524 passed; ทำโค้ดให้ผิด 65 แบบตาม M1–M28 และแบบเพิ่ม test จับได้ทุกแบบ; หน้า `/admin/users` ใน Chrome headless บน emulator
+หลักฐานแยกตามแหล่ง ผลของแหล่งหนึ่งไม่ใช้แทนอีกแหล่ง
+
+| แหล่ง | Head | ผล |
+|---|---|---|
+| Claude (Dev) ในเครื่อง | `9a16eb6` | Vitest 89 ไฟล์ 2206 passed, 2 skipped, 0 failed, 0 errors · rules emulator 524 passed · emulator tests 45 passed ใน 5 ไฟล์ |
+| Claude (Dev) ทำโค้ดให้ผิดในสำเนาชั่วคราว | `9a16eb6` | จับได้ 65 จาก 65 แบบ (M1–M28 และแบบเพิ่ม) โค้ดที่ไม่แก้ได้ 612 passed, 2 skipped |
+| Claude (Dev) หน้า `/admin/users` ใน Chrome headless บน emulator | `9a16eb6` | ถูกต้องทุกกรณีที่ตรวจ บางกรณีใช้คำตอบที่จำลองหรือหน่วงไว้ |
+| GitHub CI ก่อน merge ซึ่ง Codex ตรวจจาก log | `9a16eb6` | [checks](https://github.com/nnoikaeo/streamhub/actions/runs/51941060874): 89 ไฟล์ 2204 passed, 4 skipped · [rules](https://github.com/nnoikaeo/streamhub/actions/runs/51941060886): 3 ไฟล์ 524 passed · [Docs](https://github.com/nnoikaeo/streamhub/actions/runs/51941060974) ผ่าน |
+| GitHub CI หลัง merge | `9e1eeb4` | [Docs](https://github.com/nnoikaeo/streamhub/actions/runs/51955119168) ผ่าน |
+| Codex ทำโค้ดให้ผิดอย่างอิสระ | `f254d4d` | โค้ดที่ไม่แก้ 101 passed · M13 ล้ม 37 · M17b ล้ม 12 · M21c ล้ม 1 |
+| Codex รัน unit tests ใน sandbox | `f254d4d` | 82 ไฟล์ผ่าน 6 ไฟล์ล้ม · 2051 passed, 81 failed, 9 skipped, 119 errors · **ยังไม่ยืนยันสาเหตุ** |
+| Codex รัน tests ในเครื่องซ้ำบน head สุดท้าย | — | **ไม่ได้ทำ** |
+
+- **Skip:** 2 ข้อที่เหมือนกันทุกแหล่งบน head สุดท้ายคือ folder cycle ที่ทราบแล้ว ([firestoreServiceAccess.test.ts](../../tests/composables/firestoreServiceAccess.test.ts)) CI ข้ามเพิ่ม 2 ข้อใน [productionReadiness.test.ts](../../tests/config/productionReadiness.test.ts) เพราะไม่มีไฟล์ `.env`
+- **Unit และ rules ไม่ได้รันซ้ำบน merge commit** เพราะ workflow ทั้งสองทำงานเฉพาะ `pull_request` แต่ tree ของ merge ตรงกับ head ที่ CI ตรวจแล้ว
 - **A9 ส่วนของ PR-1b:** ปิดแล้วเปิดใน session เดียว, revoke ล้ม, retry หลัง sign in ใหม่ อยู่ใน [sessionRevocation.test.ts](../../tests/server/sessionRevocation.test.ts) และ [sessionRevocation.emulator.test.ts](../../tests/emulator/sessionRevocation.emulator.test.ts) ส่วนฝั่ง client เป็นของ 1c และ embed token ก่อนเปลี่ยน source เป็นของ 2b
 - **Emulator ไม่พิสูจน์:** การส่ง `checkRevoked` (SDK ตรวจเสมอเมื่อใช้ emulator จึงใช้ unit test), การตัด refresh token, ลายเซ็น token, IAM และเวลาจริงบน production
 - **ข้อจำกัดอื่น:**
-  - ก่อน R1 บัญชีที่ปิดหรือถูก revoke ยังอ่าน Firestore ตรงได้จน ID token หมดอายุ
+  - ก่อน R1 การปิดบัญชีและ revoke session ไม่รับประกันว่าผู้ใช้อ่าน Firestore ตรงไม่ได้ บัญชี Firebase Auth ไม่ได้ถูก disable ผู้ใช้จึงอาจ sign in ใหม่ได้ ความเสี่ยงนี้ไม่ได้จบเมื่อ ID token เดิมหมดอายุ
+  - หน้า `/admin/users` ห้ามรายการที่มาช้าเขียนทับตารางไม่ได้ ทำได้เพียงตรวจพบและเตือน เพราะ `useAdminResource` ใช้ร่วมกันหลายหน้า
+  - การโหลดใหม่ที่ตรวจกับ server อ่าน Firestore ประมาณ 2N เมื่อ N คือจำนวนบัญชี เดิมประมาณ 1N
   - `requireActiveAdmin` ตอบ 403 เมื่ออ่านโปรไฟล์ผู้เรียกไม่ได้ ตามพฤติกรรมเดิม
   - หน้าแดชบอร์ดยังไม่บอกสาเหตุของ 401 และ 503 จนถึง PR-1c
   - F122 ยังอยู่ที่ check-sharing การตรวจ revocation ไม่ได้แก้ข้อนี้
@@ -563,8 +621,10 @@ Function มี 60 วินาที แอปวางแผนไว้ 50 �
 #### ต้องทำก่อนและหลัง Rel-1
 
 1. F122 เข้า `develop` แล้ว (OD-7)
-2. เจ้าของยืนยันว่า service account ของ function มี `firebaseauth.users.get` และ `firebaseauth.users.update` ถ้าไม่มี route ทั้ง 13 จะตอบ 503 (OD-8) และยืนยันว่า credential เป็นของโปรเจกต์เดียวกับ `GCLOUD_PROJECT` หรือ `NUXT_PUBLIC_FIREBASE_PROJECT_ID` ถ้าไม่ตรง server จะปฏิเสธทุกคำขอที่ใช้ Admin SDK
-3. ยืนยันว่า runtime มี `K_SERVICE` หรือ `FUNCTION_TARGET`
+2. เจ้าของตรวจสิทธิ์ของ service account ที่ function ใช้ (OD-8) ผลของการขาดแต่ละสิทธิ์ต่างกัน
+   - `firebaseauth.users.get`: ถ้าอ่านบัญชี Auth ไม่ได้ การตรวจ revocation อาจล้ม และ route ใน D6 ตอบ 503
+   - `firebaseauth.users.update`: ถ้า revoke ไม่สำเร็จหลัง commit แล้ว PUT ยังตอบ 200 พร้อม warning เมื่อแอปยังส่งคำตอบได้ ส่วน Retry อาจตอบ 503
+3. ยืนยันโปรเจกต์ของ runtime ถ้า app หรือ credential มี project ID ที่ตรวจได้และไม่ตรงกับที่ตั้งไว้ ระบบปฏิเสธการ initialize แต่ Application Default Credentials ที่ไม่บอก project ID ในตอนนั้นตรวจไม่พบ จึงต้องตรวจเองก่อน release และยืนยันว่า runtime มี `K_SERVICE` หรือ `FUNCTION_TARGET`
 4. หลัง deploy ทำ TC 3.2.21
 
 ### มติที่ใช้แทนข้อเสนอเดิม
