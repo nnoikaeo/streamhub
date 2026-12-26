@@ -400,10 +400,11 @@ Design amendments to settle before the PR they block:
 Progress:
 
 - [x] **PR-0a** (#556, `73e2836`) — rules emulator infrastructure and the **R0 baseline** (`npm run test:rules`, [firestore-rules-tests.md](../REFERENCE/firestore-rules-tests.md)). It covers 502 cases: 450 matrix cells (every collection × operation × ten principals) and 52 scenarios. Those include moderators reading profiles from a second, made-up company (KR-5). Each over-wide cell is tagged KR-1…KR-7, with the stage that closes it. The emulator safety guard is unit tested in `npm test`. CI runs it as `rules-emulator.yml`, and `firestore.rules` itself is unchanged
-- [ ] **PR-A2 — close hard delete temporarily** for `users`, `dashboards` and `folders`, empty folders included, in the UI and the rules, with regression tests. #540 itself stays paused. Details: [Technical Design v2 § PR-A2](technical-design-v2.md#pr-a2-as-built)
+- [x] **PR-A2 — close hard delete temporarily** (#565, `c541889`) for `users`, `dashboards` and `folders`, empty folders included, in the UI and the rules, with regression tests. #540 itself stays paused. Details: [Technical Design v2 § PR-A2](technical-design-v2.md#pr-a2-as-built)
   - **Implemented:** no delete button or delete code for the three in the app, `allow delete: if false` for every role, and the folder `isActive` switch hidden on `/admin/folders`
-  - **Awaiting:** independent review, then the owner's decision to merge
-  - **Awaiting release:** production still allows these deletes until hosting and then the rules are deployed (TC 3.2.20)
+  - **Merged into `develop`** 2026-12-26 10:18:20. Independent review approved the head `ab93ed9` in round 2, after one revision. The post-merge review passed, and the merged tree equals that head
+  - **Not released:** `main` does not have it, and production was not inspected for this record. TC 3.2.20 stays open until hosting and functions, then the rules, are deployed and checked
+  - **Amendment A2 is not finished:** this is only its hard-delete half. Moderator assignment is still a client write and has to move to the server (PR-2d) before R1
   - **Later PRs:** moderator assignment on the server, the folder close/reopen API with its switch, moderator archive with an audit entry, admin-only unarchive, and blocking archived dashboards in the iframe
 - [x] **PR-0b** (#558, `a0d64d5`) — shared authorization module [shared/utils/dashboardAccess.ts](../../shared/utils/dashboardAccess.ts): typed decision codes, five actions kept apart (A7), a folder walk that ends on a cycle, and the access-matrix fixture with server and client expectations kept apart (A10). The server uses it, and the client is unchanged. Details: [Technical Design v2 § PR-0b](technical-design-v2.md#pr-0b-as-built)
 - [x] **PR-0c** (#559, `7c6ba47`) — read-only effective-access and folder-integrity audit, [effective-access-audit.md](effective-access-audit.md). It uses the shared view decision for each dashboard and user and never the admin listing. Archived dashboards and disabled or status-less accounts are counted apart. The client is compared with the server through a model pinned to the real client. Two review rounds (F1–F8, F9–F11), approved, merged 2026-12-24 with the tree equal to the approved head `f527efe`. Developed and tested on the emulator only; **never run on production**
@@ -420,7 +421,7 @@ Scope and timeline (2026-12-23):
 - D6: PR-1b proposes the list of routes that use `checkRevoked`
 - No timeline is locked. Actual effort, review wait and revision rounds are recorded from PR-0a on, and the timeline is re-estimated after the first five Development PRs. PR-0c.1 is the fourth (decided 2026-12-24) and PR-0c.2a the fifth, merged 2026-12-24, so the re-estimate is due now; it is in review and no date is set here until it is approved. PR-0c.2b is a Configuration PR and does not count, as long as it holds only the pin, comments, docs and the one expected literal of M1 — anything more needs a new decision
 
-Actual timeline (ICT, 2026-12-23 to 25), from reflog, commits and GitHub events. Lead time runs from the branch's creation to the merge. Work done before the branch existed (reading, design) has no timestamp and is not counted. The arrival of each review was recovered afterwards from the working sessions; the split into development, review wait and revision is in the second table.
+Actual timeline (ICT, 2026-12-23 to 26), from reflog, commits and GitHub events. Lead time runs from the branch's creation to the merge. Work done before the branch existed (reading, design) has no timestamp and is not counted. The arrival of each review was recovered afterwards from the working sessions; the split into development, review wait and revision is in the second table.
 
 | PR | Estimate | Branch | First commit | Draft opened | Revision commit | All CI green | Merged | Lead time | Branch → Draft | Review rounds |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -430,6 +431,7 @@ Actual timeline (ICT, 2026-12-23 to 25), from reflog, commits and GitHub events.
 | PR-0c.1 #560 | — | 01:19:20 (24th) | 01:41:10 (`e6379d2`) | 01:41:43 | 02:00:24 (`659cffa`, `7100084`), 02:08:10 (`f282053`), 02:23:07 (`e8a63a7`, `46bc886`), 02:37:06 (`a93d034`, `0643776`) | 02:40:18 | 08:38:51 | 7 h 19 min 31 s | 22 min 23 s | design rounds before the branch: F12–F16, F17–F22, F23–F27 (not timed); PR review: 3 revisions (F28–F32, F33–F34, F35) + approval |
 | PR-0c.2a #561 | — | 14:24:06 (24th) | 14:38:27 (`db008ca`) | 14:39:06 | 14:46:14 (`3f6f755`, CI fix before review), 15:24:47 (`380150f`), 15:29:51 (`c0d880c`), 15:34:47 (`0d5f8e1`) | 15:37:29 | 15:47:02 | 1 h 22 min 56 s | 15 min 00 s | design rounds before the branch: F36–F42, F43–F49, F50–F56; PR review: 1 revision (F57–F61) + approval |
 | PR-S1 #563 (outside the go-live path) | — | 16:34:19 (24th) | 16:40:53 (`263c464`) | 16:46:03 | 23:28:09 (`736cb3e`, 25th), 23:45:10 (`2b3be0c`) | 23:48:00 | 23:53:37 | 31 h 19 min 18 s | 11 min 44 s | 2 revisions (F91–F92, F101) + approval |
+| PR-A2 #565 | — | 02:00:08 (26th) | 02:09:23 (`b4e49c2`) | 02:10:55 | 09:19:53 (`ab93ed9`) | 09:24:46 | 10:18:20 | 8 h 18 min 12 s | 10 min 47 s | 1 revision + approval |
 
 Where the time went for the first five Development PRs (h:mm:ss), measured from session timestamps: work runs from the message that started a round to the last activity of that round, so it includes local test runs and waiting for CI. Review wait runs from there to the next message, so it holds Codex's review, the owner's decision and any time away from the keyboard; those three cannot be told apart.
 
@@ -449,6 +451,8 @@ PR-0c detail: CI went green for round 0 at 23:57:06 and for round 1 at 00:17:30.
 PR-0c.1 detail: the 7 h 19 min lead time is mostly waiting for the merge decision — the last revision was green at 02:40:18 and merged at 08:38:51. D7-A0 ran between the two PRs: the account was created at 09:39:07.484 and disabled at 09:44:18.101. PR-0c.2a went through three plan rounds in chat (F36–F42, F43–F49, F50–F56) before its branch.
 
 PR-S1 detail: CI was green for the first head at 16:49:36 on the 24th and for the second at 23:32:51 on the 25th. Its lead time is mostly the 30 h 42 min between the Draft and the first revision commit, which holds the review, the owner's decision, time away and the revision itself. That split was not measured, so PR-S1 is not in the second table or its totals.
+
+PR-A2 detail: CI was green for the first reviewed head (`c9b20f0`) at 02:14:33 on the 26th and for the approved head at 09:24:46. Measured from session timestamps in the same way as the second table: development 0:15:09, revision 0:08:00, and PR review wait 7:54:21 in two parts, 7:02:07 overnight and 0:52:14. It is not one of the first five Development PRs, so it is not in that table or its totals.
 
 PR-0b detail: round-1 feedback arrived between 22:38:09 and 23:01:45, and the final approval between 23:07:26 and 23:31:14. The PR-0a CI time is not recorded here. For PR-0b, #557 (the shared design docs) was opened 22:30:51 and merged 23:02:08 as `b9c1f1f`.
 
