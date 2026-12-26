@@ -347,7 +347,7 @@ Residual risks ที่ Emulator และข้อมูลสังเคร�
   - Firebase Console และ Admin SDK ไม่อยู่ใต้ client rules จึงยังลบได้ PR นี้ไม่ได้ปิดการลบทุกทาง
   - client ยังเขียนทับเอกสารแดชบอร์ดและโฟลเดอร์ได้จนถึง R1 รวมถึงเขียนทับด้วยเอกสารว่าง, แก้ `isActive` ของโฟลเดอร์ตรง และบัญชี Admin หรือ Moderator ที่ถูกปิดแล้ว (KR-2)
   - การมอบหมายผู้ดูแลโฟลเดอร์ยังเขียนจาก client
-  - การเก็บถาวรยังไม่ปิดการเปิดรายงานผ่าน iframe ทุกทาง (PR-1a)
+  - การเก็บถาวรยังไม่ปิดการเปิดรายงานผ่าน iframe ทุกทาง: PR-1a (#567 บน `develop`) ปิดการเปิดใหม่ของผู้ที่ไม่ใช่ Admin แล้ว รายงานที่เปิดค้างอยู่ยังใช้ต่อได้ (B4)
   - Unarchive เฉพาะ Admin ยังไม่ได้ทำ
   - สวิตช์ `isActive` ของโฟลเดอร์ยังซ่อนอยู่ตามเงื่อนไขข้างต้น
 - **ลำดับ release:** hosting และ functions ก่อน แล้ว rules เป็นอย่างสุดท้าย ตามด้วย `npm run rules:verify` ห้าม rollback rules ไปชุดที่อนุญาตให้ลบ และการถอย hosting อาจนำสวิตช์ `isActive` ที่ยังเขียนได้จริงกลับมา ดู [deployment.md](deployment.md)
@@ -357,13 +357,18 @@ Residual risks ที่ Emulator และข้อมูลสังเคร�
 
 | สถานะ | ผล (26 ธ.ค. 2569) |
 |---|---|
-| Implemented | ใช่ บน branch `feat/pr-1a-server-hardening` |
-| Awaiting Independent Review | ใช่ เป็น Draft PR |
-| Merged | ยัง |
-| Released | ยัง |
-| Deployed | ยัง |
+| Implemented | ใช่ |
+| Independent Review | ผ่าน รอบแรกขอให้แก้ รอบสองอนุมัติ head `c1f285b` และ Post-Merge Review ผ่าน |
+| Merged into `develop` | ใช่ 12:09:37 ICT (05:09:37 UTC) #567, squash `fb982d6` |
+| Released to `main` | ยัง |
+| Deployed to Production | ยัง ไม่มี deployment จากการ merge นี้ |
 | Production Verified | ยัง |
 
+- **หลักฐาน merge:** base ที่อนุมัติคือ `7bf284b` Git tree ของ merge commit ตรงกับ head ที่อนุมัติ (`aa854e2`) เวลาจริงอยู่ใน [roadmap.md](roadmap.md)
+- **สถานะแยกตามที่อยู่ของโค้ด (26 ธ.ค. 2569):**
+  - `develop`: มี PR-1a แล้วที่ `fb982d6`
+  - `main`: ยังเป็น `f3ffecc` และยังไม่มี PR-1a
+  - Production: ยังไม่ได้ release PR-1a การ push เข้า `develop` ไม่เรียก workflow deploy บันทึกนี้มาจาก Git และ GitHub ไม่ได้ตรวจ production โดยตรง จึงไม่ยืนยันว่า production ตรวจบัญชีหรือการเก็บถาวรแบบใดอยู่
 - **ขอบเขต:** server hardening ตาม §7.1 แถว 1a ไม่แตะ `firestore.rules`, dependency หรือ lockfile
 - **บัญชีที่ active:** `GET /api/audit`, `GET /api/audit/export` และ `GET /api/health` ใช้ `requireActiveAdmin` ส่วน `POST /api/audit/log` ต้องเป็นบัญชีที่ `isActive === true` ตรวจก่อนอ่าน body และก่อนแตะ log การอ่านโปรไฟล์ล้มเหลวให้ผล 403 ถอด `resolveUserRole()` ซึ่งตรวจแค่ role และไม่มีผู้เรียกแล้ว
   - รูปแบบของ 401 และ 403 จากสาม route แรกเปลี่ยนเป็น error ของ h3 แบบเดียวกับ route คำเชิญ ฟิลด์ `message` และ status คงเดิม
@@ -394,6 +399,9 @@ Residual risks ที่ Emulator และข้อมูลสังเคร�
 
 - **Tests:** [embedProxy.test.ts](../../tests/server/embedProxy.test.ts) (ทั้งโหมด Firestore และ JSON ด้วยการเข้ารหัสจริง), [auditRoutes.test.ts](../../tests/server/auditRoutes.test.ts), [routeInventory.test.ts](../../tests/server/routeInventory.test.ts) (route ใหม่ที่เปิดโดยไม่ต้อง sign in ทำให้ test ล้ม), [accessMatrix.test.ts](../../tests/server/accessMatrix.test.ts) และ [embed.emulator.test.ts](../../tests/emulator/embed.emulator.test.ts)
 - **ผลตรวจของ Claude (Dev) ในเครื่อง ด้วยข้อมูลสังเคราะห์:** Vitest 1932 passed, 2 skipped (สองข้อเดิม); rules emulator 524 passed; emulator tests 34 passed; ลองทำโค้ดให้ผิด 15 แบบในรอบแรก test จับได้ครบ และเมื่อคืนเงื่อนไขเป็น `!isActive` ในรอบแก้ตามรีวิว test ล้ม 100 ข้อ; HTTP 9 บทบาทและ Chrome headless 4 บทบาทบน emulator ทำในรอบแรกเท่านั้น
+- **ผลตรวจของผู้อื่น:**
+  - Codex รายงานว่ารัน unit tests อย่างอิสระได้ 1932 passed, 2 skipped ส่วนตัวเลขของ rules emulator, emulator tests และการลองทำโค้ดให้ผิด เป็นผลที่ Claude รายงาน
+  - GitHub CI บน head `c1f285b` ผ่าน 3/3 (`checks`, `rules`, docs) และหลัง merge workflow Docs บน `develop` ผ่าน
 - **ข้อจำกัดที่ยังมี:**
   - รายงานที่เปิดค้างอยู่ในกรอบใช้ต่อได้จนออกจากหน้า (B4)
   - ลิงก์ต้นทางของ Looker และ Google Sheets เปิดได้ตามการแชร์ของต้นทาง StreamHub ปิดไม่ได้
