@@ -119,6 +119,17 @@ describe('the embed request and the audit log', () => {
     }
   })
 
+  it('T25: nor in a document that goes on with a new session: the entry was the old one\'s to make', async () => {
+    const { tab, visit, post } = await page()
+    tab.place = 'login'
+    tab.emit(person('a', { authTime: 300 }))
+    await settle()
+    expect(tab.view().phase).toBe('active')
+    visit.record('view')
+    await settle()
+    expect(post).not.toHaveBeenCalled()
+  })
+
   it('nothing is logged after the page is left', async () => {
     const { visit, post, leave } = await page()
     leave()

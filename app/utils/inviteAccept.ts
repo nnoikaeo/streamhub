@@ -92,6 +92,9 @@ const MAX_CHECKS = 3
  * An invitation that cannot be used ends the session of whoever is waiting to
  * accept it (D1) — the person the check was made for. If somebody else signed
  * in while it was out, it is made again for them; the old answer ends nothing.
+ * Nor does the answer about a link that has been replaced, up to the moment of
+ * signing out. A usable invitation is handed back whoever is here: the answer is
+ * about the link, and the page compares it with the person there now.
  */
 export function createInviteCheck(
   session: Pick<AuthSession, 'capture' | 'verdict' | 'dropPending'>,
@@ -114,7 +117,7 @@ export function createInviteCheck(
 
         const someoneElse = session.capture() && (!asked || session.verdict(asked) === 'stale')
         if (someoneElse && look < MAX_CHECKS) continue
-        await session.dropPending(asked)
+        await session.dropPending(asked, () => checks.isCurrent(check))
         return checks.isCurrent(check) ? answer : null
       }
     },

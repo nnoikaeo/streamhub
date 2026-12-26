@@ -111,10 +111,10 @@ export interface SessionDeps {
   acceptInvitation: (token: string, user: SessionUser, code: string) => Promise<InvitationAcceptResponse>
   render: (view: SessionView) => void
   place: () => SessionPlace
-  /** Load a new document at /login, so nothing of this session stays in memory */
-  leave: (reason: EndReason | null) => void
-  /** Go to /login inside this document. `comeBack`: signing in returns to this page. */
-  showLogin: (comeBack: boolean) => void
+  /** Load a new document, at /login or on this page, so nothing of this session stays in memory or on screen */
+  leave: (reason: LeaveReason) => void
+  /** Go to /login inside this document */
+  showLogin: () => void
 }
 
 export type SignInResult =
@@ -157,7 +157,16 @@ export interface RequestOptions {
   endsSession?: boolean
 }
 
-interface EndOptions { reason?: EndReason | null, notice?: SessionNotice | null, stay?: boolean }
+/** Why this document is given up. `signed-in-again`: the same account, a new session; stay on the page. */
+export type LeaveReason = EndReason | 'signed-in-again' | null
+
+interface EndOptions {
+  reason?: EndReason | null
+  notice?: SessionNotice | null
+  stay?: boolean
+  /** Whether whoever asked for this still stands by it. Asked again right before Firebase signs out. */
+  wanted?: () => boolean
+}
 
 const always = () => true
 /** How often an answer that would sign out is asked for again when the token keeps changing */
@@ -200,7 +209,7 @@ export function createAuthSession(deps: SessionDeps) {
   /** More than one was: go on with a page load, so none of the first is left behind */
   let mixed = false
   /** A new document has been asked for; this one is finished */
-  let left: { reason: EndReason | null } | null = null
+  let left: { reason: LeaveReason } | null = null
   let eventSeq = 0
   let popups = 0
   /** The session each accept still out belongs to */
@@ -245,13 +254,23 @@ export function createAuthSession(deps: SessionDeps) {
     if (!user || verdict(context) === 'stale') return 'stale'
     try {
       const info = await deps.readToken(user, false)
-      if (info.uid !== context.uid) return 'stale'
-      if (context.authTime !== null && info.authTime !== context.authTime) return 'stale'
+      if (!isFrom(info, context, user)) return 'stale'
     } catch {
       // Not confirmed is not the same session for sure: nothing destructive
       return verdict(context) === 'stale' ? 'stale' : 'uncertain'
     }
     return verdict(context)
+  }
+
+  /**
+   * Is this token of the session `context` is for? One of a later sign-in that
+   * no event told us about — its token could not be read then — is taken up now.
+   */
+  function isFrom(info: TokenInfo, context: SessionContext, user: SessionUser): boolean {
+    if (info.uid !== context.uid) return false
+    if (context.authTime === null || info.authTime === context.authTime) return true
+    if (known?.uid === info.uid && known.authTime !== null && known.authTime !== info.authTime) void onSession(user)
+    return false
   }
 
   function takeUp(user: SessionUser, authTime: number | null): SessionContext {
@@ -280,8 +299,7 @@ export function createAuthSession(deps: SessionDeps) {
     const user = deps.currentUser()
     if (!user || verdict(context) === 'stale') return 'stale'
     const info = await deps.readToken(user, forceRefresh)
-    if (verdict(context) === 'stale' || info.uid !== context.uid) return 'stale'
-    if (context.authTime !== null && info.authTime !== context.authTime) return 'stale'
+    if (verdict(context) === 'stale' || !isFrom(info, context, user)) return 'stale'
     return info
   }
 
@@ -298,6 +316,7 @@ export function createAuthSession(deps: SessionDeps) {
     reason: EndReason | null
     notice: SessionNotice | null
     stay: boolean
+    wanted: () => boolean
   } | null = null
   let lockId = 0
   /** The SDK call itself, which a timeout does not stop. Never more than one. */
@@ -307,8 +326,12 @@ export function createAuthSession(deps: SessionDeps) {
   /** The session here is not the one the lock is for: let go, and look at it from the start */
   async function release(user: SessionUser): Promise<void> {
     lock = null
-    ending = null
     known = null
+    // The attempt that lets go is only on record as `ending` once it has
+    // yielded. Cleared before that, a sign-out of this next session would wait
+    // for the attempt it is part of.
+    await Promise.resolve()
+    ending = null
     await onUser(user, ++eventSeq)
   }
 
@@ -337,7 +360,7 @@ export function createAuthSession(deps: SessionDeps) {
   function failEnd(id: number) {
     if (lock?.id !== id || view.phase === 'end-failed') return
     show({ phase: 'end-failed', notice: 'sign-out-pending' })
-    if (!lock.stay && deps.place() === 'app') deps.showLogin(false)
+    if (!lock.stay && deps.place() === 'app') deps.showLogin()
   }
 
   /** Is this user still the session the lock is for? `null`: the token could not be read. */
@@ -378,7 +401,7 @@ export function createAuthSession(deps: SessionDeps) {
       // a sign-in in another tab can still slip in between (RR-1).
       const user = deps.currentUser()
       if (user && user.uid !== lock.uid) return
-      if (user && !lock.asked && user.refreshToken !== lock.refreshToken) { await release(user); return }
+      if (user && !lock.asked && (user.refreshToken !== lock.refreshToken || !lock.wanted())) { await release(user); return }
       const call = { lockId: id, promise: deps.signOut() }
       signOutCall = call
       // Outlives the timeout: a late answer still counts, for this lock only
@@ -423,14 +446,19 @@ export function createAuthSession(deps: SessionDeps) {
       reason: options.reason ?? null,
       notice: options.notice ?? null,
       stay: options.stay ?? false,
+      wanted: options.wanted ?? always,
     }
     close('ending')
     return track(attemptSignOut(id))
   }
 
-  /** End this session because of an answer. False, and nothing ended, unless it is surely the session here now. */
+  /**
+   * End this session because of an answer. False, and nothing ended, unless it
+   * is surely the session here now and the answer is still `wanted`.
+   */
   async function endFor(context: SessionContext, options: EndOptions): Promise<boolean> {
     if (await confirm(context) !== 'current' || verdict(context) !== 'current') return false
+    if (options.wanted && !options.wanted()) return false
     await end(context, options)
     return true
   }
@@ -446,6 +474,8 @@ export function createAuthSession(deps: SessionDeps) {
     if (ending) return ending
     if (!lock || view.phase !== 'end-failed') return Promise.resolve()
     const id = lock.id
+    // The user's own press now, whatever became of the page that asked first
+    lock.wanted = always
     show({ phase: 'ending' })
     return track(attemptSignOut(id, true))
   }
@@ -507,11 +537,9 @@ export function createAuthSession(deps: SessionDeps) {
 
   /** Every call is for a new session or a retry, never for a token refresh */
   async function evaluate(given: SessionContext, onMissing: () => OnMissing): Promise<SignInResult> {
-    // A page of the app is open. Otherwise the middleware does the redirecting.
-    const open = view.phase === 'active'
-    const inApp = () => open && deps.place() === 'app'
     // What the last session was allowed says nothing about this one, not even
-    // for the same account
+    // for the same account. Lists it loaded may still be in memory.
+    mixed ||= loadedUid !== null
     close('loading')
 
     const looked = await readSurely(given, read => inactive(read) || (read.kind === 'missing' && onMissing() === 'end'))
@@ -519,16 +547,12 @@ export function createAuthSession(deps: SessionDeps) {
     if (looked === 'stale' || !user) return { kind: 'stale' }
     const { read, context } = looked
 
-    if (read.kind === 'unavailable') {
-      const result = setAside(context)
-      if (result.kind === 'refused' && inApp()) deps.showLogin(true)
-      return result
-    }
+    if (read.kind === 'unavailable') return setAside(context)
     if (read.kind === 'found') {
       // `=== false` only: login lets a profile with no flag in, and the server
       // refuses it (F122). Changing that is the owner's decision.
       if (read.profile.isActive === false) {
-        const ended = await endFor(context, { reason: 'disabled', stay: !inApp() })
+        const ended = await endFor(context, { reason: 'disabled', stay: true })
         return ended ? { kind: 'refused', notice: 'disabled' } : setAside(context)
       }
       activate(profileSessionUser(user, read.profile))
@@ -537,15 +561,21 @@ export function createAuthSession(deps: SessionDeps) {
 
     switch (onMissing()) {
       case 'pending':
-        show({ phase: 'pending-invite', user: null, pendingIdentity: identityOf(user), notice: null })
-        return { kind: 'pending' }
+        return waitToAccept(user)
       case 'end':
-        return await endFor(context, { reason: inApp() ? 'session' : null, notice: 'not-registered', stay: !inApp() })
-          ? { kind: 'refused', notice: 'not-registered' }
-          : setAside(context)
+        if (await endFor(context, { notice: 'not-registered', stay: true, wanted: () => onMissing() === 'end' })) {
+          return { kind: 'refused', notice: 'not-registered' }
+        }
+        // Meanwhile another invitation was opened, and they may accept that one
+        return onMissing() === 'pending' && verdict(context) !== 'stale' ? waitToAccept(user) : setAside(context)
       case 'invitation':
         return acceptPending(context)
     }
+  }
+
+  function waitToAccept(user: SessionUser): SignInResult {
+    show({ phase: 'pending-invite', user: null, pendingIdentity: identityOf(user), notice: null })
+    return { kind: 'pending' }
   }
 
   /** Sign-in at /login with no profile: take the invitation waiting for this address, if any */
@@ -614,8 +644,10 @@ export function createAuthSession(deps: SessionDeps) {
    *
    * Sent once. A lost answer is looked for in the profile, never by sending again.
    *
-   * `wanted` turns false when the page has moved on to another invitation: a
-   * refusal of this one is then no reason to end the session waiting for that one.
+   * `wanted` turns false when the page has moved on to another invitation:
+   * what became of this one is then no reason to end, or to close, the session
+   * waiting for that one. A profile it made still counts, and so does an
+   * account that was turned off.
    */
   async function accept(code: string, { context = capture(), wanted = always }: { context?: SessionContext | null, wanted?: () => boolean } = {}): Promise<AcceptOutcome> {
     if (!context) return { kind: 'stale' }
@@ -671,8 +703,9 @@ export function createAuthSession(deps: SessionDeps) {
       if (settled.kind === 'refused' && settled.notice === 'disabled') return { kind: 'disabled' }
     }
     if (read.kind === 'missing' && refusal !== null) {
-      if (!wanted() || await endFor(now, { notice: 'not-registered', stay: true })) return { kind: 'refused', error: refusal }
+      if (!wanted() || await endFor(now, { notice: 'not-registered', stay: true, wanted })) return { kind: 'refused', error: refusal }
     }
+    if (read.kind !== 'found' && !wanted()) return verdict(now) === 'stale' ? { kind: 'stale' } : { kind: 'unresolved' }
     if (setAside(now, 'accept-unresolved').kind === 'stale') return { kind: 'stale' }
     acceptUnresolved = true
     return { kind: 'unresolved' }
@@ -715,15 +748,16 @@ export function createAuthSession(deps: SessionDeps) {
         known.authTime ??= authTime
         return
       }
-      await evaluate(takeUp(user, authTime), startOver)
-      return
     }
 
     const context = takeUp(user, authTime)
-    if (loadedUid !== null && loadedUid !== user.uid) {
-      left = { reason: 'account-changed' }
+    // A page of the app is open with what the last session loaded into it. A
+    // new document closes all of that at once, and starts with this session.
+    if (loadedUid !== null && (loadedUid !== user.uid || deps.place() === 'app')) {
+      const reason = loadedUid === user.uid ? 'signed-in-again' : 'account-changed'
+      left = { reason }
       close('loading')
-      deps.leave('account-changed')
+      deps.leave(reason)
       return
     }
     await evaluate(context, startOver)
@@ -803,14 +837,15 @@ export function createAuthSession(deps: SessionDeps) {
   /**
    * Not the person this invitation is for, or it cannot be used: no profile, no
    * session. `context` is the session that was found out about; a later one is
-   * left alone.
+   * left alone. `wanted` turns false when the page has opened another
+   * invitation: the same session may be the right one for that.
    */
-  async function dropPending(context = capture()): Promise<void> {
-    if (view.phase !== 'pending-invite' || !context) return
-    if (await endFor(context, { stay: true }) || view.phase !== 'pending-invite') return
+  async function dropPending(context = capture(), wanted = always): Promise<void> {
+    if (view.phase !== 'pending-invite' || !context || !wanted()) return
+    if (await endFor(context, { stay: true, wanted }) || view.phase !== 'pending-invite') return
     // Same session, another token: look at the profile again before ending it
     const next = await renew(context)
-    if (next && next !== 'stale') await evaluate(next, () => 'end')
+    if (next && next !== 'stale' && wanted()) await evaluate(next, () => wanted() ? 'end' : 'pending')
   }
 
   /** The invite page is going away. An accept this session still has out decides for itself. */

@@ -13,6 +13,14 @@ const route = useRoute()
 /** The page stays when only the query changes, so this is read again */
 const code = computed(() => typeof route.query.code === 'string' ? route.query.code : '')
 
+/** Counts the links opened on this page. The same link opened again is another one. */
+let link = 0
+/** For something started now: false for good once another link has been opened */
+const forThisLink = () => {
+  const mine = link
+  return () => mine === link
+}
+
 const { apiBase: getApiBase } = useServiceMode()
 const apiBase = getApiBase('invitations')
 
@@ -63,7 +71,8 @@ const checkEmailMatch = async () => {
   if (identity.value && !matchesInvitation(identity.value.email, invitation.value.email)) {
     mismatchEmail.value = identity.value.email ?? ''
     status.value = 'email_mismatch'
-    await session().dropPending()
+    // Compared with the person here now, whoever was here when the link was looked up
+    await session().dropPending(undefined, forThisLink())
     return
   }
   status.value = 'valid'
@@ -87,9 +96,9 @@ const handleAccept = async () => {
   status.value = 'processing'
   // A refusal ends a session with no profile, and the address with it
   mismatchEmail.value = identity.value?.email ?? ''
-  const accepted = code.value
-  const outcome = await session().accept(accepted, { wanted: () => accepted === code.value })
-  if (!alive || accepted !== code.value) return
+  const wanted = forThisLink()
+  const outcome = await session().accept(code.value, { wanted })
+  if (!alive || !wanted()) return
 
   switch (outcome.kind) {
     case 'accepted':
@@ -132,9 +141,9 @@ const handleAccept = async () => {
 /** After an accept whose answer was lost: look again, and offer the button if nothing came of it */
 const recheck = async () => {
   status.value = 'processing'
-  const looked = code.value
+  const wanted = forThisLink()
   const result = await session().retry()
-  if (!alive || looked !== code.value) return
+  if (!alive || !wanted()) return
   if (result.kind === 'active') status.value = 'registered'
   else if (result.kind === 'refused' && result.notice === 'unavailable') status.value = 'unresolved'
   else if (result.kind === 'refused') {
@@ -208,12 +217,14 @@ const signOutFailed = computed(() => authStore.session.phase === 'end-failed')
 
 /** Sign out here, on this page, to come back with the invited account */
 const handleSignOutAndRetry = async () => {
+  const wanted = forThisLink()
   await session().logout(true)
-  if (alive && !signOutFailed.value && !identity.value) status.value = 'valid'
+  if (alive && wanted() && !signOutFailed.value && !identity.value) status.value = 'valid'
 }
 const handleRetrySignOut = async () => {
+  const wanted = forThisLink()
   await session().retryEnd()
-  if (alive && !signOutFailed.value && invitation.value) status.value = 'valid'
+  if (alive && wanted() && !signOutFailed.value && invitation.value) status.value = 'valid'
 }
 
 // แปลชื่อ role เป็นภาษาไทย
@@ -237,6 +248,7 @@ watch(() => identity.value?.uid, (uid) => {
 
 // Another link opened in this tab. Nothing under way for the last one counts.
 watch(code, () => {
+  link++
   inviteCheck.reset()
   signInAttempts.reset()
   stopPopupWait()

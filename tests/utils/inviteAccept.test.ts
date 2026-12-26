@@ -197,4 +197,39 @@ describe('createInviteCheck (F139)', () => {
     expect(await result).toBeNull()
     expect(tab.signOut).not.toHaveBeenCalled()
   })
+  // F139-A: looking a link up needs nobody signed in, and the answer names no
+  // person. The page then compares the address with whoever is here.
+  it('a usable link, answered after the account changed: the answer stands, and nobody is signed out for it', async () => {
+    const { tab, read, check } = await page()
+    const old = deferred<InvitationVerifyResponse>()
+    read.mockReturnValueOnce(old.promise)
+    const result = check.run('code')
+    tab.emit(B)
+    await settle()
+    old.resolve(valid)
+    expect(await result).toEqual(valid)
+    expect(read).toHaveBeenCalledTimes(1)
+    expect(tab.signOut).not.toHaveBeenCalled()
+    expect(tab.view().pendingIdentity?.uid).toBe('b')
+  })
+
+  // F139-B. `reset` is what the page does when its link changes, also to the same one again.
+  it.each(['expired', 'cancelled'] as const)('%s, and the link is replaced while the session is being confirmed: not signed out', async (status) => {
+    const { tab, read, check } = await page()
+    read.mockResolvedValueOnce({ success: false, status })
+    const token = deferred()
+    const readToken = tab.readToken.getMockImplementation()!
+    tab.readToken.mockImplementationOnce(async (...args) => { await token.promise; return readToken(...args) })
+    const result = check.run('A')
+    await settle()
+    expect(tab.view().phase).toBe('pending-invite')
+    check.reset() // to B
+    check.reset() // and back to A
+    read.mockResolvedValueOnce(valid)
+    expect(await check.run('A')).toEqual(valid)
+    token.resolve()
+    expect(await result).toBeNull()
+    expect(tab.signOut).not.toHaveBeenCalled()
+    expect(tab.view()).toMatchObject({ phase: 'pending-invite', pendingIdentity: { uid: 'a' } })
+  })
 })

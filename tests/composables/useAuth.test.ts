@@ -31,6 +31,7 @@ const person = { uid: 'a', email: 'a@demo.test', displayName: 'A', photoURL: nul
 const auth: { currentUser: typeof person | null } = { currentUser: null }
 let firestore: boolean
 let authTime: number
+let body: { style: { display: string } }
 let http: ReturnType<typeof vi.fn<(url: string, init?: RequestInit) => Promise<Response>>>
 let location: { pathname: string, search: string, replace: ReturnType<typeof vi.fn>, reload: ReturnType<typeof vi.fn> }
 const windowEvents: Record<string, (event: { persisted: boolean }) => void> = {}
@@ -62,6 +63,8 @@ beforeEach(() => {
   setActivePinia(createPinia())
   Object.assign(globalThis, { ref: vue.ref, computed: vue.computed, toRaw: vue.toRaw })
   vi.stubGlobal('window', { location, addEventListener: (name: string, handler: never) => { windowEvents[name] = handler } })
+  body = { style: { display: '' } }
+  vi.stubGlobal('document', { body })
   vi.stubGlobal('useNuxtApp', () => ({ $firebase: { auth, db: {} } }))
   vi.stubGlobal('useRouter', () => ({ replace: vi.fn() }))
   vi.stubGlobal('useServiceMode', () => ({ isFirestore: firestore, apiBase: (name: string) => firestore ? `/api/${name}` : `/api/mock/${name}` }))
@@ -181,17 +184,24 @@ describe('where it goes', () => {
     expect(location.replace.mock.calls).toEqual([['/login?reason=session&returnTo=%2Fadmin%2Fpermissions%3Fdashboard%3Dd1']])
   })
 
-  it('F135: signed in again and the profile cannot be read: /login, with the way back and no old rights', async () => {
-    const replace = vi.fn()
-    vi.stubGlobal('useRouter', () => ({ replace }))
+  it('F135: signed in again to the same account: the page is hidden at once, and loaded from the start', async () => {
     const { store } = await inside('/admin/permissions?dashboard=d1')
-    firebase.getDocFromServer.mockRejectedValue(new Error('offline'))
+    expect(body.style.display).toBe('')
     authTime = 200
     emit(person)
-    await vi.waitFor(() => expect(store.session.phase).toBe('unavailable'))
+    await vi.waitFor(() => expect(location.reload).toHaveBeenCalledTimes(1))
+    expect(body.style.display).toBe('none')
     expect(store.user).toBeNull()
-    expect(replace.mock.calls).toEqual([['/login?returnTo=%2Fadmin%2Fpermissions%3Fdashboard%3Dd1']])
+    // The page's own URL, so nothing has to be carried back to it
+    expect(location.replace).not.toHaveBeenCalled()
     expect(firebase.signOut).not.toHaveBeenCalled()
+  })
+
+  it('F135: any document that is given up is hidden first', async () => {
+    const { useAuth } = await inside('/dashboard')
+    location.replace.mockImplementation(() => { expect(body.style.display).toBe('none') })
+    await useAuth().logout()
+    expect(location.replace).toHaveBeenCalledTimes(1)
   })
 
   it('another account while on the invite page: that page again — its code goes nowhere else', async () => {

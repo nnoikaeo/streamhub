@@ -308,7 +308,8 @@ describe('results that come late', () => {
       expect(await outcome).toEqual({ kind: 'stale' })
       expect(send).toHaveBeenCalledTimes(1)
       expect(tab.signOut).not.toHaveBeenCalled()
-      expect(tab.view().phase).toBe('active')
+      // Not ended: this document gives way to a new one for the new session
+      expect(tab.left).toEqual(['signed-in-again'])
     })
 
   it('T07: another tab\'s new sign-in is seen in the token before any event', async () => {
@@ -910,7 +911,10 @@ describe('a sign-out that did not finish', () => {
     await tab.session.signIn(tab.popup(A))
     expect(tab.signOut).toHaveBeenCalledTimes(1)
     tab.current = B
-    await tab.session.retryEnd()
+    const again = tab.session.retryEnd()
+    await settle()
+    expect(tab.signOut).toHaveBeenCalledTimes(1)
+    await again
     expect(tab.signOut).toHaveBeenCalledTimes(1)
     tab.profiles.b = active()
     tab.emit(B)
@@ -933,8 +937,63 @@ describe('a sign-out that did not finish', () => {
 describe('F135: a new session of the same account starts with nothing', () => {
   const again = person('a', { authTime: 200 })
 
-  it('while the profile is read, the old user and rights are gone', async () => {
+  /** The same, sitting on /login: nothing of the app is on screen, so this document goes on */
+  async function atLogin(profile = active({ role: 'admin' })) {
+    const tab = await signedIn(A, profile)
+    tab.place = 'login'
+    return tab
+  }
+
+  it.each([['app', ['signed-in-again']], ['login', []]] as const)(
+    'on a page of the app the document is given up at once, before any answer (%s)', async (place, left) => {
+      const tab = await signedIn(A, active({ role: 'admin' }))
+      tab.place = place
+      tab.readProfile.mockClear().mockReturnValueOnce(new Promise(() => {}))
+      tab.emit(again)
+      await settle()
+      expect(tab.left).toEqual(left)
+      expect(tab.view().user).toBeNull()
+      expect(tab.readProfile).toHaveBeenCalledTimes(place === 'app' ? 0 : 1)
+      expect(tab.signOut).not.toHaveBeenCalled()
+    })
+
+  it('and whatever the old document had out brings nothing back: read, request, event, retry', async () => {
     const tab = await signedIn(A, active({ role: 'admin' }))
+    const answer = deferred<string>()
+    const old = tab.session.request(() => answer.promise)
+    await settle()
+    tab.emit(again)
+    await settle()
+    answer.resolve('old data')
+    expect(await old).toEqual({ kind: 'stale' })
+    const send = vi.fn(async () => 'x')
+    expect(await tab.session.request(send)).toEqual({ kind: 'stale' })
+    expect(send).not.toHaveBeenCalled()
+    tab.emit(person('a', { authTime: 200, refreshToken: 'later' }))
+    await tab.session.retry()
+    await settle()
+    expect(tab.view()).toMatchObject({ phase: 'loading', user: null })
+    expect(tab.left).toEqual(['signed-in-again'])
+  })
+
+  it('brought back from the page cache, it is given up again', async () => {
+    const tab = await signedIn()
+    tab.emit(again)
+    await settle()
+    tab.session.onPageShow(true)
+    expect(tab.left).toEqual(['signed-in-again', 'signed-in-again'])
+  })
+
+  it('a token refresh leaves the open page alone', async () => {
+    const tab = await signedIn(A, active({ role: 'admin' }))
+    tab.emit(person('a', { refreshToken: 'another' }))
+    await settle()
+    expect(tab.left).toEqual([])
+    expect(tab.view()).toMatchObject({ phase: 'active', user: { role: 'admin' } })
+  })
+
+  it('while the profile is read, the old user and rights are gone', async () => {
+    const tab = await atLogin()
     const slow = deferred<ProfileRead>()
     tab.readProfile.mockReturnValueOnce(slow.promise)
     tab.emit(again)
@@ -943,8 +1002,9 @@ describe('F135: a new session of the same account starts with nothing', () => {
     slow.resolve(active({ role: 'user' }))
     await settle()
     expect(tab.view()).toMatchObject({ phase: 'active', user: { role: 'user' } })
-    expect(tab.showLogin).not.toHaveBeenCalled()
     expect(tab.left).toEqual([])
+    // Lists loaded with the old rights are still in memory
+    expect(tab.session.needsNewDocument()).toBe(true)
   })
 
   it.each<[string, () => Promise<ProfileRead>, number]>([
@@ -952,7 +1012,7 @@ describe('F135: a new session of the same account starts with nothing', () => {
     ['a read that throws', async () => { throw httpError(503) }, 0],
     ['a timeout', () => new Promise(() => {}), PROFILE_TIMEOUT_MS],
   ])('new auth_time and %s: closed, session kept, and a way to try again', async (_, read, wait) => {
-    const tab = await signedIn(A, active({ role: 'admin' }))
+    const tab = await atLogin()
     tab.readProfile.mockImplementationOnce(read)
     tab.emit(again)
     await settle()
@@ -960,11 +1020,9 @@ describe('F135: a new session of the same account starts with nothing', () => {
     await settle()
     expect(tab.view()).toMatchObject({ phase: 'unavailable', user: null, notice: 'unavailable' })
     expect(tab.signOut).not.toHaveBeenCalled()
-    // The page that was open is left for /login, which has the button
-    expect(tab.showLogin).toHaveBeenCalledTimes(1)
 
     tab.profiles.a = active({ role: 'user' })
-    expect((await tab.session.retry()).kind).toBe('active')
+    expect(await tab.session.retry()).toEqual({ kind: 'active', newDocument: true })
     expect(tab.view().user?.role).toBe('user')
   })
 
@@ -977,15 +1035,86 @@ describe('F135: a new session of the same account starts with nothing', () => {
     expect(tab.signOut).not.toHaveBeenCalled()
   })
 
-  it.each([['turned off', active({ isActive: false }), 'disabled'], ['gone', missing, 'session']])(
-    'and the profile is %s: the open page is left, with the reason', async (_, read, reason) => {
-      const tab = await signedIn()
+  it.each([['turned off', active({ isActive: false }), 'disabled'], ['gone', missing, 'not-registered']])(
+    'and the profile is %s: signed out, with the reason', async (_, read, notice) => {
+      const tab = await atLogin()
       tab.profiles.a = read
       tab.emit(again)
       await settle()
       expect(tab.signOut).toHaveBeenCalledTimes(1)
-      expect(tab.left).toEqual([reason])
+      expect(tab.view()).toMatchObject({ phase: 'signed-out', user: null, notice })
     })
+})
+
+describe('F135-B: an event whose token cannot be read', () => {
+  const again = person('a', { authTime: 200 })
+  const unreadable = (tab: Tab) => tab.readToken.mockRejectedValueOnce(networkDown())
+
+  it.each([['the same refresh token', A], ['another refresh token', person('a', { refreshToken: 'another' })]])(
+    '%s: neither signed out nor closed — it may be a refresh', async (_, user) => {
+      const tab = await signedIn(A, active({ role: 'admin' }))
+      unreadable(tab)
+      tab.emit(user)
+      await settle()
+      expect(tab.view()).toMatchObject({ phase: 'active', user: { role: 'admin' } })
+      expect(tab.signOut).not.toHaveBeenCalled()
+      expect(tab.left).toEqual([])
+    })
+
+  it('several refreshes with the network down, then up: still signed in, nothing read again', async () => {
+    const tab = await signedIn()
+    tab.readProfile.mockClear()
+    for (let i = 0; i < 3; i++) { unreadable(tab); tab.emit(A); await settle() }
+    tab.emit(A)
+    await settle()
+    expect(tab.view().phase).toBe('active')
+    expect(tab.readProfile).not.toHaveBeenCalled()
+    expect(tab.left).toEqual([])
+  })
+
+  it('a new session behind it is taken up at the next event that can be read', async () => {
+    const tab = await signedIn(A, active({ role: 'admin' }))
+    unreadable(tab)
+    tab.emit(again)
+    await settle()
+    expect(tab.view().phase).toBe('active') // the residual risk: nothing says so yet
+    tab.emit(again)
+    await settle()
+    expect(tab.view().user).toBeNull()
+    expect(tab.left).toEqual(['signed-in-again'])
+  })
+
+  it.each(['before sending', 'after an answer that would sign out'])(
+    'or by the first API call that reads the token, with no event (%s): the call is dropped and the old rights are gone', async (when) => {
+      const tab = await signedIn(A, active({ role: 'admin' }))
+      const send = vi.fn(async () => { tab.current = again; throw authError('TOKEN_REVOKED') })
+      if (when === 'before sending') {
+        unreadable(tab)
+        tab.emit(again)
+        await settle()
+      }
+      expect(await tab.session.request(send)).toEqual({ kind: 'stale' })
+      await settle()
+      expect(send).toHaveBeenCalledTimes(when === 'before sending' ? 0 : 1)
+      expect(tab.view().user).toBeNull()
+      expect(tab.left).toEqual(['signed-in-again'])
+      expect(tab.signOut).not.toHaveBeenCalled()
+    })
+
+  it('auth_time not known from the start: the first readable one is taken as its own, without a sign-out', async () => {
+    const tab = openTab()
+    tab.profiles.a = active()
+    tab.readToken.mockRejectedValueOnce(networkDown())
+    await tab.load(A)
+    expect(tab.view().phase).toBe('active')
+    tab.emit(A)
+    await settle()
+    expect(tab.left).toEqual([])
+    // Known from here on
+    tab.emit(again)
+    await settle()
+    expect(tab.left).toEqual(['signed-in-again'])
+  })
 })
 
 describe('F136: a code means something only with its status', () => {
@@ -1239,5 +1368,136 @@ describe('F139: an old invitation operation leaves the next session alone', () =
     await tab.session.dropPending(context)
     expect(tab.signOut).not.toHaveBeenCalled()
     expect(tab.view().phase).toBe('active')
+  })
+})
+
+describe('F139-B: another invitation is opened while the last one is being cleaned up', () => {
+  /** Runs `change` in the middle of the token read that confirms the session, which is the last wait before signing out */
+  const duringConfirm = (tab: Tab, change: () => void, skip = 0) => {
+    const read = tab.readToken.getMockImplementation()!
+    for (let i = 0; i < skip; i++) tab.readToken.mockImplementationOnce(read)
+    tab.readToken.mockImplementationOnce(async (...args) => { const info = await read(...args); change(); return info })
+  }
+  const waiting = { phase: 'pending-invite', pendingIdentity: { uid: 'a' } }
+
+  it('"cannot be used" or "not for you", confirmed too late: still waiting, for the new link', async () => {
+    const tab = await invited()
+    let wanted = true
+    duringConfirm(tab, () => { wanted = false })
+    await tab.session.dropPending(undefined, () => wanted)
+    expect(tab.signOut).not.toHaveBeenCalled()
+    expect(tab.view()).toMatchObject(waiting)
+    // Not even closed for a moment: the page would show "signing out"
+    expect(tab.views.map(view => view.phase)).not.toContain('ending')
+  })
+
+  it('and with the link still open, signed out once', async () => {
+    const tab = await invited()
+    await tab.session.dropPending(undefined, () => true)
+    expect(tab.signOut).toHaveBeenCalledTimes(1)
+  })
+
+  it('the same when the token changed and the profile is read again', async () => {
+    for (const at of ['profile', 'confirm', 'last confirm'] as const) {
+      const tab = await invited()
+      const context = tab.session.capture()
+      let wanted = true
+      tab.current = person('a', { refreshToken: 'another' })
+      tab.readProfile.mockImplementationOnce(async () => {
+        if (at === 'profile') wanted = false
+        // Once for the profile that was read, and once more for the sign-out itself
+        else duringConfirm(tab, () => { wanted = false }, at === 'confirm' ? 0 : 1)
+        return missing
+      })
+      await tab.session.dropPending(context, () => wanted)
+      expect(wanted).toBe(false)
+      expect(tab.signOut).not.toHaveBeenCalled()
+      expect(tab.view()).toMatchObject(waiting)
+    }
+  })
+
+  it('at every step of the cleanup: signOut is never called once the link has changed', async () => {
+    let late = 0
+    let calls = 0
+    for (let step = 0; step < 24; step++) {
+      for (const by of ['drop', 'accept'] as const) {
+        const tab = await invited()
+        let wanted = true
+        const signOut = tab.signOut.getMockImplementation()!
+        tab.signOut.mockImplementation(async () => { calls++; if (!wanted) late++; await signOut() })
+        const change = () => void (async () => { for (let i = 0; i < step; i++) await Promise.resolve(); wanted = false })()
+        if (by === 'drop') {
+          change()
+          await tab.session.dropPending(undefined, () => wanted)
+        } else {
+          tab.acceptInvitation.mockImplementationOnce(async () => { change(); return { success: false, error: 'Expired' } })
+          await tab.session.accept('old', { wanted: () => wanted })
+        }
+        await settle()
+        if (!tab.signOut.mock.calls.length) expect(tab.view()).toMatchObject(waiting)
+      }
+    }
+    expect(late).toBe(0)
+    expect(calls).toBeGreaterThan(0)
+  })
+
+  it('an earlier sign-out was still running: asked again when its turn comes', async () => {
+    const tab = await invited(B)
+    const slow = deferred()
+    tab.signOut.mockImplementationOnce(() => slow.promise)
+    void tab.session.logout(true)
+    await settle()
+    tab.emit(A)
+    await settle()
+    expect(tab.view()).toMatchObject(waiting)
+    let wanted = true
+    const cleanup = tab.session.dropPending(undefined, () => wanted)
+    await settle()
+    wanted = false
+    slow.resolve()
+    await cleanup
+    await settle()
+    expect(tab.signOut).toHaveBeenCalledTimes(1)
+    expect(tab.view()).toMatchObject(waiting)
+  })
+
+  it('but a press on "sign out again" is the user\'s own', async () => {
+    const tab = await invited()
+    let wanted = true
+    tab.signOut.mockRejectedValueOnce(new Error('storage refused'))
+    await tab.session.dropPending(undefined, () => wanted)
+    expect(tab.view().phase).toBe('end-failed')
+    wanted = false
+    await tab.session.retryEnd()
+    expect(tab.signOut).toHaveBeenCalledTimes(2)
+    expect(tab.view().phase).toBe('signed-out')
+  })
+
+  it('an accept whose answer was lost, for a replaced link: the wait for the new one goes on', async () => {
+    const tab = await invited()
+    tab.acceptInvitation.mockRejectedValueOnce(networkDown())
+    expect(await tab.session.accept('old', { wanted: () => false })).toEqual({ kind: 'unresolved' })
+    expect(tab.view()).toMatchObject(waiting)
+  })
+
+  it.each([
+    ['accepted', async (tab: Tab) => { tab.acceptInvitation.mockResolvedValueOnce(created(A)) }, 'accepted'],
+    ['accepted, and the answer was lost', async (tab: Tab) => { tab.acceptInvitation.mockRejectedValueOnce(networkDown()); tab.profiles.a = active() }, 'registered'],
+  ])('%s for a replaced link: the account it made is signed in all the same', async (_, prepare, kind) => {
+    const tab = await invited()
+    await prepare(tab)
+    expect((await tab.session.accept('old', { wanted: () => false })).kind).toBe(kind)
+    expect(tab.view()).toMatchObject({ phase: 'active', user: { uid: 'a' } })
+    expect(tab.signOut).not.toHaveBeenCalled()
+  })
+
+  it.each<[string, (tab: Tab) => void]>([
+    ['revoked', tab => { tab.acceptInvitation.mockRejectedValueOnce(authError('TOKEN_REVOKED')) }],
+    ['turned off', tab => { tab.acceptInvitation.mockResolvedValueOnce({ success: false, error: 'Profile exists' }); tab.profiles.a = active({ isActive: false }) }],
+  ])('%s is about the account, not the link: signed out whatever link is open', async (_, prepare) => {
+    const tab = await invited()
+    prepare(tab)
+    await tab.session.accept('old', { wanted: () => false })
+    expect(tab.signOut).toHaveBeenCalledTimes(1)
   })
 })

@@ -80,11 +80,15 @@ function createSharedSession(): AuthSession {
     },
     place,
     leave: (reason) => {
-      // The invite page keeps its own URL, code included, so nothing copies it
-      if (place() === 'invite') window.location.reload()
+      // This document is finished. Nothing in it may be read or pressed while
+      // the next one loads.
+      document.body.style.display = 'none'
+      // The invite page keeps its own URL, code included, so nothing copies it.
+      // Signed in again to the same account: the same page, from the start.
+      if (place() === 'invite' || reason === 'signed-in-again') window.location.reload()
       else window.location.replace(reason ? loginUrl(reason, comeBackTo()) : loginUrl(null))
     },
-    showLogin: (comeBack) => { void router.replace(comeBack ? loginUrl(null, comeBackTo()) : '/login') },
+    showLogin: () => { void router.replace('/login') },
   })
   window.addEventListener('pageshow', event => session.onPageShow(event.persisted))
   return session

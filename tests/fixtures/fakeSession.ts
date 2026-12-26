@@ -5,9 +5,8 @@
  */
 import { vi } from 'vitest'
 import {
-  createAuthSession, type ProfileRead, type SessionPlace, type SessionUser, type SessionView, type UserProfile,
+  createAuthSession, type LeaveReason, type ProfileRead, type SessionPlace, type SessionUser, type SessionView, type UserProfile,
 } from '../../app/utils/authSession'
-import type { EndReason } from '../../app/utils/authFailure'
 import type { InvitationAcceptResponse, InvitationCheckResponse, StoredUser } from '../../app/types/invitation'
 
 export interface FakeUser extends SessionUser { authTime: number }
@@ -53,7 +52,7 @@ export function openTab(options: { place?: SessionPlace } = {}) {
     place: options.place ?? 'app' as SessionPlace,
     profiles: {} as Record<string, ProfileRead>,
     views: [] as SessionView[],
-    left: [] as (EndReason | null)[],
+    left: [] as LeaveReason[],
     listeners: [] as ((user: SessionUser | null) => void)[],
   }
   const readToken = vi.fn(async (user: SessionUser, force: boolean) => {
