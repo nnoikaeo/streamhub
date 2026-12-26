@@ -327,7 +327,7 @@ Residual risks ที่ Emulator และข้อมูลสังเคร�
   - ถอด `deleteDashboard` ออกจาก service ทั้งสามตัว และถอด cascade ของการลบผู้ใช้
   - การลบทั่วไปใน [useAdminResource.ts](../../app/composables/useAdminResource.ts) ปฏิเสธสาม collection นี้ก่อนส่งคำขอ รายชื่ออยู่ที่ [hardDelete.ts](../../app/utils/hardDelete.ts) ที่เดียว
   - ทุกหน้าข้างต้นมีข้อความแจ้งว่าการลบปิดชั่วคราว และโฟลเดอร์ว่างจะคงอยู่ไปก่อน
-- **สถานะโฟลเดอร์ (`isActive`):** `/admin/folders` แสดงเป็นป้ายอ่านอย่างเดียว ไม่มีสวิตช์ Inactive คือการเลิกใช้โฟลเดอร์ ไม่ใช่การควบคุมสิทธิ์ และไม่ใช่สิ่งทดแทนการลบ สวิตช์จะกลับมาเมื่อ API และ UI พร้อม, R1 มีผล, ตรวจข้อมูลผ่าน และเจ้าของอนุมัติแยก
+- **สถานะโฟลเดอร์ (`isActive`):** `/admin/folders` แสดงเป็นป้ายอ่านอย่างเดียว ไม่มีสวิตช์ ป้าย ตัวกรอง และการเรียงใช้กติกาเดียวกันจาก [folderStatus.ts](../../app/utils/folderStatus.ts): `false` เท่านั้นที่เป็นปิดใช้งาน, `true` หรือไม่มีฟิลด์คือเปิดใช้งาน, ค่าชนิดอื่นแสดงเป็น "ข้อมูลผิดปกติ" กติกานี้ใช้เพื่อแสดงผลเท่านั้น ไม่แก้ข้อมูลและไม่ใช้ตัดสินสิทธิ์ Inactive คือการเลิกใช้โฟลเดอร์ ไม่ใช่การควบคุมสิทธิ์ และไม่ใช่สิ่งทดแทนการลบ สวิตช์จะกลับมาเมื่อ API และ UI พร้อม, R1 มีผล, ตรวจข้อมูลผ่าน และเจ้าของอนุมัติแยก
 - **สิ่งที่ยังทำงานตามเดิม:** การลบ groups, tags, companies และ regions, cascade ของการลบกลุ่ม, การมอบหมายผู้ดูแลโฟลเดอร์ (ยังเขียนจาก client), การเก็บถาวรและเลิกเก็บถาวร
 - **แท็บเก่าที่เปิดค้าง:** คำสั่งลบถูก rules ปฏิเสธ และ cascade ไม่เริ่ม เพราะโค้ดเดิมรอให้ลบสำเร็จก่อน
 - **Tests:** [hardDelete.rules.test.ts](../../tests/rules/hardDelete.rules.test.ts) บน emulator (ทุก principal, โฟลเดอร์ว่าง, batch และ transaction ต้องถูกปฏิเสธทั้งชุดโดยข้อมูลไม่เปลี่ยน), [hardDeleteClosed.test.ts](../../tests/config/hardDeleteClosed.test.ts) กันเส้นทางลบกลับมาใน source และ [hardDeleteClosed.test.ts](../../tests/composables/hardDeleteClosed.test.ts) ตรวจการปฏิเสธก่อนส่งคำขอ ช่องที่เปลี่ยนใน baseline อยู่ใน [firestore-rules-tests.md](../REFERENCE/firestore-rules-tests.md#r0-baseline)
@@ -335,7 +335,7 @@ Residual risks ที่ Emulator และข้อมูลสังเคร�
   - Firebase Console และ Admin SDK ไม่อยู่ใต้ client rules จึงยังลบได้ PR นี้ไม่ได้ปิดการลบทุกทาง
   - client ยังเขียนทับเอกสารแดชบอร์ดและโฟลเดอร์ได้จนถึง R1 รวมถึงเขียนทับด้วยเอกสารว่าง, แก้ `isActive` ของโฟลเดอร์ตรง และบัญชี Admin หรือ Moderator ที่ถูกปิดแล้ว (KR-2)
   - การเก็บถาวรยังไม่ปิดการเปิดรายงานผ่าน iframe ทุกทาง (PR-1a)
-- **ลำดับ release:** hosting และ functions ก่อน แล้ว rules เป็นอย่างสุดท้าย ตามด้วย `npm run rules:verify` ห้าม rollback rules ไปชุดที่อนุญาตให้ลบ ดู [deployment.md](deployment.md)
+- **ลำดับ release:** hosting และ functions ก่อน แล้ว rules เป็นอย่างสุดท้าย ตามด้วย `npm run rules:verify` ห้าม rollback rules ไปชุดที่อนุญาตให้ลบ และการถอย hosting อาจนำสวิตช์ `isActive` ที่ยังเขียนได้จริงกลับมา ดู [deployment.md](deployment.md)
 - **อยู่ใน PR ถัดไป:** ย้ายการมอบหมาย Moderator ไป server, API ปิดและเปิดโฟลเดอร์, Moderator archive พร้อม audit, Unarchive เฉพาะ Admin ที่ active
 
 ### มติที่ใช้แทนข้อเสนอเดิม

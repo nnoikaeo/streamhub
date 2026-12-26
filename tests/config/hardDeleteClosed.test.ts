@@ -97,8 +97,14 @@ describe('folder isActive', () => {
   const page = app.find(f => f.path === 'app/pages/admin/folders/index.vue')!.code
 
   it('/admin/folders shows the status but has no switch', () => {
-    expect(page).toContain('#cell-isActive')
+    expect(page).toContain('#cell-status')
     expect(page).not.toMatch(/isStatusColumn|toggle-active|ToggleActive|showToggleDialog/)
+  })
+
+  it('the badge and the filter both go through folderStatus, never the raw value', () => {
+    expect(page).toContain('status: folderStatus(folder)')
+    expect(page).toContain('matchesFolderStatus(folder, filterStatus.value)')
+    expect(page).not.toMatch(/\.isActive\b/)
   })
 
   it('the folder form does not write it', () => {

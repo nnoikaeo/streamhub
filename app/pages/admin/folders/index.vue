@@ -16,7 +16,7 @@ import PageLayout from '~/components/compositions/PageLayout.vue'
  * WORKFLOW:
  * 1. Page loads → auth & admin middleware checks
  * 2. onMounted → fetchFolders() loads all folders from useAdminFolders composable
- * 3. DataTable renders folders with columns (name+description, parentName, isActive badge)
+ * 3. DataTable renders folders with columns (name+description, parentName, status badge)
  * 4. User actions:
  *    - Click "เพิ่มโฟลเดอร์ใหม่" → handleAddFolder → showFolderModal
  *    - Click "แก้ไข" → handleEditFolder → showFolderModal with selectedFolder
@@ -39,6 +39,7 @@ import type { Folder } from '~/types/admin'
 import { useAdminBreadcrumbs } from '~/composables/useAdminBreadcrumbs'
 import { useAdminFolders } from '~/composables/useAdminFolders'
 import { useAdminCrudPage } from '~/composables/useAdminCrudPage'
+import { FOLDER_STATUS_LABELS, folderStatus, matchesFolderStatus, type FolderStatus } from '~/utils/folderStatus'
 
 definePageMeta({
   middleware: ['auth', 'admin'],
@@ -68,19 +69,19 @@ const {
 
 // Filters
 const searchQuery = ref('')
-const filterActive = ref<boolean | null>(null)
+const filterStatus = ref<FolderStatus | null>(null)
 
 /**
  * Column definitions for DataTable
  * - Name: folder name with description as subtitle
  * - Parent: parent folder name
- * - Status badge (read-only, #cell-isActive slot)
+ * - Status badge (read-only, #cell-status slot; rules in ~/utils/folderStatus)
  * - Actions (icons only)
  */
 const columns = [
   { key: 'name', label: 'ชื่อโฟลเดอร์', sortable: true, width: '280px', subtitleKey: 'description' },
   { key: 'parentName', label: 'โฟลเดอร์หลัก', width: '180px' },
-  { key: 'isActive', label: 'สถานะ', sortable: true, width: '100px', align: 'center' as const },
+  { key: 'status', label: 'สถานะ', sortable: true, width: '100px', align: 'center' as const },
 ]
 
 const getParentFolderName = (parentId: string | null): string => {
@@ -99,27 +100,25 @@ const filteredFolders = computed(() => {
       if (!folder.name.toLowerCase().includes(query)) return false
     }
 
-    if (filterActive.value !== null && folder.isActive !== filterActive.value) {
-      return false
-    }
-
-    return true
+    return matchesFolderStatus(folder, filterStatus.value)
   })
 })
 
 /**
- * Add parentName field for DataTable display
+ * Add parentName and status for DataTable display. The table sorts on the
+ * status, not on the raw isActive, which may be missing or not a boolean.
  */
 const displayFolders = computed(() =>
   filteredFolders.value.map(folder => ({
     ...folder,
     parentName: getParentFolderName(folder.parentId ?? null),
+    status: folderStatus(folder),
   }))
 )
 
 const clearFilters = () => {
   searchQuery.value = ''
-  filterActive.value = null
+  filterStatus.value = null
 }
 
 /**
@@ -179,10 +178,10 @@ const folderTree = computed(() => buildFolderTree(folders.value))
         </div>
 
         <div class="filter-group">
-          <select v-model="filterActive" class="theme-form-select">
+          <select v-model="filterStatus" class="theme-form-select">
             <option :value="null">-- สถานะทั้งหมด --</option>
-            <option :value="true">เปิดใช้งาน</option>
-            <option :value="false">ปิดใช้งาน</option>
+            <option value="active">{{ FOLDER_STATUS_LABELS.active }}</option>
+            <option value="inactive">{{ FOLDER_STATUS_LABELS.inactive }}</option>
           </select>
         </div>
 
@@ -199,9 +198,9 @@ const folderTree = computed(() => buildFolderTree(folders.value))
           :actions="actions"
           empty-message="ไม่พบโฟลเดอร์"
         >
-          <template #cell-isActive="{ item }">
-            <span class="status-badge" :class="item.isActive ? 'status-badge--active' : 'status-badge--inactive'">
-              {{ item.isActive ? 'เปิดใช้งาน' : 'ปิดใช้งาน' }}
+          <template #cell-status="{ item }">
+            <span class="status-badge" :class="`status-badge--${item.status}`">
+              {{ FOLDER_STATUS_LABELS[item.status] }}
             </span>
           </template>
         </DataTable>
@@ -233,4 +232,5 @@ const folderTree = computed(() => buildFolderTree(folders.value))
 
 .status-badge--active { background: #f0fdf4; color: #15803d; }
 .status-badge--inactive { background: #f3f4f6; color: #6b7280; }
+.status-badge--invalid { background: #fee2e2; color: #991b1b; }
 </style>
