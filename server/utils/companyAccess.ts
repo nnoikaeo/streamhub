@@ -37,7 +37,8 @@ export async function validateCompanyAccess(
     return { allowed: false, user: null, reason: 'User not found' }
   }
 
-  if (!user.isActive) {
+  // The boolean only, and before the admin bypass below
+  if (user.isActive !== true) {
     return { allowed: false, user, reason: 'User is inactive' }
   }
 
