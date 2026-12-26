@@ -13,7 +13,7 @@ import { describe, it, expect, vi, beforeAll, beforeEach, afterAll } from 'vites
 import type { H3Event } from 'h3'
 import { getCookie, readBody } from 'h3'
 import { initializeApp, deleteApp, type App } from 'firebase-admin/app'
-import { getFirestore, Timestamp, type Firestore } from 'firebase-admin/firestore'
+import { FieldValue, getFirestore, Timestamp, type Firestore } from 'firebase-admin/firestore'
 import { verifyEmulators } from '../../scripts/emulatorProbe'
 import { createEmbedSession } from '../../server/utils/embedToken'
 import requestHandler from '../../server/api/embed/request.post'
@@ -130,6 +130,18 @@ describe('embed proxy on the Firestore emulator', () => {
     await dash().update({ lookerEmbedUrl: URL_2 })
     expect((await redeem(id.user, token)).redirect).toBe(URL_2)
   })
+
+  it.each([['false', false], ['null', null], ['"true"', 'true'], ['"false"', 'false'], ['1', 1], ['0', 0], ['{}', {}], ['[]', []], ['missing', FieldValue.delete()]])(
+    'isActive %s: no token before, no redirect after',
+    async (_label, isActive) => {
+      const tokens = { admin: await mintToken(id.admin), mod: await mintToken(id.mod), user: await mintToken(id.user) }
+      for (const who of ['admin', 'mod', 'user'] as const) {
+        await routeDb.doc(`users/${id[who]}`).update({ isActive })
+        expect(await mint(id[who])).toMatchObject({ status: 403, token: undefined })
+        expect(await redeem(id[who], tokens[who])).toMatchObject({ status: 403, redirect: undefined })
+      }
+    },
+  )
 
   it.each([
     ['the account is disabled', () => routeDb.doc(`users/${id.user}`).update({ isActive: false }), 403],

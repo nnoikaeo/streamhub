@@ -19,9 +19,11 @@
  * UNDETERMINED: never allow, never deny.
  *
  * Strict viewers are the server's view decision for users whose `isActive === true`.
- * The route itself refuses on `!user.isActive`, so a non-boolean truthy value
- * also gets in today: those users are counted apart, as the server's answer
- * for a status that is malformed. Disabled and status-less users are counted
+ * A non-boolean truthy status is counted apart, with what the view decision
+ * says for it. That is an inventory of bad data and of who it would let in
+ * under a route that refuses only on `!user.isActive`, as both embed routes did
+ * before PR-1a. Since PR-1a they need `isActive === true`, so on a deployment
+ * that has it those accounts get no embed. Disabled and status-less users are counted
  * apart too. Every user lands in exactly one bucket per dashboard.
  *
  * The admin management listing (`filterAccessibleDashboards`) is never used
@@ -69,7 +71,7 @@ const DASHBOARD_TYPES: readonly DashboardType[] = ['looker', 'sheet']
 /**
  * `active` (=== true) · `disabled` (=== false) · `missing` (no field) ·
  * `malformedTruthy` / `malformedFalsy` — any other value, split by what the
- * route's `!user.isActive` does with it.
+ * truthiness, which is how the embed route read it before PR-1a.
  */
 export type StatusBucket = 'active' | 'disabled' | 'missing' | 'malformedTruthy' | 'malformedFalsy'
 type InactiveBucket = Exclude<StatusBucket, 'active'>
@@ -115,8 +117,8 @@ export interface DashboardAccessRow {
   archived: boolean
   /**
    * Strict viewers: users with `isActive === true` the view decision allows —
-   * who can open it by policy. Not everyone the server lets in: see
-   * `malformedStatusAllowed`.
+   * who can open it by policy, archive aside. Accounts with a malformed
+   * status are beside it, in `malformedStatusAllowed`.
    */
   strictViewers: Record<RoleBucket, number> & { total: number }
   /** The same strict viewers by the code that let them in (each user once) */
@@ -129,13 +131,13 @@ export interface DashboardAccessRow {
   notActive: Record<InactiveBucket, Outcome>
   /** Active-user cells decided on a record listed under `malformed` */
   decidedOnMalformedData: number
-  /** Strict viewers only — a malformed-status account the server lets in does not count here */
+  /** Strict viewers only — an account with a malformed status does not count here */
   strictViewerStatus: { nonAdmin: ViewerStatus, roleUser: ViewerStatus }
   /**
    * Accounts whose isActive is a non-boolean truthy value, allowed by the view
-   * decision, by role. POST /api/embed/request refuses only on `!isActive`,
-   * so the server lets every one of these in today — they are real access,
-   * outside the strict count.
+   * decision, by role, outside the strict count. The view decision does not
+   * read the status. The embed routes refuse these accounts since PR-1a;
+   * without it they let them in.
    */
   malformedStatusAllowed: Record<RoleBucket, number> & { total: number }
   grants: {
@@ -207,7 +209,7 @@ export interface AccessReport {
     strictRoleUserViewerUndetermined: string[]
     /**
      * Non-archived dashboards with no strict non-admin (or role-user) viewer
-     * that a malformed-status account of that kind can still open today.
+     * where the view decision allows a malformed-status account of that kind.
      */
     onlyMalformedStatusNonAdminAccess: string[]
     onlyMalformedStatusRoleUserAccess: string[]
@@ -215,14 +217,15 @@ export interface AccessReport {
     folderCycleCells: number
   }
   /**
-   * Accounts the server lets in although their status is malformed truthy:
-   * how many there are and how many non-archived dashboards each role reaches.
+   * Accounts whose status is malformed truthy: how many there are, and what
+   * the view decision, which does not read the status, allows them. Real access
+   * only where the embed routes run without PR-1a.
    */
   malformedStatusAccess: {
     accounts: Record<RoleBucket, number>
-    /** account × non-archived dashboard cells the server allows */
+    /** account × non-archived dashboard cells the view decision allows */
     allowedCells: Record<RoleBucket, number>
-    /** non-archived dashboards at least one such account can open */
+    /** non-archived dashboards the view decision allows at least one such account */
     dashboards: number
   }
   folders: FolderIntegrity

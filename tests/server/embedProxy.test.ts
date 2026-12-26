@@ -241,6 +241,94 @@ describe.each([['Firestore', true], ['JSON', false]] as const)('embed proxy — 
     })
   })
 
+  // ── Account status ────────────────────────────────────────────────────────
+
+  describe('only isActive === true is an active account', () => {
+    // Who, and whether the rest of the checks would let them in: live, archived
+    const who: [uid: string, live: boolean, archived: boolean][] = [
+      ['admin_ok', true, true],
+      ['admin_revoked', false, false],
+      ['mod_in', true, false],
+      ['mod_out', false, false],
+      ['user_ok', true, false],
+      ['user_none', false, false],
+    ]
+    const NOT_ACTIVE: [label: string, over: Record<string, unknown>][] = [
+      ['false', { isActive: false }], ['missing', {}], ['null', { isActive: null }],
+      ['"true"', { isActive: 'true' }], ['"false"', { isActive: 'false' }],
+      ['1', { isActive: 1 }], ['0', { isActive: 0 }],
+      ['{}', { isActive: {} }], ['[]', { isActive: [] }],
+    ]
+    const roleOf = (uid: string) => (uid.startsWith('admin') ? 'admin' : uid.startsWith('mod') ? 'moderator' : 'user')
+    /** Rewrites the whole profile, so a missing field really is missing */
+    const setStatus = (uid: string, over: Record<string, unknown>) => {
+      const { isActive: _, ...profile } = user(uid, roleOf(uid))
+      return fake.db.collection('users').doc(uid).set({ ...profile, ...over })
+    }
+
+    it.each(who)('true: %s passes on to the other checks', async (uid, live, archived) => {
+      await setStatus(uid, { isActive: true })
+      for (const [id, allowed] of [['d_live', live], ['d_archived', archived]] as const) {
+        const minted = await mint(uid, id)
+        expect(minted.status).toBe(allowed ? 200 : 403)
+        expect(minted.message).not.toBe('User is inactive')
+        expect((await redeemAs(uid, createEmbedToken(id, uid, SECRET))).status).toBe(allowed ? 302 : 403)
+      }
+    })
+
+    describe.each(NOT_ACTIVE)('%s', (_label, over) => {
+      it.each(who)('%s: no token, no cookie, no redirect', async (uid) => {
+        await setStatus(uid, over)
+        // The same answer whatever the dashboard is, even one that does not
+        // exist: the status is checked before anything about it is read.
+        for (const id of ['d_live', 'd_archived', 'nonexistent']) {
+          const minted = await mint(uid, id)
+          expectRefused(minted, 403)
+          expect(minted.message).toBe('User is inactive')
+          const redeemed = await redeemAs(uid, createEmbedToken(id, uid, SECRET))
+          expectRefused(redeemed, 403)
+          expect(redeemed.message).toBe('User is inactive')
+        }
+        expect(setCookie).not.toHaveBeenCalled()
+      })
+
+      it.each([['admin_ok', 'd_live'], ['admin_ok', 'd_archived'], ['mod_in', 'd_live'], ['user_ok', 'd_live']])(
+        '%s minted for %s while active, then the status changed',
+        async (uid, id) => {
+          const { token } = await mint(uid, id)
+          await setStatus(uid, over)
+          const a = await redeemAs(uid, token!)
+          expectRefused(a, 403)
+          expect(a.message).toBe('User is inactive')
+        },
+      )
+    })
+  })
+
+  // ── Access the client judges differently ──────────────────────────────────
+
+  // The page's own check reads neither of these (pinned in
+  // tests/composables/firestoreServiceAccess.test.ts). The server's answer is
+  // the one that counts: refused, for the access reason, archived or not.
+  it.each([
+    ['a direct grant under a folder that revokes the user', { f_in: { restrictions: { revoke: ['user_ok'], expiry: {} } } }, 'Restricted by folder: In scope'],
+    ['a direct grant under a folder cycle', { f_in: { parentId: 'f_out' }, f_out: { parentId: 'f_in' } }, 'Folder chain has a cycle'],
+  ])('%s: refused, live and archived alike', async (_label, change, message) => {
+    const tokens = { d_live: createEmbedToken('d_live', 'user_ok', SECRET), d_archived: createEmbedToken('d_archived', 'user_ok', SECRET) }
+    for (const [id, over] of Object.entries(change)) {
+      await fake.db.collection('folders').doc(id).update({ inheritPermissions: true, access: { direct: { users: [], groups: [] }, company: [] }, ...over })
+    }
+    for (const id of ['d_live', 'd_archived'] as const) {
+      const minted = await mint('user_ok', id)
+      expectRefused(minted, 403)
+      expect(minted.message).toBe(message)
+      const redeemed = await redeemAs('user_ok', tokens[id])
+      expectRefused(redeemed, 403)
+      expect(redeemed.message).toBe(message)
+    }
+    expect(setCookie).not.toHaveBeenCalled()
+  })
+
   // ── Redeeming ─────────────────────────────────────────────────────────────
 
   describe('GET /api/embed/{token}', () => {

@@ -28,9 +28,9 @@ export function formatReport(r: AccessReport, meta: ReportMeta): string {
   line('The four collections are read one after another, not as one snapshot: a permission changed during the run can show half-applied.')
   line('StreamHub policy only: access to the Looker report or Google Sheet by its own URL is set on Google\'s side and not measured.')
   line('Decisions = the server\'s view decision (checkDashboardAccess) on the data as stored. Strict viewers = those allowed whose isActive === true.')
-  line('POST /api/embed/request refuses only on !isActive, so an account whose status is a malformed truthy value also gets in today.')
-  line('Those are NOT in the strict counts; they are shown apart as "malformed-status access".')
-  line('That route opens an archived dashboard for admins only (PR-1a). The view decision does not read isArchived, so archived dashboards are listed apart, not dropped.')
+  line('The view decision does not read the account status. The embed routes do: since PR-1a only isActive === true gets in; without PR-1a they refuse only on !isActive, so a malformed truthy status gets in too.')
+  line('This report cannot tell which version is deployed. Accounts with such a status are NOT in the strict counts; they are shown apart as "malformed-status access".')
+  line('Since PR-1a those routes open an archived dashboard for admins only. The view decision does not read isArchived, so archived dashboards are listed apart, not dropped.')
   line()
   line('## Inventory')
   line(`Dashboards ${inv.dashboards.total} (active ${inv.dashboards.active}, archived ${inv.dashboards.archived}) · by type: ${kv(inv.dashboards.byType)}`)
@@ -60,10 +60,10 @@ export function formatReport(r: AccessReport, meta: ReportMeta): string {
     ].join(' | '))
   }
   line()
-  line('## Malformed-status access (server lets in, outside the strict counts)')
+  line('## Malformed-status access (allowed by the view decision, outside the strict counts; refused by the embed routes since PR-1a)')
   const ms = r.malformedStatusAccess
   line(`Accounts with a malformed truthy isActive: ${kv(ms.accounts)}`)
-  line(`Non-archived dashboard cells they can open: ${kv(ms.allowedCells)} · dashboards reached: ${ms.dashboards}`)
+  line(`Non-archived dashboard cells the view decision allows them: ${kv(ms.allowedCells)} · dashboards reached: ${ms.dashboards}`)
   line()
   line('## Dashboards each strictly active user can open (non-archived; users with an undetermined cell left out)')
   for (const [role, s] of Object.entries(r.perUser)) {
@@ -74,9 +74,9 @@ export function formatReport(r: AccessReport, meta: ReportMeta): string {
   const h = r.highlights
   line(`No grant of its own, yet opened by non-admins: ${h.effectiveWithoutOwnGrant.length}${h.effectiveWithoutOwnGrant.map(e => `\n  ${e.label}: ${kv(e.via)}`).join('')}`)
   line(`No strict non-admin viewer: ${h.noStrictNonAdminViewer.length} ${h.noStrictNonAdminViewer.join(' ')} · undetermined: ${h.strictNonAdminViewerUndetermined.length} ${h.strictNonAdminViewerUndetermined.join(' ')}`)
-  line(`  …of which a malformed-status non-admin account can still open: ${h.onlyMalformedStatusNonAdminAccess.length} ${h.onlyMalformedStatusNonAdminAccess.join(' ')}`)
+  line(`  …of which the view decision allows a malformed-status non-admin account: ${h.onlyMalformedStatusNonAdminAccess.length} ${h.onlyMalformedStatusNonAdminAccess.join(' ')}`)
   line(`No strict role-user viewer: ${h.noStrictRoleUserViewer.length} ${h.noStrictRoleUserViewer.join(' ')} · undetermined: ${h.strictRoleUserViewerUndetermined.length} ${h.strictRoleUserViewerUndetermined.join(' ')}`)
-  line(`  …of which a malformed-status role-user account can still open: ${h.onlyMalformedStatusRoleUserAccess.length} ${h.onlyMalformedStatusRoleUserAccess.join(' ')}`)
+  line(`  …of which the view decision allows a malformed-status role-user account: ${h.onlyMalformedStatusRoleUserAccess.length} ${h.onlyMalformedStatusRoleUserAccess.join(' ')}`)
   line(`Admin × dashboard cells denied by an explicit revoke: ${h.revokedAdminCells}`)
   line(`Cells denied by FOLDER_CYCLE (bad folder data): ${h.folderCycleCells}`)
   line()

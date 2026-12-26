@@ -18,6 +18,7 @@ import {
   folders,
   principals,
 } from '../fixtures/accessMatrix'
+import { canOpenEmbed, isArchiveBlocked } from '../../shared/utils/dashboardAccess'
 import { clientViewModel } from '../../scripts/audit/clientModel'
 
 interface FakeRef { path: string }
@@ -159,5 +160,62 @@ describe('the client model on malformed access fields (review F2)', () => {
     // The real client matches 'user_oray'.includes('user_oray'): true. The model does not guess.
     expect(await service.canAccessDashboard('d_str_users', 'user_oray')).toBe(true)
     expect(clientViewModel(strUsers, principals.user_oray, allFolders)).toBe('UNDETERMINED')
+  })
+})
+
+/**
+ * KNOWN LIMIT, not the wanted behaviour. /dashboard/view/{id} shows "archived"
+ * when its own check (canAccessDashboard) allows and the archive blocks the
+ * role. Where that check is wider than the server's, the notice reaches
+ * someone the server refuses for another reason. The report stays closed: the
+ * server decides. Both lists must become empty when the page moves to the shared
+ * decision; until then a new cell in either is a regression.
+ */
+describe('the archived notice against the server\'s answer, every cell archived', () => {
+  const service = new FirestoreService()
+
+  // The page lets a revoked admin on to the report frame, never to the notice,
+  // which is for other roles. The server refuses the embed.
+  it('a revoked admin: allowed by the page, no notice, refused by the server', async () => {
+    const revoked = dashboards.filter(d => d.expected.server.admin === 'ADMIN_REVOKED')
+    expect(revoked.length).toBeGreaterThan(0)
+    for (const d of revoked) {
+      const archived = { ...d, isArchived: true }
+      expect(await service.canAccessDashboard(d.id, 'admin')).toBe(true)
+      expect(isArchiveBlocked(archived, principals.admin)).toBe(false)
+      expect(canOpenEmbed(archived, principals.admin, folders).code).toBe('ADMIN_REVOKED')
+    }
+  })
+
+  it('names each cell where the page says "archived" but access itself is refused', async () => {
+    const wrongNotice: string[] = []
+    // The other way round: inherited grants the page does not read. It says "no access".
+    const missedNotice: string[] = []
+    for (const { d, p, want } of cells) {
+      if (want === 'hangs') continue // the client's walk loops; it answers nothing
+      const archived = { ...d, isArchived: true }
+      const notice = await service.canAccessDashboard(d.id, p) && isArchiveBlocked(archived, principals[p])
+      const server = canOpenEmbed(archived, principals[p], folders)
+      const cell = `${d.id} × ${p}: ${server.code}`
+      if (notice && server.code !== 'ARCHIVED') wrongNotice.push(cell)
+      if (!notice && server.code === 'ARCHIVED') missedNotice.push(cell)
+      if (notice) expect(server.allowed).toBe(false)
+    }
+    expect(wrongNotice).toEqual([
+      'd_folder_restricted × user_stth: FOLDER_RESTRICTED',
+      'd_folder_restricted × user_grp: FOLDER_RESTRICTED',
+      'd_cycle × user_stth: FOLDER_CYCLE',
+    ])
+    expect(missedNotice).toEqual([
+      'd_inherited × mod_in: ARCHIVED',
+      'd_inherited × mod_out: ARCHIVED',
+      'd_inherited × user_stth: ARCHIVED',
+      'd_inherited × user_grp: ARCHIVED',
+      'd_inherited_deep × mod_in: ARCHIVED',
+      'd_inherited_deep × mod_out: ARCHIVED',
+      'd_inherited_deep × user_stth: ARCHIVED',
+      'd_inherited_deep × user_grp: ARCHIVED',
+      'd_orphan_parent × user_oray: ARCHIVED',
+    ])
   })
 })

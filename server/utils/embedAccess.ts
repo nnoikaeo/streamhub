@@ -12,7 +12,7 @@ import type { User, Dashboard, Folder } from '~/types/dashboard'
  * between — a disabled account, a removed grant, an archive, a new URL — counts.
  *
  * Checked in this order, each step only once the one before it passed: active
- * account → dashboard exists → access → archive → URL. The archive comes after
+ * account (`isActive === true`) → dashboard exists → access → archive → URL. The archive comes after
  * access so its message reaches only people who could open the dashboard before,
  * and no refusal carries the URL.
  */
@@ -67,7 +67,8 @@ export async function resolveEmbedAccess(uid: string, dashboardId: string): Prom
 
   const user = await readOrRefuse(store.user)
   if (!user) return { allowed: false, statusCode: 403, message: 'User not found' }
-  if (!user.isActive) return { allowed: false, statusCode: 403, message: 'User is inactive' }
+  // The boolean only: a stored 'yes' or 1 is bad data, not an active account
+  if (user.isActive !== true) return { allowed: false, statusCode: 403, message: 'User is inactive' }
 
   const dashboard = await readOrRefuse(store.dashboard)
   if (!dashboard) {
