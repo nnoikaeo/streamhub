@@ -71,7 +71,7 @@ Claude รับผิดชอบการพัฒนาและส่ง Dra
   - F7: สถิติเป็นจำนวน query, เอกสารที่ได้ และประมาณการ billed reads ไม่ใช่ "reads"
   - F8: รายงานเวลาเริ่ม เวลาจบ และเวลาที่อ่านแต่ละ collection (ยอมรับแนวทางไม่ใช้ read-only transaction ในรอบ 2)
 - แก้ตามรีวิวรอบ 2 (head `f527efe`, อนุมัติ)
-  - F9: ตัวเลขที่นับเฉพาะผู้ใช้ `isActive === true` เปลี่ยนชื่อเป็น *strict* และรายงานบัญชีที่ `isActive` เป็นค่า truthy ผิดชนิดแยกไว้ ซึ่ง Server อนุญาตจริง แบ่งตาม role ทั้งใน summary และ highlight
+  - F9: ตัวเลขที่นับเฉพาะผู้ใช้ `isActive === true` เปลี่ยนชื่อเป็น *strict* และรายงานบัญชีที่ `isActive` เป็นค่า truthy ผิดชนิดแยกไว้ ซึ่ง Server อนุญาตจริงในเวลานั้น (PR-1a เปลี่ยนให้ปฏิเสธ) แบ่งตาม role ทั้งใน summary และ highlight
   - F10: ความลึกของโฟลเดอร์คิดตามโครงสร้าง `parentId` ที่ผิดชนิด (`false`, `0` หรือชนิดอื่น) ทำให้โฟลเดอร์นั้นและลูกหลานมีความลึกเป็น undetermined ส่วน access decision ยังใช้ walk ของ Server ตามเดิม
   - F11: CLI ไม่ echo input ที่ไม่รู้จัก และแสดงเฉพาะ error name และ code ที่อยู่ใน allowlist
 
@@ -369,7 +369,7 @@ Residual risks ที่ Emulator และข้อมูลสังเคร�
   - รูปแบบของ 401 และ 403 จากสาม route แรกเปลี่ยนเป็น error ของ h3 แบบเดียวกับ route คำเชิญ ฟิลด์ `message` และ status คงเดิม
 - **livez:** `GET /api/livez` ไม่ต้อง sign in ตอบแค่ `{ status: 'ok' }` ไม่อ่าน Firestore หรือ Auth จึงบอกได้แค่ว่า function ตอบอยู่ ไม่ได้บอกว่าฐานข้อมูลใช้งานได้
 - **thumbnail:** ถอด `GET /api/thumbnail/:dashboardId` ไม่มีผู้เรียกในแอป (`mode="thumbnail"` ของ `DashboardPreview` วาดเองฝั่ง client)
-- **เปิดรายงาน:** ทั้ง `POST /api/embed/request` และ `GET /api/embed/{token}` เรียก `resolveEmbedAccess()` ([embedAccess.ts](../../server/utils/embedAccess.ts)) ตัวเดียวกัน ตามลำดับ: บัญชี active → มีแดชบอร์ด → `canOpenEmbed()` → มี URL
+- **เปิดรายงาน:** ทั้ง `POST /api/embed/request` และ `GET /api/embed/{token}` เรียก `resolveEmbedAccess()` ([embedAccess.ts](../../server/utils/embedAccess.ts)) ตัวเดียวกัน ตามลำดับ: บัญชี active (`isActive === true` เท่านั้น) → มีแดชบอร์ด → `canOpenEmbed()` → มี URL
   - `canOpenEmbed()` อยู่ใน [dashboardAccess.ts](../../shared/utils/dashboardAccess.ts) = view decision เดิม แล้วจึงตรวจ archive ผลใหม่คือ code `ARCHIVED` ส่วน `checkDashboardAccess` และผลของทุกช่องใน access matrix ไม่เปลี่ยน
   - `isArchived` ที่เป็น truthy ทุกแบบถือว่า archive เหมือนที่รายการฝั่ง client อ่าน
   - ตรวจ archive หลัง grant ผู้ที่ไม่มีสิทธิ์จึงได้ข้อความเดิม และไม่รู้ว่าแดชบอร์ดถูกเก็บถาวร
@@ -377,6 +377,8 @@ Residual risks ที่ Emulator และข้อมูลสังเคร�
   - token แบบเดิมที่ไม่มี `dashboardId` ได้ 403 กระทบไม่เกิน 300 วินาทีหลัง deploy
   - cookie ต้องเป็น payload ของ session เท่านั้น
   - อ่าน Firestore ล้มเหลวได้ 503 ไม่ redirect และสาเหตุอยู่ใน log ของ server เท่านั้น
+- **ค่า `user.isActive` ผิดชนิด:** มติเจ้าของ 26 ธ.ค. 2569 ให้เฉพาะ Boolean `true` เป็นบัญชี active ทั้งตอนขอ token และตอนแลก ทั้งโหมด Firestore และ JSON ก่อน PR นี้ embed ปฏิเสธด้วย `!isActive` ค่าอย่าง `"false"`, `1` หรือ `{}` จึงผ่าน มตินี้ไม่เกี่ยวกับ `folder.isActive`
+  - รายงาน effective-access ยังนับและจำแนกค่าผิดชนิดเหมือนเดิมทุกตัวเลข แก้เฉพาะคำอธิบายว่า view decision ไม่อ่านสถานะ และค่าเหล่านี้เข้าได้จริงเฉพาะบนเวอร์ชันที่ยังไม่มี PR-1a ([effective-access-audit.md](effective-access-audit.md#what-the-numbers-mean))
 - **หน้า `/dashboard/view/{id}`:** ผู้มีสิทธิ์ที่ไม่ใช่ Admin เห็น "แดชบอร์ดนี้ถูกเก็บถาวร" และหน้าไม่ขอ embed การตรวจสิทธิ์ฝั่ง client ยังเป็น `checkAccess` เดิมจนถึง PR-3b
 - **ผลสิทธิ์เปิดรายงาน:**
 
@@ -388,17 +390,32 @@ Residual risks ที่ Emulator และข้อมูลสังเคร�
 | User ที่มี grant | ได้ | ได้ | **ไม่ได้** |
 | Moderator นอกขอบเขตหรือ User ที่ไม่มี grant | ไม่ได้ | ไม่ได้ | ไม่ได้ |
 | บัญชีที่ถูกปิด ไม่มีสถานะ หรือไม่มีโปรไฟล์ | ไม่ได้ | ไม่ได้ | ไม่ได้ |
+| บัญชีที่ `isActive` เป็น truthy แต่ไม่ใช่ `true` | ก่อน 1a ได้ตามสิทธิ์ หลัง 1a **ไม่ได้** | ได้ตามสิทธิ์ | **ไม่ได้** |
 
 - **Tests:** [embedProxy.test.ts](../../tests/server/embedProxy.test.ts) (ทั้งโหมด Firestore และ JSON ด้วยการเข้ารหัสจริง), [auditRoutes.test.ts](../../tests/server/auditRoutes.test.ts), [routeInventory.test.ts](../../tests/server/routeInventory.test.ts) (route ใหม่ที่เปิดโดยไม่ต้อง sign in ทำให้ test ล้ม), [accessMatrix.test.ts](../../tests/server/accessMatrix.test.ts) และ [embed.emulator.test.ts](../../tests/emulator/embed.emulator.test.ts)
-- **ผลตรวจของ Claude (Dev) ในเครื่อง ด้วยข้อมูลสังเคราะห์:** Vitest 1734 passed, 2 skipped (สองข้อเดิม); rules emulator 524 passed; emulator tests 25 passed; ลองทำโค้ดให้ผิด 15 แบบ test จับได้ครบ; HTTP 9 บทบาทบน emulator; Chrome headless บน emulator 4 บทบาท
+- **ผลตรวจของ Claude (Dev) ในเครื่อง ด้วยข้อมูลสังเคราะห์:** Vitest 1932 passed, 2 skipped (สองข้อเดิม); rules emulator 524 passed; emulator tests 34 passed; ลองทำโค้ดให้ผิด 15 แบบในรอบแรก test จับได้ครบ และเมื่อคืนเงื่อนไขเป็น `!isActive` ในรอบแก้ตามรีวิว test ล้ม 100 ข้อ; HTTP 9 บทบาทและ Chrome headless 4 บทบาทบน emulator ทำในรอบแรกเท่านั้น
 - **ข้อจำกัดที่ยังมี:**
   - รายงานที่เปิดค้างอยู่ในกรอบใช้ต่อได้จนออกจากหน้า (B4)
   - ลิงก์ต้นทางของ Looker และ Google Sheets เปิดได้ตามการแชร์ของต้นทาง StreamHub ปิดไม่ได้
   - ผู้ sign in ยังอ่านเอกสาร `dashboards` พร้อม URL ตรงจาก Firestore ได้จนถึง R1, migration และ R2
   - Moderator ในขอบเขตยังยกเลิกการเก็บถาวรผ่านฟอร์มได้จนถึง PR-2b, 3a และ R1
   - ยังไม่ตรวจ `checkRevoked` (PR-1b)
-  - embed ยังปฏิเสธด้วย `!isActive` ตามเดิม ค่า `isActive` ผิดชนิดที่เป็น truthy จึงยังผ่าน ตรงกับที่รายงาน effective-access นับแยกไว้
+  - หน้า view ตัดสินสิทธิ์ด้วย `checkAccess` ของ client ซึ่งกว้างกว่า server บางกรณี ดูหัวข้อถัดไป
+  - `POST /api/sheet/check-sharing` ยังใช้ `!isActive` อยู่นอกขอบเขตของ PR นี้
   - ยังไม่ได้ทดสอบ Safari, Firefox, มือถือ, การแสดงรายงานจริงในกรอบ และทุกขั้นบน production
+
+#### ข้อจำกัดที่ทราบ: หน้า view กับ server ตัดสินสิทธิ์ไม่ตรงกัน
+
+มีมาก่อน PR-1a (C2) หน้า view ใช้ `canAccessDashboard` ซึ่งไม่อ่านการสืบทอดและ restrictions ของโฟลเดอร์ ไม่ปฏิเสธเมื่อโฟลเดอร์วน และให้ Admin ข้าม revoke ข้อความ "ถูกเก็บถาวร" ใหม่จึงอาจแสดงแก่ผู้ที่ server ปฏิเสธด้วยเหตุผลอื่น
+
+| แดชบอร์ดที่ archive แล้ว | หน้า view | Server | ผลที่ผู้ใช้เห็น |
+|---|---|---|---|
+| User มี grant ตรง แต่ถูก revoke หรือหมดอายุที่โฟลเดอร์แม่ | อนุญาต | `FOLDER_RESTRICTED` | เห็นข้อความเก็บถาวร ควรเห็นว่าไม่มีสิทธิ์ |
+| User มี grant ตรง แต่โฟลเดอร์วน | อนุญาต | `FOLDER_CYCLE` | เห็นข้อความเก็บถาวร ควรเห็นว่าไม่มีสิทธิ์ |
+| Admin ที่ถูก revoke | อนุญาต | `ADMIN_REVOKED` | ไม่เห็นข้อความเก็บถาวร หน้าขอ embed แล้วได้ 403 |
+| ได้สิทธิ์ผ่านโฟลเดอร์เท่านั้น | ไม่อนุญาต | `ARCHIVED` | เห็นว่าไม่มีสิทธิ์ |
+
+ทุกกรณีไม่มี token ใหม่ ไม่มี redirect และรายงานไม่เปิด สิ่งที่ผู้ใช้รู้เพิ่มคือแดชบอร์ดถูกเก็บถาวร ซึ่งบัญชีที่ sign in อ่านจากเอกสารใน Firestore ได้อยู่แล้วจนถึงงาน rules รายการช่องที่ต่างกันตรึงไว้ใน [firestoreServiceAccess.test.ts](../../tests/composables/firestoreServiceAccess.test.ts) ข้อเสนอคือปิดใน PR-3b ซึ่งย้ายหน้า view ไปใช้การตัดสินร่วม รอเจ้าของและผู้รีวิวตัดสิน
 
 ### มติที่ใช้แทนข้อเสนอเดิม
 

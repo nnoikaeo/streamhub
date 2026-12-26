@@ -416,7 +416,9 @@ Progress:
 - [ ] **PR-1a — server hardening**: implemented, a Draft PR awaiting independent review. **Not merged, released, deployed or verified on production.** Details: [Technical Design v2 § PR-1a](technical-design-v2.md#pr-1a-as-built)
   - `/api/audit`, `/api/audit/export` and `/api/health` need an active admin, and `/api/audit/log` needs an active account
   - An archived dashboard opens for an active admin only, checked when the embed token is minted and again when it is redeemed, together with the account, the grants and the current URL
+  - Both embed routes count an account as active only when `isActive` is the boolean `true` (owner decision 2026-12-26). They used to refuse on `!isActive`, so a malformed truthy value got in. The effective-access audit computes the same numbers as before; only its wording changed
   - `/api/livez` added, `/api/thumbnail` removed
+  - Known limit, older than this PR: the dashboard page still decides access with the client's own check, so "archived" can show to someone the server refuses for a folder restriction or a folder cycle. No report opens. Proposed for PR-3b
   - It does not close a report that is already open (B4), the Looker or Sheets URL itself, or a moderator undoing an archive (2b, 3a, R1)
 - [ ] PR-1b onward, each waiting on review
 

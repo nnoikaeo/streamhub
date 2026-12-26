@@ -81,7 +81,7 @@ never reads `.env.local`.
 
 **Decisions are the server's, on the data as stored.** Each record goes to
 `checkDashboardAccess` ([dashboardAccess.ts](../../shared/utils/dashboardAccess.ts))
-just as `POST /api/embed/request` passes it: the raw Firestore fields, with
+just as the embed routes pass it: the raw Firestore fields, with
 nothing normalised. A malformed field therefore gives the answer the server
 would give. For example:
 
@@ -95,8 +95,8 @@ reader tell a server quirk from the intended policy. A check that throws is
 **undetermined**, never allowed or denied.
 
 - **Strict viewers** are users with `isActive === true` whom the view
-  decision allows. That is who can open a dashboard by policy. It is not
-  everyone the server lets in today (see the next point). Each user is decided once per dashboard, so a user reached through
+  decision allows. That is who can open a dashboard by policy, archive aside.
+  Each user is decided once per dashboard, so a user reached through
   several grants counts once. The code shown (`ADMIN`, `MODERATOR_SCOPE`,
   `DASHBOARD_GRANT`, `FOLDER_GRANT`) is the first rule that matched.
 - **Users who are not active** are counted apart, by status:
@@ -105,15 +105,27 @@ reader tell a server quirk from the intended policy. A check that throws is
   - *malformed truthy* (for example `'yes'`);
   - *malformed falsy* (for example `0`).
 
-  Each status shows allowed, denied and undetermined. The route refuses only
-  on `!user.isActive`, so a **malformed truthy status gets in today**, even
-  though it is not a strict viewer. Its access is reported beside the strict
-  counts, never folded into them:
+  Each status shows allowed, denied and undetermined. That is the **view
+  decision**, which does not read the status at all.
+- **A malformed truthy status** is an inventory of bad data. Whether such an
+  account really gets in depends on the version of the embed routes:
+
+  | Version | The embed routes let in | A malformed truthy status |
+  |---|---|---|
+  | Before PR-1a | anyone not refused by `!user.isActive` | gets in |
+  | With PR-1a | `isActive === true` only | 403, no token, no redirect |
+
+  On 2026-12-26 PR-1a is a Draft: neither `develop` nor `main` has it, and
+  production was not inspected. The report cannot tell which version is
+  deployed, so read these numbers against the table. PR-1a changes how the
+  numbers are described, not how they are computed. They stay beside the
+  strict counts, never folded into them:
   - per dashboard: *malformed-status allowed*, by role;
   - in the summary: how many such accounts there are, the non-archived cells
-    they can open, and the dashboards they reach;
+    the view decision allows them, and the dashboards those cells reach;
   - in the highlights: dashboards with **no strict viewer** (non-admin, or
-    role user) that a malformed-status account of that kind can still open.
+    role user) where the view decision allows a malformed-status account of
+    that kind.
 - **Every user lands in exactly one bucket per dashboard**: viewer, denied,
   undetermined, or one of the not-active buckets. Tests check that the buckets
   add up for every dashboard.
@@ -121,7 +133,8 @@ reader tell a server quirk from the intended policy. A check that throws is
   lists every dashboard for an admin, including one they are revoked from.
 - **Archived dashboards** are those with a truthy `isArchived`, the way the
   client's lists read it. They are listed separately, not dropped, because
-  the embed route does not read `isArchived` yet (C3, fixed in PR-1a). They
+  the view decision does not read `isArchived`. With PR-1a the embed routes
+  open them for active admins only; before it, for anyone with access. They
   are left out of the per-user counts, the highlights and the client
   comparison.
 - **Strict viewer status per dashboard** is shown for non-admins and for the
