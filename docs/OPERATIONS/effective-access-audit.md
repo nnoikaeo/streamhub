@@ -112,14 +112,14 @@ reader tell a server quirk from the intended policy. A check that throws is
 
   | Version | The embed routes let in | A malformed truthy status |
   |---|---|---|
-  | Before PR-1a | anyone not refused by `!user.isActive` | gets in |
-  | With PR-1a | `isActive === true` only | 403, no token, no redirect |
+  | Before PR-1a (`main` at `f3ffecc`) | anyone not refused by `!user.isActive` | gets in |
+  | With PR-1a (`develop` from `fb982d6`) | `isActive === true` only | 403, no token, no redirect |
 
-  On 2026-12-26 PR-1a is a Draft: neither `develop` nor `main` has it, and
-  production was not inspected. The report cannot tell which version is
-  deployed, so read these numbers against the table. PR-1a changes how the
-  numbers are described, not how they are computed. They stay beside the
-  strict counts, never folded into them:
+  On 2026-12-26 PR-1a (#567) is merged into `develop` and not released: `main`
+  does not have it, and production was not inspected. The report cannot tell
+  which version is deployed, so read these numbers against the table. PR-1a
+  changes how the numbers are described, not how they are computed. They stay
+  beside the strict counts, never folded into them:
   - per dashboard: *malformed-status allowed*, by role;
   - in the summary: how many such accounts there are, the non-archived cells
     the view decision allows them, and the dashboards those cells reach;
@@ -210,9 +210,9 @@ well under a second. Before D7 the proposal is:
 - **StreamHub policy only.** Anyone holding a link-shared Looker report or
   Google Sheet URL can open it on Google's side, whatever this report says
   ([looker-sharing-policy.md](looker-sharing-policy.md)).
-- It counts the view decision, which does not read `isArchived`. The embed
-  routes check the archive after it and open an archived dashboard for active
-  admins only (PR-1a), so archived dashboards are listed apart.
+- It counts the view decision, which does not read `isArchived`. With PR-1a the
+  embed routes check the archive after it and open an archived dashboard for
+  active admins only, so archived dashboards are listed apart.
 - It describes `POST /api/embed/request`. Today the client hides or shows
   dashboards by its own check; *Client vs server* measures that difference.
 - `folders.isActive` is counted but does not change access: the server walks
