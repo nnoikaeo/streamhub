@@ -319,7 +319,13 @@ Residual risks ที่ Emulator และข้อมูลสังเคร�
 
 ### PR-A2 as built
 
-- **สถานะ:** ทำเสร็จแล้ว รอ Independent Review และมติ merge จากเจ้าของ ยังไม่ release ดังนั้น production ยังลบได้ตามเดิมจนกว่าจะ deploy hosting และ rules
+- **สถานะ:** MERGED เข้า `develop` 26 ธ.ค. 2569 10:18:20 ICT (03:18:20 UTC) #565, squash `c541889` ยังไม่ release เวลาจริงอยู่ใน [roadmap.md](roadmap.md)
+- **ผลรีวิว:** Independent Review 2 รอบ รอบแรกขอให้แก้ รอบสองอนุมัติ head `ab93ed9` และ Post-Merge Review ผ่าน Git tree ของ merge commit ตรงกับ head ที่อนุมัติ (`191cf21`)
+- **สถานะแยกตามที่อยู่ของโค้ด (26 ธ.ค. 2569):**
+  - `develop`: มี PR-A2 แล้วที่ `c541889`
+  - `main`: ยังเป็น `f3ffecc` และยังไม่มี PR-A2
+  - Production: ยังไม่ได้ release PR-A2 การ push เข้า `develop` ไม่เรียก workflow deploy อัตโนมัติ บันทึกนี้มาจาก Git และ GitHub ไม่ได้ตรวจ production โดยตรง จึงไม่ยืนยันว่า production เปิดหรือปิดความสามารถใดอยู่
+- **ความคืบหน้าของ A2:** PR นี้ทำเฉพาะส่วนปิด Hard Delete การย้ายการมอบหมาย Moderator ไป server (PR-2d) ยังไม่ได้ทำ และต้องเสร็จก่อน R1
 - **ขอบเขต:** ปิด Hard Delete ผ่านแอปและ Firestore client ของ `users`, `dashboards` และ `folders` รวมโฟลเดอร์ว่าง ทุกบทบาท ไม่แตะ server, API, dependency หรือ lockfile
 - **Rules:** `allow delete: if false` ทั้งสาม collection สิทธิ์ read, create และ update คงเดิมทุกช่อง ไม่มี match อื่นหรือ wildcard ที่ให้สิทธิ์ลบซ้ำ
 - **App:**
@@ -331,10 +337,19 @@ Residual risks ที่ Emulator และข้อมูลสังเคร�
 - **สิ่งที่ยังทำงานตามเดิม:** การลบ groups, tags, companies และ regions, cascade ของการลบกลุ่ม, การมอบหมายผู้ดูแลโฟลเดอร์ (ยังเขียนจาก client), การเก็บถาวรและเลิกเก็บถาวร
 - **แท็บเก่าที่เปิดค้าง:** คำสั่งลบถูก rules ปฏิเสธ และ cascade ไม่เริ่ม เพราะโค้ดเดิมรอให้ลบสำเร็จก่อน
 - **Tests:** [hardDelete.rules.test.ts](../../tests/rules/hardDelete.rules.test.ts) บน emulator (ทุก principal, โฟลเดอร์ว่าง, batch และ transaction ต้องถูกปฏิเสธทั้งชุดโดยข้อมูลไม่เปลี่ยน), [hardDeleteClosed.test.ts](../../tests/config/hardDeleteClosed.test.ts) กันเส้นทางลบกลับมาใน source และ [hardDeleteClosed.test.ts](../../tests/composables/hardDeleteClosed.test.ts) ตรวจการปฏิเสธก่อนส่งคำขอ ช่องที่เปลี่ยนใน baseline อยู่ใน [firestore-rules-tests.md](../REFERENCE/firestore-rules-tests.md#r0-baseline)
+- **ผลทดสอบบน head `ab93ed9`** แยกตามผู้ตรวจ:
+  - Claude (Dev) รันในเครื่อง: Vitest 1515 passed, 0 failed, 2 skipped; rules emulator 524 passed; eslint, typecheck 3 ชุด และ docs 2 ชุดเป็น 0
+  - Claude (Dev) ตรวจด้วย Chrome headless บน emulator กับข้อมูลสังเคราะห์: ไม่มีปุ่มลบใน 5 หน้า, สถานะและตัวกรองโฟลเดอร์, มอบหมายและถอนผู้ดูแลแล้ว reload, Admin เก็บถาวรและยกเลิก ส่วนการแก้โฟลเดอร์ การลบกลุ่ม สวิตช์สถานะผู้ใช้ และการลบตรงจาก client ที่ถูกปฏิเสธ ตรวจที่ head ก่อนหน้า `c9b20f0` และไม่ได้กดซ้ำบน `ab93ed9`
+  - GitHub CI ผ่าน 3/3 (`checks`, `rules`, docs) และหลัง merge workflow Docs บน `develop` ผ่าน
+  - Codex รายงานว่าตรวจสถานะและตัวกรองโฟลเดอร์อย่างอิสระผ่าน 55/55 assertions ตัวเลขนี้ครอบเฉพาะส่วนนั้น ไม่ใช่การรันชุดทดสอบทั้งหมดซ้ำ
+  - ยังไม่ได้ทดสอบ: Safari, Firefox, มือถือ, Moderator เก็บถาวรผ่านหน้าเว็บ, การแสดงรายงานในกรอบ และทุกขั้นบน production รายละเอียดอยู่ใน TC 3.2.20 ของ [manual-test-plan.md](manual-test-plan.md) ซึ่งยังรอตรวจหลัง release
 - **ข้อจำกัดที่ยังมี:**
   - Firebase Console และ Admin SDK ไม่อยู่ใต้ client rules จึงยังลบได้ PR นี้ไม่ได้ปิดการลบทุกทาง
   - client ยังเขียนทับเอกสารแดชบอร์ดและโฟลเดอร์ได้จนถึง R1 รวมถึงเขียนทับด้วยเอกสารว่าง, แก้ `isActive` ของโฟลเดอร์ตรง และบัญชี Admin หรือ Moderator ที่ถูกปิดแล้ว (KR-2)
+  - การมอบหมายผู้ดูแลโฟลเดอร์ยังเขียนจาก client
   - การเก็บถาวรยังไม่ปิดการเปิดรายงานผ่าน iframe ทุกทาง (PR-1a)
+  - Unarchive เฉพาะ Admin ยังไม่ได้ทำ
+  - สวิตช์ `isActive` ของโฟลเดอร์ยังซ่อนอยู่ตามเงื่อนไขข้างต้น
 - **ลำดับ release:** hosting และ functions ก่อน แล้ว rules เป็นอย่างสุดท้าย ตามด้วย `npm run rules:verify` ห้าม rollback rules ไปชุดที่อนุญาตให้ลบ และการถอย hosting อาจนำสวิตช์ `isActive` ที่ยังเขียนได้จริงกลับมา ดู [deployment.md](deployment.md)
 - **อยู่ใน PR ถัดไป:** ย้ายการมอบหมาย Moderator ไป server, API ปิดและเปิดโฟลเดอร์, Moderator archive พร้อม audit, Unarchive เฉพาะ Admin ที่ active
 
