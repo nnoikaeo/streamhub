@@ -772,7 +772,7 @@ An admin (System Administrator) has full control over companies, users, folders,
 
 ## 🔐 Authentication Flow
 
-All three roles follow the same authentication flow:
+All three roles follow the same authentication flow. When a session ends, or an account cannot be checked, the login page says why and what to do next: see [authentication.md](../GUIDES/authentication.md#what-the-browser-does-with-those-answers).
 
 ```text
 ┌──────────────────────────┐
@@ -872,10 +872,11 @@ All three roles follow the same authentication flow:
 
 New users without accounts are invited by Admin and access StreamHub via a one-time invitation link.
 
-**Route:** `/invite/accept?code={invitationCode}`  
-**Page:** `app/pages/invite/accept.vue`  
-**Layout:** Custom (no default layout)  
-**Middleware:** None — public, no auth required
+- **Route:** `/invite/accept?code={invitationCode}`
+- **Page:** `app/pages/invite/accept.vue`
+- **Layout:** Custom (no default layout)
+- **Middleware:** None — public, no auth required
+- **Leaving without accepting:** someone with no profile is signed out; someone who already has one stays signed in
 
 ```text
 ┌─────────────────────────────────────────┐

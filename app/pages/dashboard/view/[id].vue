@@ -318,7 +318,7 @@
               </div>
             </div>
 
-            <!-- No Embed URL Configured -->
+            <!-- No report, and why -->
             <div v-else class="dashboard-placeholder">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
@@ -326,7 +326,10 @@
                 <line x1="9" y1="3" x2="9" y2="21" />
               </svg>
               <h2>{{ embedTitle }}</h2>
-              <p>{{ isLookerEmbed ? 'Looker dashboard embed URL not configured' : 'Google Sheets embed URL not configured' }}</p>
+              <p role="alert">{{ embedFailureText }}</p>
+              <button v-if="embedFailure" type="button" class="theme-btn theme-btn--primary" @click="retryEmbed">
+                {{ embedFailure === 'session-changed' ? 'โหลดใหม่' : 'ลองอีกครั้ง' }}
+              </button>
               <div class="placeholder-info">
                 <strong>Dashboard ID:</strong> {{ dashboard.id }}
               </div>
@@ -372,6 +375,8 @@ import { useAppToast } from '~/composables/useToast'
 import { useAdminTags } from '~/composables/useAdminTags'
 import { useDashboardStore } from '~/stores/dashboard'
 import { useRecentDashboards } from '~/composables/useRecentDashboards'
+import { createReportVisit, tokenInvalid, type AuthFailure } from '~/utils/authFailure'
+import { embedFailureMessage } from '~/utils/errorMessages'
 
 // Page metadata
 definePageMeta({
@@ -382,7 +387,7 @@ definePageMeta({
 // Router and Auth
 const router = useRouter()
 const route = useRoute()
-const { user, getIdToken } = useAuth()
+const { user, session } = useAuth()
 const dashboardService = useDashboardService()
 const { showToast } = useAppToast()
 const { fetchTags } = useAdminTags()
@@ -401,6 +406,14 @@ const relatedDashboards = ref<Dashboard[]>([])
 const owner = ref<User | null>(null)
 const embedUrl = ref<string | null>(null)
 const embedUrlLoading = ref(false)
+/** Why there is no report. `session-changed`: signed in again since it was asked for. */
+const embedFailure = ref<AuthFailure | 'session-changed' | null>(null)
+let mounted = true
+/** The newest load; an older one that answers late changes nothing */
+let loadId = 0
+let visit: ReturnType<typeof createReportVisit> | null = null
+/** For the audit log, which also hears about refusals, when `dashboard` is never set */
+let visitName: string | undefined
 const iframeLoading = ref(true)
 const iframeError = ref(false)
 const showInfoSidebar = ref(false)
@@ -542,8 +555,64 @@ const formatDate = (date: Date | string): string => {
   })
 }
 
+/** Start of one visit: whose it is, and what it has told the audit log */
+const openVisit = (id: string) => {
+  const uid = user.value?.uid
+  visit = createReportVisit(session(), (action, headers) => $fetch('/api/audit/log', {
+    method: 'POST',
+    retry: 0,
+    headers,
+    query: uid ? { uid } : {},
+    body: { dashboardId: id, action, dashboardName: visitName },
+  }), () => mounted)
+}
+
+/**
+ * Ask for the proxy URL. Getting one means the server allowed it, not that the
+ * report was seen — the frame redeems it alone and reports nothing back.
+ */
+const loadEmbed = async (load: number) => {
+  // TOKEN_INVALID will not pass with the same token, and a refresh is only
+  // worth it when the user asks
+  const last = embedFailure.value
+  const forceRefresh = !!last && last !== 'session-changed' && tokenInvalid(last)
+  const alive = () => mounted && load === loadId
+
+  embedFailure.value = null
+  embedUrl.value = null
+  embedUrlLoading.value = true
+  iframeLoading.value = true
+  const id = dashboardId.value
+  const outcome = await visit!.open(options => dashboardService.getDashboardEmbedUrl(id, options), { alive, forceRefresh })
+  if (!alive()) return
+  embedUrlLoading.value = false
+
+  if (outcome.kind === 'ok') embedUrl.value = outcome.url
+  else if (outcome.kind === 'stale') embedFailure.value = 'session-changed'
+  else if (outcome.kind === 'failed') {
+    if (outcome.failure.kind === 'forbidden') accessDenied.value = true
+    else embedFailure.value = outcome.failure
+  }
+}
+
+const embedFailureText = computed(() => {
+  if (!embedFailure.value) return ''
+  return embedFailure.value === 'session-changed'
+    ? 'มีการลงชื่อเข้าใหม่ระหว่างเปิดรายงาน กรุณาโหลดใหม่'
+    : embedFailureMessage(embedFailure.value)
+})
+
+/** A press is a new request, from whoever is signed in now */
+const retryEmbed = () => {
+  // Signed in again since: a new session is a new visit
+  if (visit?.over()) openVisit(dashboardId.value)
+  void loadEmbed(++loadId)
+}
+
 // Load dashboard data
 const loadDashboard = async () => {
+  const load = ++loadId
+  const alive = () => mounted && load === loadId
   try {
     isLoading.value = true
     error.value = null
@@ -552,32 +621,23 @@ const loadDashboard = async () => {
       error.value = 'Dashboard ID not found'
       return
     }
+    openVisit(dashboardId.value)
 
     // Load dashboard
     const data = await dashboardService.getDashboard(dashboardId.value)
+    if (!alive()) return
     if (!data) {
       error.value = 'Dashboard not found'
       return
     }
+    visitName = data.name
 
     // Check access
     const hasAccess = await dashboardService.canAccessDashboard(dashboardId.value, currentUserId.value)
+    if (!alive()) return
     if (!hasAccess) {
       error.value = 'คุณไม่มีสิทธิ์เข้าถึงรายงานนี้'
-      // Log denied audit event (fire-and-forget)
-      const authStore = useAuthStore()
-      getIdToken().then(token => {
-        const headers: Record<string, string> = {}
-        if (token) headers.Authorization = `Bearer ${token}`
-        const query: Record<string, string> = {}
-        if (authStore.user?.uid) query.uid = authStore.user.uid
-        $fetch('/api/audit/log', {
-          method: 'POST',
-          headers,
-          query,
-          body: { dashboardId: dashboardId.value, action: 'denied', dashboardName: data.name },
-        }).catch(() => {})
-      }).catch(() => {})
+      visit?.record('denied')
       return
     }
 
@@ -597,6 +657,7 @@ const loadDashboard = async () => {
 
     // Load folder info
     const folder = await dashboardService.getFolder(data.folderId)
+    if (!alive()) return
     if (folder) {
       currentFolder.value = folder
     }
@@ -604,60 +665,32 @@ const loadDashboard = async () => {
     // Load owner info — only admin/moderator can fetch user profiles across companies
     if (currentUserRole.value === 'admin' || currentUserRole.value === 'moderator') {
       const ownerData = await dashboardService.getUser(data.owner)
+      if (!alive()) return
       if (ownerData) {
         owner.value = ownerData
       }
     }
 
     // Fetch embed URL separately (security: not included in dashboard response)
-    embedUrlLoading.value = true
-    try {
-      embedUrl.value = await dashboardService.getDashboardEmbedUrl(dashboardId.value)
-    } finally {
-      embedUrlLoading.value = false
-    }
+    await loadEmbed(load)
+    if (!alive()) return
 
     // Load related dashboards in same folder
     const related = await dashboardService.getDashboardsByFolder(data.folderId, currentUserId.value)
+    if (!alive()) return
     relatedDashboards.value = related.filter((d) => d.id !== dashboardId.value).slice(0, 5)
-
-    // Send audit log event (fire-and-forget, don't block page load)
-    const authStore = useAuthStore()
-    getIdToken().then(token => {
-      const headers: Record<string, string> = {}
-      if (token) headers.Authorization = `Bearer ${token}`
-      const query: Record<string, string> = {}
-      if (authStore.user?.uid) query.uid = authStore.user.uid
-      $fetch('/api/audit/log', {
-        method: 'POST',
-        headers,
-        query,
-        body: { dashboardId: dashboardId.value, action: 'view', dashboardName: data.name },
-      }).catch(() => { /* audit log failure is non-blocking */ })
-    }).catch(() => { /* token failure is non-blocking */ })
   } catch (err: unknown) {
+    if (!alive()) return
     if (getErrorStatus(err) === 403) {
       // Access denied — show friendly message and log denied audit
       accessDenied.value = true
-      const authStore = useAuthStore()
-      getIdToken().then(token => {
-        const headers: Record<string, string> = {}
-        if (token) headers.Authorization = `Bearer ${token}`
-        const query: Record<string, string> = {}
-        if (authStore.user?.uid) query.uid = authStore.user.uid
-        $fetch('/api/audit/log', {
-          method: 'POST',
-          headers,
-          query,
-          body: { dashboardId: dashboardId.value, action: 'denied' },
-        }).catch(() => {})
-      }).catch(() => {})
+      visit?.record('denied')
     } else {
       error.value = getErrorMessage(err, 'Failed to load dashboard')
       console.error('Error loading dashboard:', err)
     }
   } finally {
-    isLoading.value = false
+    if (alive()) isLoading.value = false
   }
 }
 
@@ -877,6 +910,7 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  mounted = false
   document.removeEventListener('keydown', onImmersiveKeydown)
   document.removeEventListener('fullscreenchange', handleFullscreenChange)
   document.removeEventListener('webkitfullscreenchange', handleFullscreenChange)
