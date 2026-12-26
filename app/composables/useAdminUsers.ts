@@ -8,7 +8,7 @@
  */
 
 import { collection, getDocsFromServer } from 'firebase/firestore'
-import { computed, readonly, ref, shallowRef } from 'vue'
+import { readonly, ref, shallowRef, watch } from 'vue'
 import { useAdminResource } from './useAdminResource'
 import type { User } from '~/types/dashboard'
 
@@ -141,19 +141,14 @@ export function useAdminUsers(options?: { skipCompanyFilter?: boolean }) {
 
   /** What the last verified reload read from the server, by uid. Null when there is none to compare with. */
   const verified = shallowRef<Map<string, Partial<User>> | null>(null)
-  /** A reload failed, or an older one landed late, and none has been verified since */
-  const unverified = ref(false)
-
   /**
-   * May the table be out of date? Only a reload checked against the server
-   * answers no. A new array on its own proves nothing: it can come from
-   * Firestore's cache, from a slow older request or from another caller (F133).
-   * After a verified reload the table is still held to it, so rows with another
-   * status or another set of accounts bring the warning back. An account that
-   * really changed since does too: the page cannot tell which one is newer.
+   * May the table be out of date? Set by a reload that failed, a late list that
+   * differs, or a table that stops matching `verified`. Only a reload checked
+   * against the server clears it. A list on its own proves nothing, not even one
+   * that matches `verified` again: it can come from Firestore's cache, from a
+   * slow older request or from another caller (F133).
    */
-  const listStale = computed(() =>
-    unverified.value || (verified.value !== null && !matches(verified.value, ['isActive'])))
+  const listStale = ref(false)
 
   /** What the table shows of a user, and a late list could show wrongly */
   const SHOWN = ['isActive', 'email', 'firstName', 'lastName', 'role', 'company', 'groups'] as const satisfies readonly (keyof User)[]
@@ -164,6 +159,17 @@ export function useAdminUsers(options?: { skipCompanyFilter?: boolean }) {
       const there = server.get(user.uid)
       return there !== undefined && fields.every(f => JSON.stringify(there[f]) === JSON.stringify(user[f]))
     })
+
+  /**
+   * After a verified reload the table is held to it: rows with another status,
+   * or another set of accounts, raise the warning. Other columns do not, since
+   * an ordinary edit changes them. An account that really changed since raises
+   * it too: the page cannot tell which one is newer. `sync`, so that a mismatch
+   * gone again within the same tick still counts. Reads nothing, only sets the flag.
+   */
+  watch(() => verified.value !== null && !matches(verified.value, ['isActive']), (differs) => {
+    if (differs) listStale.value = true
+  }, { flush: 'sync' })
 
   /**
    * The list as the server holds it. Offline, Firestore answers `getDocs` from
@@ -200,7 +206,7 @@ export function useAdminUsers(options?: { skipCompanyFilter?: boolean }) {
 
     const fetched = resource.fetch().then(() => {
       if (!ended && mine === latestReload) return
-      if (!verified.value || !matches(verified.value, SHOWN)) unverified.value = true
+      if (!verified.value || !matches(verified.value, SHOWN)) listStale.value = true
     })
     const server = await Promise.race([
       Promise.all([fetched, isFirestore ? readFromServer() : null]).then(([, read]) => ({ read }), () => null),
@@ -213,7 +219,7 @@ export function useAdminUsers(options?: { skipCompanyFilter?: boolean }) {
     if (mine !== latestReload) return false
     const loaded = server !== null && resource.items.value.length > 0 && (!server.read || matches(server.read, SHOWN))
     verified.value = loaded ? server.read : null
-    unverified.value = !loaded
+    listStale.value = !loaded
     return loaded
   }
 
@@ -287,7 +293,7 @@ export function useAdminUsers(options?: { skipCompanyFilter?: boolean }) {
     setUserActive,
     revokeSessions,
     reloadUsers,
-    listStale,
+    listStale: readonly(listStale),
     accountRequest: readonly(accountRequest),
   }
 }

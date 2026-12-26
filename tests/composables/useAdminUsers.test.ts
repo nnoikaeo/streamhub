@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs'
 import { effectScope, ref } from 'vue'
 import { sessionErrorNotice, sessionNotice, useAdminUsers, RELOAD_BUDGET_MS, type SessionReport } from '../../app/composables/useAdminUsers'
 
-interface Row { uid: string, isActive?: boolean, role?: string }
+interface Row { uid: string, isActive?: boolean, role?: string, firstName?: string }
 const items = ref<Row[]>([])
 /** What the server holds, read past Firestore's cache */
 let server: Row[] = []
@@ -387,21 +387,144 @@ describe('F133 — a list that lands late', () => {
     expect(u.listStale.value).toBe(false)
   })
 
-  it('T69 — after a verified reload, another caller loads old rows: marked', async () => {
+  /** Verified with these rows, and no warning */
+  const verifiedWith = async (rows: Row[]) => {
     const u = useAdminUsers()
-    server = [off]
-    loads([off])
-    await u.reloadUsers()
-    loads([on])
-    await u.fetchUsers()
-    expect(u.listStale.value).toBe(true)
-    loads([off, { uid: 'new', isActive: true }])
-    await u.fetchUsers()
-    expect(u.listStale.value).toBe(true)
-    // The verified rows again, or an edit of another column: nothing to warn about
-    loads([{ ...off, role: 'moderator' }])
-    await u.fetchUsers()
+    server = rows
+    loads(rows)
+    expect(await u.reloadUsers()).toBe(true)
     expect(u.listStale.value).toBe(false)
+    return u
+  }
+  /** Another caller on the page loads these rows: from the cache or not, nobody checked them */
+  const otherCaller = async (u: ReturnType<typeof useAdminUsers>, rows: Row[]) => { loads(rows); await u.fetchUsers() }
+  const more: Row = { uid: 'new', isActive: true }
+
+  it.each([
+    ['another status', [on]],
+    ['one account more', [off, more]],
+    ['nothing (403)', []],
+  ])('T69 — after a verified reload, another caller loads %s: marked', async (_n, rows: Row[]) => {
+    const u = await verifiedWith([off])
+    await otherCaller(u, rows)
+    expect(u.listStale.value).toBe(true)
+  })
+
+  it('T73 — off is verified, another caller brings on, then off again: still marked', async () => {
+    const u = await verifiedWith([off])
+    await otherCaller(u, [on])
+    expect(u.listStale.value).toBe(true)
+    await otherCaller(u, [{ ...off }])
+    expect(u.listStale.value).toBe(true)
+    // Nobody asked the server again: the one read is that of the verified reload
+    expect(fromServer).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    ['one more', [off, more]],
+    ['one replaced', [more]],
+    ['none', []],
+  ])('T74 — the accounts change (%s) and come back: still marked', async (_n, rows: Row[]) => {
+    const u = await verifiedWith([off])
+    await otherCaller(u, rows)
+    expect(u.listStale.value).toBe(true)
+    await otherCaller(u, [{ ...off }])
+    expect(u.listStale.value).toBe(true)
+    expect(fromServer).toHaveBeenCalledTimes(1)
+  })
+
+  it('T75 — after a mismatch, only a reload that matches the server clears the mark; no account request', async () => {
+    const u = await verifiedWith([off])
+    await otherCaller(u, [on])
+    await otherCaller(u, [off])
+    expect(u.listStale.value).toBe(true)
+    // Twice the server cannot be read: the right rows are on screen, and still not proven
+    for (let i = 0; i < 2; i++) {
+      loads([off]); unavailable()
+      expect(await u.reloadUsers()).toBe(false)
+      expect(u.listStale.value).toBe(true)
+    }
+    loads([off])
+    expect(await u.reloadUsers()).toBe(true)
+    expect(u.listStale.value).toBe(false)
+    expect($fetch).not.toHaveBeenCalled()
+    // One list and one server read per reload, one list per other caller
+    expect(reload).toHaveBeenCalledTimes(6)
+    expect(fromServer).toHaveBeenCalledTimes(4)
+    // And the table is watched again from here
+    await otherCaller(u, [on])
+    expect(u.listStale.value).toBe(true)
+  })
+
+  it('T76 — an edit of the role or name, with no mismatch before it: no mark', async () => {
+    const u = await verifiedWith([off])
+    await otherCaller(u, [{ ...off, role: 'moderator' }])
+    expect(u.listStale.value).toBe(false)
+    await otherCaller(u, [{ ...off, role: 'moderator', firstName: 'ก' }])
+    expect(u.listStale.value).toBe(false)
+  })
+
+  it('T77 — after a mismatch, no later list clears the mark, whatever it holds', async () => {
+    const u = await verifiedWith([off])
+    await otherCaller(u, [on])
+    for (const rows of [[off], [{ ...off, role: 'moderator' }], [off, more], [], [{ ...off }], [on], [off]]) {
+      await otherCaller(u, rows)
+      expect(u.listStale.value).toBe(true)
+    }
+    loads([off])
+    expect(await u.reloadUsers()).toBe(true)
+    expect(u.listStale.value).toBe(false)
+  })
+
+  it('T77 — a mismatch that comes and goes within one tick, before anything reads the mark, is kept', async () => {
+    const u = await verifiedWith([off])
+    items.value = [on]
+    items.value = [off]
+    expect(u.listStale.value).toBe(true)
+  })
+
+  it('T77 — a late list differs, then the verified rows come back: still marked, also while the next reload runs', async () => {
+    const { u, a } = await aThenB([off])
+    await a.land([on])
+    await otherCaller(u, [off])
+    expect(u.listStale.value).toBe(true)
+    const list = holdList(), next = u.reloadUsers()
+    await tick()
+    expect(u.listStale.value).toBe(true)
+    await otherCaller(u, [off])
+    expect(u.listStale.value).toBe(true)
+    await list.land([off])
+    expect(await next).toBe(true)
+    expect(u.listStale.value).toBe(false)
+  })
+
+  it('T77 — an open recovery notice keeps its instruction and its warning through both changes', async () => {
+    const u = useAdminUsers()
+    server = [off]; loads([off])
+    $fetch.mockResolvedValue(report('failed', failed))
+    const answer = (await u.setUserActive('u', false))!
+    const text = () => sessionNotice(answer, 'A', false, u.listStale.value)!
+    expect(text().message).not.toMatch(/โหลดรายการล่าสุดไม่ได้/)
+    for (const rows of [[on], [off]]) {
+      await otherCaller(u, rows)
+      expect(text()).toMatchObject({ title: 'ยกเลิก session ไม่สำเร็จ', canRetry: true })
+      expect(text().message).toMatch(/ต้องยกเลิก session ให้สำเร็จก่อนเปิดบัญชีกลับ[\s\S]*โหลดรายการล่าสุดไม่ได้/)
+    }
+    expect($fetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('leaving the page ends the watch on the table', async () => {
+    const scope = effectScope()
+    const u = scope.run(() => useAdminUsers())!
+    server = [off]; loads([off])
+    await u.reloadUsers()
+    scope.stop()
+    const calls = reload.mock.calls.length
+    items.value = [on]
+    await tick()
+    expect(u.listStale.value).toBe(false)
+    expect(reload).toHaveBeenCalledTimes(calls)
+    expect(fromServer).toHaveBeenCalledTimes(1)
   })
 
   it('before any reload there is nothing to compare with, so no mark', async () => {
@@ -464,6 +587,8 @@ describe('F133 — a list that lands late', () => {
     await giveUp(); await first
     expect(await u.reloadUsers()).toBe(true)
     await list.land([on])
+    expect(u.listStale.value).toBe(true)
+    await otherCaller(u, [off])
     expect(u.listStale.value).toBe(true)
     expect(fromServer).not.toHaveBeenCalled()
   })
