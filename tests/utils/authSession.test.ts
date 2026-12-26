@@ -1187,7 +1187,11 @@ describe('F137: an answer from a session that may have changed ends nothing by i
   it('changing at every read: "try again", not a loop and not a sign-out', async () => {
     const tab = openTab()
     let n = 0
-    tab.readProfile.mockImplementation(async () => { tab.current = person('a', { refreshToken: `r${n++}` }); return missing })
+    tab.readProfile.mockImplementation(async () => {
+      // Far past the limit, stop: a rule that loops should fail here, not exhaust the test runner
+      if (n < 20) tab.current = person('a', { refreshToken: `r${n++}` })
+      return missing
+    })
     await tab.load(A)
     expect(tab.view()).toMatchObject({ phase: 'unavailable', user: null })
     expect(tab.signOut).not.toHaveBeenCalled()
