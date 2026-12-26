@@ -32,16 +32,8 @@ export interface ExplorerOptions {
   /** CRUD operations */
   createFolder: (data: Partial<Folder>) => Promise<Folder | undefined>
   updateFolder: (id: string, data: Partial<Folder>) => Promise<Folder | undefined>
-  deleteFolder: (id: string) => Promise<boolean | undefined>
   createDashboard: (data: Partial<Dashboard>) => Promise<Dashboard | undefined>
   updateDashboard: (id: string, data: Partial<Dashboard>) => Promise<Dashboard | undefined>
-  deleteDashboard: (id: string) => Promise<boolean | undefined>
-
-  /**
-   * Optional delete validation.
-   * Return true if allowed, or an error message string if not.
-   */
-  canDeleteFolder?: (folder: Folder) => true | string
 }
 
 export function useExplorer(options: ExplorerOptions) {
@@ -156,24 +148,9 @@ export function useExplorer(options: ExplorerOptions) {
 
   const showFolderModal = ref(false)
   const showDashboardModal = ref(false)
-  const showDeleteDialog = ref(false)
-
-  // Info dialog shown when a delete is blocked (e.g. non-empty folder)
-  const showBlockedDialog = ref(false)
-  const blockedMessage = ref('')
 
   const selectedFolder = ref<Folder | null>(null)
   const selectedDashboard = ref<Dashboard | null>(null)
-
-  type DeleteTarget = { type: 'folder'; item: Folder } | { type: 'dashboard'; item: Dashboard }
-  const deleteTarget = ref<DeleteTarget | null>(null)
-
-  const deleteDialogTitle = computed(() =>
-    deleteTarget.value?.type === 'folder' ? 'ลบโฟลเดอร์' : 'ลบแดชบอร์ด'
-  )
-  const deleteDialogMessage = computed(() =>
-    deleteTarget.value ? `คุณแน่ใจว่าต้องการลบ '${deleteTarget.value.item.name}' หรือไม่?` : ''
-  )
 
   // ─── CRUD handlers ────────────────────────────────────────────────────
 
@@ -195,24 +172,6 @@ export function useExplorer(options: ExplorerOptions) {
   const handleEditDashboard = (dashboard: Dashboard) => {
     selectedDashboard.value = dashboard
     showDashboardModal.value = true
-  }
-
-  const handleDeleteFolder = (folder: Folder) => {
-    if (options.canDeleteFolder) {
-      const result = options.canDeleteFolder(folder)
-      if (result !== true) {
-        blockedMessage.value = result
-        showBlockedDialog.value = true
-        return
-      }
-    }
-    deleteTarget.value = { type: 'folder', item: folder }
-    showDeleteDialog.value = true
-  }
-
-  const handleDeleteDashboard = (dashboard: Dashboard) => {
-    deleteTarget.value = { type: 'dashboard', item: dashboard }
-    showDeleteDialog.value = true
   }
 
   const handleSaveFolder = async (formData: Partial<Folder>) => {
@@ -245,33 +204,6 @@ export function useExplorer(options: ExplorerOptions) {
     }
   }
 
-  const confirmDelete = async () => {
-    if (!deleteTarget.value) return
-    try {
-      if (deleteTarget.value.type === 'folder') {
-        await options.deleteFolder(deleteTarget.value.item.id)
-      } else {
-        await options.deleteDashboard(deleteTarget.value.item.id)
-      }
-      showDeleteDialog.value = false
-      deleteTarget.value = null
-      // Invalidate discover page cache so deletions are reflected
-      useDashboardStore().clearCache()
-    } catch (error) {
-      console.error('❌ [Explorer] Error deleting item:', error)
-    }
-  }
-
-  const cancelDelete = () => {
-    showDeleteDialog.value = false
-    deleteTarget.value = null
-  }
-
-  const dismissBlocked = () => {
-    showBlockedDialog.value = false
-    blockedMessage.value = ''
-  }
-
   return {
     // Location
     currentFolderId,
@@ -294,27 +226,16 @@ export function useExplorer(options: ExplorerOptions) {
     // Modals
     showFolderModal,
     showDashboardModal,
-    showDeleteDialog,
-    showBlockedDialog,
-    blockedMessage,
-    dismissBlocked,
     selectedFolder,
     selectedDashboard,
-    deleteTarget,
-    deleteDialogTitle,
-    deleteDialogMessage,
 
     // CRUD
     handleNewFolder,
     handleNewDashboard,
     handleEditFolder,
     handleEditDashboard,
-    handleDeleteFolder,
-    handleDeleteDashboard,
     handleSaveFolder,
     handleSaveDashboard,
-    confirmDelete,
-    cancelDelete,
 
     // Helpers
     routePrefix: options.routePrefix,

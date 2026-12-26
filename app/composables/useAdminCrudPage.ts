@@ -29,8 +29,12 @@ interface CrudPageConfig<T, K extends string | number = string> {
   createFn: (data: Partial<T>) => Promise<T | undefined>
   /** Update function from admin resource composable */
   updateFn: (id: K, data: Partial<T>) => Promise<T | undefined>
-  /** Delete function from admin resource composable */
-  deleteFn: (id: K) => Promise<boolean | undefined>
+  /**
+   * Delete function from admin resource composable. Leave it out where hard
+   * delete is closed (users, dashboards, folders): the delete handlers then do
+   * nothing.
+   */
+  deleteFn?: (id: K) => Promise<boolean | undefined>
   /**
    * Optional pre-delete guard. Return `true` to allow deletion, or an error
    * message string to block it (shown as an error toast). Runs before deleteFn.
@@ -76,6 +80,7 @@ export function useAdminCrudPage<T extends object, K extends string | number = s
   }
 
   const handleDelete = (item: T) => {
+    if (!deleteFn) return
     itemToDelete.value = item
     showConfirmDialog.value = true
   }
@@ -130,10 +135,10 @@ export function useAdminCrudPage<T extends object, K extends string | number = s
   }
 
   const confirmDelete = async () => {
-    if (!itemToDelete.value) return
+    if (!deleteFn || !itemToDelete.value) return
     const display = getDisplayVal(itemToDelete.value)
 
-    // Pre-delete guard (e.g. block deleting a folder that still has content)
+    // Pre-delete guard (e.g. block deleting a company that still has users)
     if (canDelete) {
       const verdict = canDelete(itemToDelete.value)
       if (verdict !== true) {

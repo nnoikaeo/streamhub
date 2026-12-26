@@ -220,9 +220,9 @@ Features:
 | Role | View | Edit | Share | Delete | Manage<br/>Access |
 |------|------|------|-------|--------|-------------------|
 | USER | ✅ | ❌ | ❌ | ❌ | ❌ |
-| MODERATOR (owner) | ✅ | ✅ | ✅ Quick | ✅ | ❌ |
+| MODERATOR (owner) | ✅ | ✅ | ✅ Quick | ⏸ | ❌ |
 | MODERATOR (other) | ✅ | ❌ | ❌ | ❌ | ❌ |
-| ADMIN | ✅ | ✅ | ✅ Full | ✅ | ✅ |
+| ADMIN | ✅ | ✅ | ✅ Full | ⏸ | ✅ |
 
 **Action Details:**
 
@@ -230,7 +230,7 @@ Features:
 - **[Edit]:** Edit dashboard metadata and settings
 - **[Share]:** Opens Quick Share dialog (direct access only)
 - **[Manage Access]:** Admin-only, full 3-layer permission UI
-- **[Delete]:** Delete dashboard (with confirmation)
+- **[Delete]:** ⏸ Closed for every role since PR-A2 — archive instead
 - **[Request Edit]:** For MODERATOR viewing other's dashboard
 
 **Workflows:** See [dashboard-view-page.md](./dashboard-view-page.md) for detailed action flows

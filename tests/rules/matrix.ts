@@ -1,5 +1,7 @@
 /**
- * R0 — what firestore.rules allows TODAY, collection × operation × principal.
+ * What firestore.rules allows TODAY, collection × operation × principal: the R0
+ * baseline, with the PR-A2 change applied (delete of users, dashboards and
+ * folders is denied to everyone).
  *
  * This is a baseline, not an endorsement. Every cell that is wider than it
  * should be carries a known-risk code; every cell that P0-1 plans to change for
@@ -42,8 +44,8 @@ export const CLOSED_BY: Record<keyof typeof KNOWN_RISKS, string> = {
 }
 
 export const PLANNED_CHANGES = {
-  'CH-1': 'Client writes to dashboards and folders move to server routes (D1); R1 denies them for everyone',
-  'CH-2': 'users delete from the client: #540, or a temporary closure while it is open (amendment 2)',
+  'CH-1': 'Client creates and updates of dashboards and folders move to server routes (D1); R1 denies them for everyone',
+  // CH-2 (users delete from the client) is done: PR-A2 closed it. The code is not reused
   'CH-3': 'Reading an invitation by one\'s own email: no client uses it (the accept page calls the API)',
 } as const
 
@@ -109,12 +111,12 @@ export const MATRIX: CollectionSpec[] = [
       list: [...ROLE_ADMIN, ...ROLE_MOD],
       create: [],
       update: ['admin'],
-      delete: ['admin'],
+      // Closed by PR-A2, for every role (was: admin)
+      delete: [],
     },
     notes: {
       get: notesFor([DISABLED_PRIVILEGED, ['KR-2']], [['mod_in', 'mod_out', 'mod_disabled'], ['KR-5']]),
       list: notesFor([DISABLED_PRIVILEGED, ['KR-2']], [['mod_in', 'mod_out', 'mod_disabled'], ['KR-5']]),
-      delete: notesFor([['admin'], ['CH-2']]),
     },
   },
   {
@@ -129,15 +131,14 @@ export const MATRIX: CollectionSpec[] = [
       list: SIGNED_IN,
       create: [...ROLE_ADMIN, ...ROLE_MOD],
       update: ['admin', 'admin_disabled', 'mod_in', 'mod_disabled'],
-      // f_c1 was created by mod_in under f_mod
-      delete: ['admin', 'admin_disabled', 'mod_in'],
+      // Closed by PR-A2, for every role (was: admin, admin_disabled, and mod_in as the creator of f_c1)
+      delete: [],
     },
     notes: {
       get: notesFor([NO_ACTIVE_PROFILE, ['KR-1']]),
       list: notesFor([NO_ACTIVE_PROFILE, ['KR-1']]),
       create: notesFor([DISABLED_PRIVILEGED, ['KR-2']], [['mod_out'], ['KR-4']], [['admin', 'mod_in'], ['CH-1']]),
       update: notesFor([DISABLED_PRIVILEGED, ['KR-2']], [['admin', 'mod_in'], ['CH-1']]),
-      delete: notesFor([['admin_disabled'], ['KR-2']], [['admin', 'mod_in'], ['CH-1']]),
     },
   },
   {
@@ -161,14 +162,14 @@ export const MATRIX: CollectionSpec[] = [
       list: SIGNED_IN,
       create: [...ROLE_ADMIN, ...ROLE_MOD],
       update: ['admin', 'admin_disabled', 'mod_in', 'mod_disabled'],
-      delete: ['admin', 'admin_disabled', 'mod_in', 'mod_disabled'],
+      // Closed by PR-A2, for every role (was: admin, admin_disabled, mod_in, mod_disabled)
+      delete: [],
     },
     notes: {
       get: notesFor([NO_ACTIVE_PROFILE, ['KR-1', 'KR-3']], [['user', 'mod_out'], ['KR-3']]),
       list: notesFor([NO_ACTIVE_PROFILE, ['KR-1', 'KR-3']], [['user', 'mod_out'], ['KR-3']]),
       create: notesFor([DISABLED_PRIVILEGED, ['KR-2']], [['mod_out'], ['KR-4']], [['admin', 'mod_in'], ['CH-1']]),
       update: notesFor([DISABLED_PRIVILEGED, ['KR-2']], [['admin', 'mod_in'], ['CH-1']]),
-      delete: notesFor([DISABLED_PRIVILEGED, ['KR-2']], [['admin', 'mod_in'], ['CH-1']]),
     },
   },
   reference('companies', 'STTH'),

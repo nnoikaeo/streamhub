@@ -423,9 +423,10 @@ match /users/{userId} {
 
 ```firestore
 match /dashboards/{dashboardId} {
-  allow read: if hasPermission(request.auth.uid, "view");
-  allow write: if hasPermission(request.auth.uid, "edit");
-  allow delete: if isAdmin();
+  allow read: if isSignedIn();
+  allow create: if isAdminOrMod();
+  allow update: if isAdmin() || (isModerator() && isManagedFolder(resource.data.folderId));
+  allow delete: if false;   // closed for every role, same for users and folders
 }
 ```
 

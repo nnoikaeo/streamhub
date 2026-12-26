@@ -452,6 +452,8 @@ Basic reusable components (buttons, cards, forms, etc.).
 
 **Layout:** CSS grid, not a table. The templates live in CSS (`.contents-table--moderators` adds the moderator column), and **every row must declare the same number of cells** — that is why folder rows carry an empty `<span>` where the moderator column sits. The name column is `minmax(12rem, 1fr)`: a bare `1fr` next to 520px of fixed columns resolved to 0 on an iPad and every name vanished (BUG-037). Below 720px of panel width a container query hides the type column — the row icon already says folder, report or sheet.
 
+**No delete button:** hard delete is closed, so the panel shows [HardDeleteNotice.vue](../../app/components/admin/HardDeleteNotice.vue) under the toolbar instead (also used on `/admin/users`, `/admin/dashboards` and `/admin/folders`; texts in `app/utils/hardDelete.ts`).
+
 **Dashboard tags:** rendered as a second line under the name (`TagBadge` size sm), so no column is added and folder rows are untouched. `getDashboardTags()` resolves the ids stored on the dashboard and drops two kinds of bad data: ids whose tag was deleted (orphan refs, the kind `npm run audit:orphans` reports) and tags with `isActive: false`. Both still appear in the edit modal, so nothing is silently unassigned.
 
 **See:** [tag-management-page.md > In the Explorer list](wireframes/tag-management-page.md#in-the-explorer-list-adminexplorer-manageexplorer)

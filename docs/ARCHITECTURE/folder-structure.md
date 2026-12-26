@@ -134,7 +134,9 @@ streamhub/
 │   ├── 📁 utils/
 │   │   ├── errorMessages.ts         # Centralized error message strings
 │   │   ├── firebase.ts              # Firebase config + initialization
+│   │   ├── folderStatus.ts          # Folder isActive → active / inactive / invalid, for display and filtering
 │   │   ├── formValidators.ts        # Form validation helpers
+│   │   ├── hardDelete.ts            # Collections where hard delete is closed + the notices shown
 │   │   └── lookerUrl.ts             # Looker Studio URL validation + embed URL conversion
 │   │
 │   └── app.vue                      # Root component (mounts AppToast globally)

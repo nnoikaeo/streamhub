@@ -44,6 +44,8 @@ The **Permissions Store** (`stores/permissions.ts`) manages user access control 
 >
 > ⚠️ **`canCreateFolder` ไม่มีใครอ่านแล้วเช่นกัน (2026-08-19)** — ปุ่มสร้างโฟลเดอร์ที่ sidebar ถูกลบ (PR #395) เพราะกดไม่ถึงมาตลอด · การสร้างโฟลเดอร์จริงอยู่ที่ Explorer ซึ่งตัดสินด้วย `canCreateInCurrentFolder` ของตัวเอง (ดูจากตำแหน่งในทรีที่ moderator ได้รับมอบหมาย) ไม่ใช่ flag นี้
 
+> ⚠️ **`canDeleteDashboard` และ `canDeleteFolder` เป็น `false` ทุกบทบาท** ตั้งแต่ PR-A2 เพราะ[การลบปิดชั่วคราว](roles-and-permissions.md#hard-delete-is-closed) ตัวอย่างปุ่ม Delete ด้านล่างเป็นภาพประกอบการใช้ API ของ store เท่านั้น
+
 ### Defined Roles
 
 StreamHub has 4 predefined roles:
@@ -57,11 +59,11 @@ Full access to all features and settings
   canViewDashboards: true,
   canCreateDashboard: true,
   canEditDashboard: true,
-  canDeleteDashboard: true,
+  canDeleteDashboard: false,   // Hard delete is closed
   canShareDashboard: true,
   canCreateFolder: true,
   canEditFolder: true,
-  canDeleteFolder: true,
+  canDeleteFolder: false,      // Hard delete is closed
   canManageTags: true,         // ✅ Create/Edit/Delete tags
   canAssignTags: true,         // ✅ Assign/unassign tags to any dashboard
   canAccessAdmin: true,
@@ -80,11 +82,11 @@ See [Moderator Dual-View Model](roles-and-permissions.md#-moderator-dual-view-mo
   canViewDashboards: true,
   canCreateDashboard: true,    // In assigned folders only
   canEditDashboard: true,      // In assigned folders only
-  canDeleteDashboard: true,    // In assigned folders only
+  canDeleteDashboard: false,   // Hard delete is closed
   canShareDashboard: true,
   canCreateFolder: true,       // Subfolders in assigned folders
   canEditFolder: true,         // In assigned folders only
-  canDeleteFolder: false,      // ← Cannot delete root folders
+  canDeleteFolder: false,      // Hard delete is closed
   canManageTags: false,        // ❌ Cannot create/edit/delete tags
   canAssignTags: true,         // ✅ Assign/unassign tags in assigned folders
   canAccessAdmin: false,       // ← No admin access
@@ -657,7 +659,7 @@ describe('Permissions Store', () => {
     store.initializePermissions(adminUser)
 
     expect(store.can('canCreateDashboard')).toBe(true)
-    expect(store.can('canDeleteDashboard')).toBe(true)
+    expect(store.can('canDeleteDashboard')).toBe(false) // Hard delete is closed
     expect(store.can('canManageUsers')).toBe(true)
     expect(store.isAdmin).toBe(true)
   })

@@ -76,14 +76,14 @@ const quickActions = [
     to: '/admin/users',
     label: 'จัดการผู้ใช้',
     icon: '👥',
-    description: 'เพิ่ม แก้ไข ลบผู้ใช้',
+    description: 'แก้ไข เปิด/ปิดใช้งานผู้ใช้',
     color: 'blue',
   },
   {
     to: '/admin/dashboards',
     label: 'จัดการแดชบอร์ด',
     icon: '📈',
-    description: 'เพิ่ม แก้ไข ลบแดชบอร์ด',
+    description: 'เพิ่ม แก้ไข แดชบอร์ด',
     color: 'green',
   },
   {

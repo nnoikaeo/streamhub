@@ -1,6 +1,6 @@
 # Admin User Management Page
 
-> **Purpose:** Manage users across all companies (Edit, Delete, Toggle Active, Filter)
+> **Purpose:** Manage users across all companies (Edit, Toggle Active, Filter)
 > **Users:** Admin role only
 > **Current Implementation:** `app/pages/admin/users/index.vue`
 
@@ -8,7 +8,7 @@
 
 ## Key Principle
 
-**User Management = Search, Filter, Edit, Delete, Toggle Active**
+**User Management = Search, Filter, Edit, Toggle Active**
 
 - View all users with company/role/group/status filters
 - Download the filtered list as CSV (ชื่อ นามสกุล บริษัท กลุ่ม gmail สถานะ) — for comparing with One Data's PIC sheet (#518; columns reordered 2026-11)
@@ -28,14 +28,16 @@
 │  [สถานะ▼] [🔄 ล้างตัวกรอง]                                   │
 ├──────────────────────────────────────────────────────────────┤
 │  ชื่อ            บทบาท    บริษัท   กลุ่ม     สถานะ  จัดการ  │
-│  IT Streamwash   admin    STTH     -         ●      ✏️ 🗑️   │
-│  Survey Streams  user     OAYT     operations ●     ✏️ 🗑️   │
-│  Nattha Mod.     moderator STTH    finance    ●     ✏️ 🗑️   │
-│  Nopphol Noi.    moderator INFE    sales      ●     ✏️ 🗑️   │
+│  IT Streamwash   admin    STTH     -         ●      ✏️      │
+│  Survey Streams  user     OAYT     operations ●     ✏️      │
+│  Nattha Mod.     moderator STTH    finance    ●     ✏️      │
+│  Nopphol Noi.    moderator INFE    sales      ●     ✏️      │
 ├──────────────────────────────────────────────────────────────┤
 │  แสดง 1–7 จาก 7 รายการ          [← ก่อนหน้า] [1] [ถัดไป →] │
 └──────────────────────────────────────────────────────────────┘
 ```
+
+**ปิดการลบชั่วคราว (PR-A2):** ไม่มีปุ่มลบ และมีข้อความใต้หัวหน้าให้ปิดสถานะบัญชีแทน ([รายละเอียด](../../GUIDES/roles-and-permissions.md#hard-delete-is-closed))
 
 **Note:** ไม่มีปุ่ม "เพิ่มผู้ใช้ใหม่" — การสร้าง user ใหม่ใช้ `/admin/invitations`
 

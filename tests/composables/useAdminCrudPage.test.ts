@@ -67,6 +67,39 @@ describe('useAdminCrudPage — canDelete guard', () => {
   })
 })
 
+describe('useAdminCrudPage — delete closed or refused', () => {
+  it('without a deleteFn the delete handlers do nothing', async () => {
+    const onDeleted = vi.fn()
+    const { crud } = makeCrud({ deleteFn: undefined, onDeleted })
+
+    crud.handleDelete({ id: 'f1', name: 'Folder' })
+    expect(crud.showConfirmDialog.value).toBe(false)
+    expect(crud.itemToDelete.value).toBeNull()
+
+    crud.itemToDelete.value = { id: 'f1', name: 'Folder' }
+    await crud.confirmDelete()
+    expect(onDeleted).not.toHaveBeenCalled()
+    expect(showToast).not.toHaveBeenCalled()
+  })
+
+  // A tab left open across the release still runs the old page, whose cleanup
+  // hangs on onDeleted. The rules refuse its delete, so the cleanup must not run
+  it('a refused delete never starts the reference cleanup', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const onDeleted = vi.fn()
+    const deleteFn = vi.fn().mockRejectedValue(new Error('permission-denied'))
+    const { crud } = makeCrud({ deleteFn, onDeleted, resourceLabel: 'ผู้ใช้' })
+
+    crud.handleDelete({ id: 'u1', name: 'User' })
+    await crud.confirmDelete()
+
+    expect(deleteFn).toHaveBeenCalledWith('u1')
+    expect(onDeleted).not.toHaveBeenCalled()
+    expect(showToast).toHaveBeenCalledWith('เกิดข้อผิดพลาดในการลบผู้ใช้', 'error')
+    consoleError.mockRestore()
+  })
+})
+
 describe('useAdminCrudPage — handleSave error surfacing', () => {
   it('shows a ValidationError message verbatim and keeps the modal open', async () => {
     const createFn = vi.fn().mockRejectedValue(new ValidationError('รหัสบริษัทซ้ำ'))

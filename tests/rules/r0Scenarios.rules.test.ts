@@ -129,9 +129,9 @@ describe('moderator scope', () => {
     await assertSucceeds(db('mod_out').doc('folders/new_out').set({ name: 'x', parentId: 'f_mod', createdBy: 'mod_out' }))
   })
 
-  it('[KR-4] …and can then delete it, since it is the creator', async () => {
+  it('…but cannot delete it afterwards, although it is the creator (closed by PR-A2)', async () => {
     await assertSucceeds(db('mod_out').doc('folders/new_out').set({ name: 'x', parentId: 'f_mod', createdBy: 'mod_out' }))
-    await assertSucceeds(db('mod_out').doc('folders/new_out').delete())
+    await assertFails(db('mod_out').doc('folders/new_out').delete())
   })
 
   it('a moderator cannot create a root folder', async () => {

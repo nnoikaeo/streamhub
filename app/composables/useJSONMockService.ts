@@ -468,25 +468,6 @@ export class JSONMockService implements IDashboardService {
   }
 
   /**
-   * Delete dashboard
-   */
-  async deleteDashboard(dashboardId: string): Promise<void> {
-    try {
-      this.log('deleteDashboard:', dashboardId)
-
-      const response = await this.fetchWithAuth<{ success: boolean; deleted?: boolean }>(`${this.baseURL}/dashboards/${dashboardId}`, {
-        method: 'DELETE',
-      })
-
-      if (response.success && response.deleted) {
-        this.log('deleteDashboard: Deleted', dashboardId)
-      }
-    } catch (error) {
-      console.error('❌ [JSONMockService] deleteDashboard error:', error)
-    }
-  }
-
-  /**
    * Get current permissions for a dashboard
    */
   async getDashboardPermissions(dashboardId: string): Promise<{

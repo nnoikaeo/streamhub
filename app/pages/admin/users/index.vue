@@ -7,7 +7,7 @@ import { useAdminBreadcrumbs } from '~/composables/useAdminBreadcrumbs'
  *
  * Features:
  * - Display all users in DataTable
- * - Edit, Delete, Toggle Active operations
+ * - Edit and Toggle Active. Hard delete is closed (see app/utils/hardDelete.ts)
  * - Filter by role, company, group, active status
  * - Download the filtered list as CSV (ชื่อ นามสกุล บริษัท กลุ่ม gmail สถานะ) to compare with the One Data PIC sheet
  * - Search by email or name
@@ -25,20 +25,19 @@ import { useAdminBreadcrumbs } from '~/composables/useAdminBreadcrumbs'
  * 3. DataTable renders users with columns (email, name, role, company, groups, isActive)
  * 4. User actions:
  *    - Click "แก้ไข" → handleEditUser → showUserModal with selectedUser
- *    - Click "ลบ" → handleDeleteUser → showConfirmDialog with userToDelete
  *    - Click toggle → handleToggleActive → showToggleDialog with userToToggle
  * 5. FormModal with UserForm → userFormRef.submit() → validates → handleSaveUser
- * 6. ConfirmDialog → confirmDeleteUser / confirmToggleActive
+ * 6. ConfirmDialog → confirmToggleActive
  * 7. Filters: search, role, company, group, active status → filteredUsers computed property
  *
  * COMPONENTS USED:
  * - DataTable: Generic table component (auto-imported from ~/components/admin)
  * - FormModal: Modal wrapper for user form (auto-imported from ~/components/admin)
  * - UserForm: Form component for editing user data (explicitly imported - nested in ~/components/admin/forms/)
- * - ConfirmDialog: Confirmation dialog for delete/toggle actions (auto-imported from ~/components/admin)
+ * - ConfirmDialog: Confirmation dialog for the toggle and demote actions (auto-imported from ~/components/admin)
  *
  * COMPOSABLES USED:
- * - useAdminUsers: Fetch, update, delete users
+ * - useAdminUsers: Fetch and update users, switch their status
  * - useAdminCompanies: Fetch companies for filter dropdown
  * - useAdminFolders: Fetch folders for breadcrumb
  * - useAdminBreadcrumbs: Generate breadcrumb navigation
@@ -52,7 +51,6 @@ import { useAdminCompanies } from '~/composables/useAdminCompanies'
 import { useAdminRegions } from '~/composables/useAdminRegions'
 import { useAdminFolders } from '~/composables/useAdminFolders'
 import { useAdminGroups } from '~/composables/useAdminGroups'
-import { planUserDeleteCascade, applyUserDeleteCascade } from '~/utils/cascadeDelete'
 import { useAdminCrudPage } from '~/composables/useAdminCrudPage'
 import {
   diffFolderAssignments,
@@ -75,65 +73,30 @@ definePageMeta({
 console.log('📄 [admin/users/index.vue] Users management page initialized')
 
 // States
-const { users, loading, fetchUsers, updateUser, deleteUser, setUserActive } = useAdminUsers()
+const { users, loading, fetchUsers, updateUser, setUserActive } = useAdminUsers()
 const { companies, fetchCompanies } = useAdminCompanies()
 const { regions, fetchRegions } = useAdminRegions()
 const { folders, fetchFolders, updateFolder, buildFolderTree } = useAdminFolders()
 const { groups, fetchGroups, updateGroup } = useAdminGroups()
 const { dashboards, fetchDashboards } = useAdminDashboards()
 
-// CRUD page state (modal, dialog, handlers) — edit + delete + toggle only
+// CRUD page state (modal, dialog, handlers) — edit + toggle only
 // Note: handleSave from useAdminCrudPage is replaced by a custom handler below
 // because UserForm now emits a structured payload (user + folder assignments).
 const {
   showFormModal: showUserModal,
-  showConfirmDialog,
   showToggleDialog,
   selectedItem: selectedUser,
-  itemToDelete: userToDelete,
   itemToToggle: userToToggle,
   formRef: userFormRef,
   handleEdit: handleEditUser,
-  handleDelete: handleDeleteUser,
   handleToggleActive,
-  confirmDelete: confirmDeleteUser,
 } = useAdminCrudPage<User>({
   idKey: 'uid',
   displayKey: 'email',
   createFn: async () => undefined,
   updateFn: updateUser,
-  deleteFn: deleteUser,
   resourceLabel: 'ผู้ใช้',
-  // Deleting the account leaves the uid in group.members[] and in the folders
-  // they moderated otherwise — nothing else ever removes it. [BUG-005]
-  onDeleted: async (user) => {
-    const cascade = planUserDeleteCascade(user.uid, groups.value, folders.value)
-    const writes = await applyUserDeleteCascade(
-      user.uid,
-      cascade,
-      groups.value,
-      folders.value,
-      updateGroup,
-      updateFolder
-    )
-    if (cascade.groupIds.length > 0) await fetchGroups()
-    if (cascade.folderIds.length > 0) await fetchFolders()
-    if (writes > 0) console.log(`🧹 [handleDeleteUser] cleaned ${writes} reference(s) to ${user.uid}`)
-  },
-})
-
-/** What still names the user queued for deletion — drives the dialog warning. */
-const referencesLosingUser = computed(() => {
-  if (!userToDelete.value) return { groupIds: [], folderIds: [] }
-  return planUserDeleteCascade(userToDelete.value.uid, groups.value, folders.value)
-})
-
-const deleteUserWarning = computed(() => {
-  const { groupIds, folderIds } = referencesLosingUser.value
-  const parts: string[] = []
-  if (groupIds.length) parts.push(`${groupIds.length} กลุ่ม`)
-  if (folderIds.length) parts.push(`${folderIds.length} โฟลเดอร์ที่ดูแล`)
-  return parts.join(' และ ')
 })
 
 const { showToast } = useAppToast()
@@ -141,10 +104,6 @@ const { showToast } = useAppToast()
 // Debug: Log state changes
 watch(() => showUserModal.value, (newVal) => {
   console.log(`🪟 [UserModal] ${newVal ? 'OPENED' : 'CLOSED'}`, selectedUser.value)
-})
-
-watch(() => showConfirmDialog.value, (newVal) => {
-  console.log(`⚠️ [ConfirmDialog] ${newVal ? 'OPENED' : 'CLOSED'}`, userToDelete.value)
 })
 
 watch(() => loading.value, (newVal) => {
@@ -415,12 +374,6 @@ const actions = [
     onClick: handleEditUser,
     variant: 'primary' as const,
   },
-  {
-    label: 'ลบ',
-    icon: '🗑️',
-    onClick: handleDeleteUser,
-    variant: 'danger' as const,
-  },
 ]
 
 onMounted(async () => {
@@ -482,6 +435,10 @@ const groupBadgeClass = (id: string) => GROUP_COLOURS.has(id) ? `group-badge--${
             📥 {{ downloadingAccess ? 'กำลังเตรียมไฟล์…' : 'ดาวน์โหลดสิทธิ์ทุกแดชบอร์ด' }}
           </button>
         </div>
+      </template>
+
+      <template #summary>
+        <HardDeleteNotice resource="users" />
       </template>
 
       <template #filters>
@@ -564,18 +521,6 @@ const groupBadgeClass = (id: string) => GROUP_COLOURS.has(id) ? `group-badge--${
       >
         <UserForm ref="userFormRef" :user="selectedUser" @submit="handleSaveUser" />
       </FormModal>
-
-      <!-- Delete Confirmation Dialog -->
-      <ConfirmDialog
-        :is-open="showConfirmDialog"
-        title="ลบผู้ใช้"
-        :message="deleteUserWarning
-          ? `${nameWithEmail(userToDelete)} ถูกอ้างอิงอยู่ใน ${deleteUserWarning} — ลบแล้วจะถอดออกจากที่เหล่านั้นด้วย ยืนยันหรือไม่?`
-          : `คุณแน่ใจว่าต้องการลบผู้ใช้ ${nameWithEmail(userToDelete)} หรือไม่?`"
-        :loading="loading"
-        @confirm="confirmDeleteUser"
-        @cancel="showConfirmDialog = false"
-      />
 
       <!-- Toggle Active Confirmation Dialog -->
       <ConfirmDialog

@@ -235,8 +235,6 @@ const handleSaveModerators = async (folderId: string, moderatorUids: string[]) =
           @new-dashboard="explorer.handleNewDashboard"
           @edit-folder="explorer.handleEditFolder"
           @edit-dashboard="explorer.handleEditDashboard"
-          @delete-folder="explorer.handleDeleteFolder"
-          @delete-dashboard="explorer.handleDeleteDashboard"
           @navigate-folder="explorer.navigateToFolder"
           @open-dashboard="explorer.handleOpenDashboard"
           @manage-moderators="handleManageModerators"
@@ -282,30 +280,6 @@ const handleSaveModerators = async (folderId: string, moderatorUids: string[]) =
           @submit="explorer.handleSaveDashboard"
         />
       </FormModal>
-
-      <!-- Delete Confirmation Dialog -->
-      <ConfirmDialog
-        :is-open="explorer.showDeleteDialog.value"
-        :title="explorer.deleteDialogTitle.value"
-        :message="explorer.deleteDialogMessage.value"
-        :loading="loading"
-        confirm-text="ลบ"
-        :is-danger="true"
-        @confirm="explorer.confirmDelete"
-        @cancel="explorer.cancelDelete"
-      />
-
-      <!-- Blocked Delete Info Dialog (e.g. non-empty folder) -->
-      <ConfirmDialog
-        :is-open="explorer.showBlockedDialog.value"
-        title="ไม่สามารถลบได้"
-        :message="explorer.blockedMessage.value"
-        confirm-text="ตกลง"
-        :is-danger="true"
-        :hide-cancel="true"
-        @confirm="explorer.dismissBlocked"
-        @cancel="explorer.dismissBlocked"
-      />
 
       <!-- Moderator Assignment Modal (admin only) -->
       <ModeratorAssignmentModal

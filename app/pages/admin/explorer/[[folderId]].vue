@@ -3,7 +3,7 @@
  * Admin Explorer Page
  *
  * Uses shared ExplorerPage component + useExplorer composable.
- * Admin sees all folders and dashboards with full CRUD access.
+ * Admin sees all folders and dashboards and can create and edit them. Hard delete is closed.
  *
  * Route: /admin/explorer           → root
  * Route: /admin/explorer/:folderId → contents of a specific folder
@@ -34,7 +34,6 @@ const {
   fetchFolders,
   createFolder,
   updateFolder,
-  deleteFolder,
   buildFolderTree,
 } = useAdminFolders()
 
@@ -44,7 +43,6 @@ const {
   fetchDashboards,
   createDashboard,
   updateDashboard,
-  deleteDashboard,
 } = useAdminDashboards()
 
 // ─── Shared explorer logic ──────────────────────────────────────────────
@@ -56,18 +54,8 @@ const explorer = useExplorer({
   searchableDashboards: dashboards,
   createFolder,
   updateFolder,
-  deleteFolder,
   createDashboard,
   updateDashboard,
-  deleteDashboard,
-  canDeleteFolder: (folder) => {
-    const hasSubfolders = folders.value.some(f => (f.parentId ?? null) === folder.id)
-    const hasDashboards = dashboards.value.some(d => d.folderId === folder.id)
-    if (hasSubfolders || hasDashboards) {
-      return 'ไม่สามารถลบโฟลเดอร์ที่มีเนื้อหาได้ กรุณาลบแดชบอร์ดและโฟลเดอร์ย่อยทั้งหมดก่อน'
-    }
-    return true
-  },
 })
 
 // ─── Admin-specific computed ────────────────────────────────────────────
