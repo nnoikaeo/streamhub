@@ -56,7 +56,8 @@ export default defineEventHandler(async (event) => {
     user = accessResult.user
   }
 
-  if (!user || !user.isActive) {
+  // The boolean only: a stored 'yes' or 1 is bad data, not an active account
+  if (!user || user.isActive !== true) {
     return sendForbidden(event, 'User not found or inactive')
   }
   if (user.role !== 'admin' && user.role !== 'moderator') {
