@@ -2,20 +2,12 @@ import type { H3Event } from 'h3'
 import { getQuery, setResponseHeader } from 'h3'
 import { queryAuditLogs } from '../../utils/auditLog'
 import type { AuditAction } from '#shared/types/audit'
-import { sendForbidden, sendUnauthorized } from '../../utils/apiResponse'
-import { resolveUserRole } from '../../utils/resolveUserRole'
+import { requireActiveAdmin } from '../../utils/invitationAuth'
 
 export default defineEventHandler(async (event: H3Event) => {
-  const auth = event.context.auth
-  if (!auth?.uid) {
-    return sendUnauthorized(event, 'Authentication required')
-  }
-
-  // Admin only — dual-mode (Firestore in prod, JSON in dev/mock)
-  const role = await resolveUserRole(auth.uid)
-  if (role !== 'admin') {
-    return sendForbidden(event, 'Admin access required')
-  }
+  // Before anything is read — 401 without a verified identity, 403 for anyone
+  // but an active admin
+  await requireActiveAdmin(event)
 
   const query = getQuery(event)
 

@@ -25,6 +25,25 @@
         </div>
       </div>
 
+      <!-- Archived State — the user has access, but only an admin opens an
+           archived report. The server refuses the embed either way. -->
+      <div v-else-if="archivedNotice" class="error-state">
+        <div class="theme-alert theme-alert--error" role="alert">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="10" />
+            <line x1="12" y1="8" x2="12" y2="12" />
+            <line x1="12" y1="16" x2="12.01" y2="16" />
+          </svg>
+          <div>
+            <h2>แดชบอร์ดนี้ถูกเก็บถาวร</h2>
+            <p>หากต้องการใช้งานอีกครั้ง กรุณาติดต่อผู้ดูแลระบบ</p>
+          </div>
+          <button type="button" class="back-button" @click="handleGoBack">
+            ← ย้อนกลับ
+          </button>
+        </div>
+      </div>
+
       <!-- Error State -->
       <div v-else-if="error" class="error-state">
         <div class="theme-alert theme-alert--error" role="alert">
@@ -376,6 +395,7 @@ const currentFolder = ref<Folder | null>(null)
 const isLoading = ref(false)
 const error = ref<string | null>(null)
 const accessDenied = ref(false)
+const archivedNotice = ref(false)
 const menuOpen = ref(false)
 const relatedDashboards = ref<Dashboard[]>([])
 const owner = ref<User | null>(null)
@@ -558,6 +578,13 @@ const loadDashboard = async () => {
           body: { dashboardId: dashboardId.value, action: 'denied', dashboardName: data.name },
         }).catch(() => {})
       }).catch(() => {})
+      return
+    }
+
+    // Only after the access check: someone without access must not learn that
+    // the dashboard is archived. Nothing else is loaded and no embed is asked for.
+    if (isArchiveBlocked(data, { role: currentUserRole.value })) {
+      archivedNotice.value = true
       return
     }
 

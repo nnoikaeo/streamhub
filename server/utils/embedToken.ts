@@ -11,9 +11,13 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:
  * can read it, retries stop failing, and the TTL lives in the token rather than
  * in a delete timer.
  *
- * Payloads are encrypted, not merely signed: the Looker URL must stay opaque
- * to the client, which a signed-but-readable token would not keep. AES-256-GCM
- * authenticates as well as encrypts, so a tampered value fails to open.
+ * The payload names the dashboard, not its URL (PR-1a). Redeeming reads the
+ * dashboard again, so a token never outlives a revoke, an archive or a changed
+ * URL. Tokens from before that carried the URL and no `dashboardId`; they no
+ * longer verify, and the page only has to be reloaded.
+ *
+ * Payloads are encrypted, not merely signed: AES-256-GCM authenticates as well
+ * as encrypts, so a tampered value fails to open.
  */
 
 /** How long a minted token stays valid. */
@@ -33,8 +37,8 @@ const IV_BYTES = 12
 const TAG_BYTES = 16
 
 export interface EmbedTokenPayload {
-  /** The Looker URL the proxy redirects to. */
-  embedUrl: string
+  /** The dashboard to open. Its URL is read when the token is redeemed. */
+  dashboardId: string
   /** The uid the token was minted for. Redeeming checks it against the cookie. */
   uid: string
   /** Expiry, seconds since epoch. */
@@ -110,24 +114,25 @@ function isLive(exp: unknown): boolean {
 }
 
 /**
- * Mint a token for `embedUrl` on behalf of `uid`.
+ * Mint a token for `dashboardId` on behalf of `uid`.
  * Throws when no secret is configured — a token nobody can open is worse than
  * a clear failure at request time.
  */
-export function createEmbedToken(embedUrl: string, uid: string, secret: string): string {
+export function createEmbedToken(dashboardId: string, uid: string, secret: string): string {
   if (!secret) {
     throw new Error('EMBED_TOKEN_SECRET is not configured')
   }
 
   return seal(
-    { embedUrl, uid, exp: Math.floor(Date.now() / 1000) + TOKEN_TTL_SECONDS },
+    { dashboardId, uid, exp: Math.floor(Date.now() / 1000) + TOKEN_TTL_SECONDS },
     secret
   )
 }
 
 /**
  * Open a token and return its payload, or `null` when the token is malformed,
- * was sealed with a different secret, was tampered with, or has expired.
+ * was sealed with a different secret, was tampered with, names no dashboard
+ * (the format before PR-1a), or has expired.
  */
 export function verifyEmbedToken(token: string, secret: string): EmbedTokenPayload | null {
   if (!secret || !token) return null
@@ -135,7 +140,7 @@ export function verifyEmbedToken(token: string, secret: string): EmbedTokenPaylo
   const payload = open<EmbedTokenPayload>(token, secret)
   if (!payload) return null
 
-  if (typeof payload.embedUrl !== 'string' || !payload.embedUrl) return null
+  if (typeof payload.dashboardId !== 'string' || !payload.dashboardId) return null
   if (typeof payload.uid !== 'string' || !payload.uid) return null
   if (!isLive(payload.exp)) return null
 
@@ -160,12 +165,19 @@ export function createEmbedSession(uid: string, secret: string): string {
   return seal({ uid, exp: Math.floor(Date.now() / 1000) + SESSION_TTL_SECONDS }, secret)
 }
 
-/** Open a session cookie, or `null` when it is absent, foreign, or expired. */
+/**
+ * Open a session cookie, or `null` when it is absent, foreign, or expired.
+ *
+ * Tokens are sealed with the same secret and also carry `uid` and `exp`, so the
+ * two are told apart by content: a value naming a dashboard (or, in the old
+ * format, a URL) is a token, not a session.
+ */
 export function verifyEmbedSession(value: string | undefined, secret: string): EmbedSessionPayload | null {
   if (!secret || !value) return null
 
   const payload = open<EmbedSessionPayload>(value, secret)
   if (!payload) return null
+  if ('dashboardId' in payload || 'embedUrl' in payload) return null
 
   if (typeof payload.uid !== 'string' || !payload.uid) return null
   if (!isLive(payload.exp)) return null

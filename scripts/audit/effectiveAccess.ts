@@ -25,8 +25,9 @@
  * apart too. Every user lands in exactly one bucket per dashboard.
  *
  * The admin management listing (`filterAccessibleDashboards`) is never used
- * to count. Archived dashboards are reported, not dropped: the route does not
- * read `isArchived` yet (C3, PR-1a).
+ * to count. Archived dashboards are reported, not dropped: the view decision
+ * does not read `isArchived`. The route does, after it (`canOpenEmbed`, PR-1a),
+ * and opens an archived dashboard for admins only.
  *
  * StreamHub policy only: who can reach a Looker report or a Google Sheet by
  * its own URL is set on Google's side and is not measured here.

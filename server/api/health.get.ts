@@ -1,13 +1,11 @@
 import type { H3Event } from 'h3'
-import { sendUnauthorized, sendForbidden } from '../utils/apiResponse'
 import { getAdminDb, isFirestoreMode } from '../utils/firestoreAdmin'
 import { isFirebaseAdminAvailable } from '../utils/firebaseAdmin'
-import { findById } from '../utils/jsonDatabase'
-import type { User } from '~/types/dashboard'
+import { requireActiveAdmin } from '../utils/invitationAuth'
 
 type CheckStatus = 'ok' | 'error'
 
-/** Exported so tests can narrow the handler's union return without redeclaring it. */
+/** Exported so tests can name the payload without redeclaring it. */
 export interface HealthResponse {
   status: 'ok' | 'degraded'
   environment: {
@@ -28,37 +26,12 @@ export interface HealthResponse {
 }
 
 export default defineEventHandler(async (event: H3Event) => {
-  // Auth check
-  const auth = event.context.auth
-  if (!auth?.uid) {
-    return sendUnauthorized(event, 'Authentication required')
-  }
+  // 401 without a verified identity, 403 for anyone but an active admin — and
+  // 403 too when Firestore cannot be read, since nobody can be shown to be one.
+  // Whether the function is up at all is GET /api/livez, which needs no sign-in.
+  await requireActiveAdmin(event)
 
-  // Admin role check — supports both Firestore and JSON modes
   const useFirestore = isFirestoreMode()
-  let userRole: string | null = null
-
-  if (useFirestore) {
-    try {
-      const db = getAdminDb()
-      if (db) {
-        const userDoc = await db.collection('users').doc(auth.uid).get()
-        if (userDoc.exists) {
-          const role = (userDoc.data() as Partial<User> | undefined)?.role
-          userRole = typeof role === 'string' ? role : null
-        }
-      }
-    } catch {
-      // Firestore unavailable — fall through with null role → 403
-    }
-  } else {
-    const user = await findById<User>('users.json', auth.uid)
-    userRole = user?.role ?? null
-  }
-
-  if (userRole !== 'admin') {
-    return sendForbidden(event, 'Admin access required')
-  }
 
   // --- Health checks — each independently try/catch ---
   const checks: HealthResponse['checks'] = {

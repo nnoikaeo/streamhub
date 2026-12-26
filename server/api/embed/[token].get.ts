@@ -5,6 +5,7 @@ import {
   resolveEmbedSecret,
   SESSION_COOKIE_NAME,
 } from '../../utils/embedToken'
+import { resolveEmbedAccess } from '../../utils/embedAccess'
 
 export default defineEventHandler(async (event) => {
   const token = getRouterParam(event, 'token')
@@ -29,5 +30,13 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 403, message: 'Invalid or expired token' })
   }
 
-  return sendRedirect(event, payload.embedUrl, 302)
+  // Ask everything again: the account, the grants, the archive and the URL may
+  // have changed since the token was minted. A failed read throws, so nothing
+  // but a full pass reaches the redirect.
+  const access = await resolveEmbedAccess(payload.uid, payload.dashboardId)
+  if (!access.allowed) {
+    throw createError({ statusCode: access.statusCode, message: access.message })
+  }
+
+  return sendRedirect(event, access.embedUrl, 302)
 })

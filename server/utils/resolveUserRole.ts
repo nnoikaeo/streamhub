@@ -26,13 +26,3 @@ export async function resolveUser(uid: string): Promise<User | null> {
 
   return await findById<User>('users.json', uid)
 }
-
-/**
- * Resolve a user's role by uid across both data sources.
- * Returns null when the user is unknown — callers should treat null as
- * "not authorized".
- */
-export async function resolveUserRole(uid: string): Promise<string | null> {
-  const user = await resolveUser(uid)
-  return user?.role ?? null
-}

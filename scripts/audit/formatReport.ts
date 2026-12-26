@@ -30,7 +30,7 @@ export function formatReport(r: AccessReport, meta: ReportMeta): string {
   line('Decisions = the server\'s view decision (checkDashboardAccess) on the data as stored. Strict viewers = those allowed whose isActive === true.')
   line('POST /api/embed/request refuses only on !isActive, so an account whose status is a malformed truthy value also gets in today.')
   line('Those are NOT in the strict counts; they are shown apart as "malformed-status access".')
-  line('That route does not read isArchived yet (C3, PR-1a): archived dashboards are listed apart, not dropped.')
+  line('That route opens an archived dashboard for admins only (PR-1a). The view decision does not read isArchived, so archived dashboards are listed apart, not dropped.')
   line()
   line('## Inventory')
   line(`Dashboards ${inv.dashboards.total} (active ${inv.dashboards.active}, archived ${inv.dashboards.archived}) · by type: ${kv(inv.dashboards.byType)}`)

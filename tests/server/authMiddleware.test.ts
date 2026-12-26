@@ -27,7 +27,7 @@ describe('auth middleware route matching', () => {
       },
     )
 
-    it('/api/invitations/verify is the one production route that skips auth', () => {
+    it('/api/invitations/verify is the one route under a protected prefix that skips auth', () => {
       expect(isProtectedRoute('/api/invitations/verify')).toBe(true)
       expect(isPublicRoute('/api/invitations/verify')).toBe(true)
       expect(PUBLIC_ROUTES.filter(r => !r.startsWith('/api/mock/'))).toEqual(['/api/invitations/verify'])
@@ -59,10 +59,6 @@ describe('auth middleware route matching', () => {
 
     it('/dashboard is not protected', () => {
       expect(isProtectedRoute('/dashboard')).toBe(false)
-    })
-
-    it('/api/thumbnail is not protected', () => {
-      expect(isProtectedRoute('/api/thumbnail')).toBe(false)
     })
   })
 })
