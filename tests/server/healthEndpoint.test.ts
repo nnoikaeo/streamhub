@@ -3,7 +3,6 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { isFirestoreMode, getAdminDb } from '../../server/utils/firestoreAdmin'
 import { isFirebaseAdminAvailable } from '../../server/utils/firebaseAdmin'
 import { findById } from '../../server/utils/jsonDatabase'
-import { sendUnauthorized, sendForbidden } from '../../server/utils/apiResponse'
 import { getAuth } from 'firebase-admin/auth'
 import { getApps } from 'firebase-admin/app'
 import type { H3Event } from 'h3'
@@ -39,11 +38,6 @@ vi.mock('../../server/utils/jsonDatabase', () => ({
   findById: vi.fn(),
 }))
 
-vi.mock('../../server/utils/apiResponse', () => ({
-  sendUnauthorized: vi.fn((_event: unknown, msg: string) => ({ error: 'Unauthorized', message: msg })),
-  sendForbidden: vi.fn((_event: unknown, msg: string) => ({ error: 'Forbidden', message: msg })),
-}))
-
 // firebase-admin/auth and firebase-admin/app are dynamic imports inside the handler
 vi.mock('firebase-admin/auth', () => ({
   getAuth: vi.fn(),
@@ -68,22 +62,20 @@ function makeEvent(uid?: string): H3Event {
   } as unknown as H3Event
 }
 
-/**
- * The handler returns either an auth-failure envelope or the health payload.
- * Tests that read a health field have already arranged a permitted call, so
- * anything else is a broken test setup and should say so instead of reading
- * `undefined` off the error envelope and quietly passing.
- */
+/** Refusals are thrown (requireActiveAdmin); what the handler returns is the payload. */
 function expectHealth(result: Awaited<ReturnType<typeof healthHandler>>): HealthResponse {
-  if (!('checks' in result)) {
-    throw new Error(`expected a health payload, got ${JSON.stringify(result)}`)
-  }
   return result
 }
 
-/** A stored user row as the JSON store holds it — the role guard reads `role`. */
-function storedUser(role: string, uid = 'uid-1') {
-  return { uid, role }
+/** The call was refused with this status, before any health check ran. */
+async function expectRefused(uid: string | undefined, statusCode: number) {
+  await expect(healthHandler(makeEvent(uid))).rejects.toMatchObject({ statusCode })
+  expect(isFirebaseAdminAvailable).not.toHaveBeenCalled()
+}
+
+/** A stored user row as the JSON store holds it — the guard reads `role` and `isActive`. */
+function storedUser(role: string, uid = 'uid-1', isActive: unknown = true) {
+  return { uid, role, isActive }
 }
 
 function makeDb(pingResult: 'ok' | 'error' = 'ok'): Firestore {
@@ -95,7 +87,7 @@ function makeDb(pingResult: 'ok' | 'error' = 'ok'): Firestore {
           : vi.fn().mockRejectedValue(new Error('Firestore unreachable')),
       }),
       doc: vi.fn().mockReturnValue({
-        get: vi.fn().mockResolvedValue({ exists: true, data: () => ({ role: 'admin' }) }),
+        get: vi.fn().mockResolvedValue({ exists: true, data: () => ({ role: 'admin', isActive: true }) }),
       }),
     }),
   } as unknown as Firestore
@@ -126,14 +118,11 @@ describe('GET /api/health', () => {
 
   describe('authentication', () => {
     it('returns 401 when no auth context is present', async () => {
-      const result = await healthHandler(makeEvent())
-
-      expect(sendUnauthorized).toHaveBeenCalledOnce()
-      expect(result).toMatchObject({ error: 'Unauthorized' })
+      await expectRefused(undefined, 401)
     })
 
     it('does not run any health check when unauthenticated', async () => {
-      await healthHandler(makeEvent())
+      await expectRefused(undefined, 401)
 
       expect(getAdminDb).not.toHaveBeenCalled()
     })
@@ -147,19 +136,23 @@ describe('GET /api/health', () => {
     it('returns 403 when user is not found in JSON store', async () => {
       vi.mocked(findById).mockResolvedValue(null)
 
-      const result = await healthHandler(makeEvent('uid-1'))
-
-      expect(sendForbidden).toHaveBeenCalledOnce()
-      expect(result).toMatchObject({ error: 'Forbidden' })
+      await expectRefused('uid-1', 403)
     })
 
     it('returns 403 when user role is not admin', async () => {
       vi.mocked(findById).mockResolvedValue(storedUser('user', 'uid-1'))
 
-      await healthHandler(makeEvent('uid-1'))
-
-      expect(sendForbidden).toHaveBeenCalledOnce()
+      await expectRefused('uid-1', 403)
     })
+
+    it.each([['disabled', false], ['with a null status', null], ['with a malformed status', 'yes']])(
+      'returns 403 for an admin %s',
+      async (_label, isActive) => {
+        vi.mocked(findById).mockResolvedValue(storedUser('admin', 'uid-1', isActive))
+
+        await expectRefused('uid-1', 403)
+      },
+    )
 
     it('proceeds past role guard when user is admin', async () => {
       vi.mocked(findById).mockResolvedValue(storedUser('admin', 'uid-1'))
@@ -190,34 +183,40 @@ describe('GET /api/health', () => {
       } as unknown as Firestore
       vi.mocked(getAdminDb).mockReturnValue(db)
 
-      await healthHandler(makeEvent('uid-1'))
-
-      expect(sendForbidden).toHaveBeenCalledOnce()
+      await expectRefused('uid-1', 403)
     })
 
     it('returns 403 when Firestore user role is not admin', async () => {
       const db = {
         collection: vi.fn().mockReturnValue({
           doc: vi.fn().mockReturnValue({
-            get: vi.fn().mockResolvedValue({ exists: true, data: () => ({ role: 'viewer' }) }),
+            get: vi.fn().mockResolvedValue({ exists: true, data: () => ({ role: 'viewer', isActive: true }) }),
           }),
           limit: vi.fn().mockReturnValue({ get: vi.fn().mockResolvedValue({}) }),
         }),
       } as unknown as Firestore
       vi.mocked(getAdminDb).mockReturnValue(db)
 
-      await healthHandler(makeEvent('uid-1'))
-
-      expect(sendForbidden).toHaveBeenCalledOnce()
+      await expectRefused('uid-1', 403)
     })
 
-    it('returns 403 (not throws) when Firestore is unavailable during role check', async () => {
+    it('returns 403 for a disabled admin', async () => {
+      const db = {
+        collection: vi.fn().mockReturnValue({
+          doc: vi.fn().mockReturnValue({
+            get: vi.fn().mockResolvedValue({ exists: true, data: () => ({ role: 'admin', isActive: false }) }),
+          }),
+        }),
+      } as unknown as Firestore
+      vi.mocked(getAdminDb).mockReturnValue(db)
+
+      await expectRefused('uid-1', 403)
+    })
+
+    it('returns 403 (not 500) when Firestore is unavailable during role check', async () => {
       vi.mocked(getAdminDb).mockReturnValue(null)
 
-      const result = await healthHandler(makeEvent('uid-1'))
-
-      expect(sendForbidden).toHaveBeenCalledOnce()
-      expect(result).toMatchObject({ error: 'Forbidden' })
+      await expectRefused('uid-1', 403)
     })
   })
 
@@ -409,7 +408,7 @@ describe('GET /api/health', () => {
       const db = {
         collection: vi.fn().mockReturnValue({
           doc: vi.fn().mockReturnValue({
-            get: vi.fn().mockResolvedValue({ exists: true, data: () => ({ role: 'admin' }) }),
+            get: vi.fn().mockResolvedValue({ exists: true, data: () => ({ role: 'admin', isActive: true }) }),
           }),
           limit: vi.fn().mockReturnValue({ get: vi.fn().mockResolvedValue({}) }),
         }),
@@ -479,7 +478,7 @@ describe('GET /api/health', () => {
       const db = {
         collection: vi.fn().mockReturnValue({
           doc: vi.fn().mockReturnValue({
-            get: vi.fn().mockResolvedValue({ exists: true, data: () => ({ role: 'admin' }) }),
+            get: vi.fn().mockResolvedValue({ exists: true, data: () => ({ role: 'admin', isActive: true }) }),
           }),
           limit: vi.fn().mockReturnValue({ get: vi.fn().mockResolvedValue({}) }),
         }),

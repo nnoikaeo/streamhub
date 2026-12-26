@@ -35,7 +35,7 @@ export const KNOWN_RISKS = {
  */
 export const CLOSED_BY: Record<keyof typeof KNOWN_RISKS, string> = {
   'KR-1': 'R1 — reads require an active profile (users/{self} stays readable for sign-in and invitation acceptance)',
-  'KR-2': 'R1 for Firestore; PR-1a for the server routes that check role only (/api/audit*, /api/health)',
+  'KR-2': 'R1 for Firestore (the server routes that checked role only, /api/audit* and /api/health, were closed by PR-1a)',
   'KR-3': 'Migration — the URL fields leave dashboards docs. R1 only stops accounts without an active profile from reading them',
   'KR-4': 'R1 (client writes denied) + the server write routes, which check scope',
   'KR-5': 'B — a scoped users API, then R2. R1 closes only the disabled-moderator part (KR-2)',

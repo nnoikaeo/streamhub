@@ -9,7 +9,7 @@
  */
 
 import { describe, it, expect } from 'vitest'
-import { checkDashboardAccess } from '../../shared/utils/dashboardAccess'
+import { canOpenEmbed, checkDashboardAccess, isArchiveBlocked } from '../../shared/utils/dashboardAccess'
 import {
   PRINCIPAL_IDS,
   dashboards,
@@ -49,5 +49,37 @@ describe('access matrix — server view decision', () => {
     const result = checkDashboardAccess(d, principals[p], folders)
     expect(result.code).toBe(code)
     expect(result.allowed).toBe(isAllowCode(code))
+  })
+})
+
+/**
+ * Opening the report = the view decision, then the archive. The view decision
+ * itself must not move: the effective-access audit counts on it.
+ */
+describe('access matrix — canOpenEmbed', () => {
+  it.each(cells)('$d.id × $p: live as view, archived for an admin only', ({ d, p }) => {
+    const user = principals[p]
+    const live = { ...d, isArchived: false }
+    const archived = { ...d, isArchived: true }
+    const view = checkDashboardAccess(d, user, folders)
+
+    expect(checkDashboardAccess(archived, user, folders)).toEqual(view)
+    expect(canOpenEmbed(live, user, folders)).toEqual(view)
+
+    if (view.allowed && user.role !== 'admin') {
+      expect(canOpenEmbed(archived, user, folders)).toEqual({ allowed: false, code: 'ARCHIVED', reason: 'Dashboard is archived' })
+    } else {
+      // An admin as before; a refusal keeps its own reason and never mentions the archive
+      expect(canOpenEmbed(archived, user, folders)).toEqual(view)
+    }
+  })
+
+  it.each([
+    ['true', true, true], ['a truthy non-boolean', 'yes', true],
+    ['false', false, false], ['no field', undefined, false], ['null', null, false],
+  ])('isArchived %s', (_label, isArchived, blocked) => {
+    expect(isArchiveBlocked({ isArchived }, { role: 'user' })).toBe(blocked)
+    expect(isArchiveBlocked({ isArchived }, { role: 'moderator' })).toBe(blocked)
+    expect(isArchiveBlocked({ isArchived }, { role: 'admin' })).toBe(false)
   })
 })

@@ -361,6 +361,7 @@ gh run watch <run-id> --exit-status
 
 ```bash
 curl -s -o /dev/null -w "%{http_code}\n" https://streamhub-1c27a.web.app/
+curl -s https://streamhub-1c27a.web.app/api/livez     # {"status":"ok"} = function ตอบอยู่ (มีหลัง release PR-1a)
 curl -s https://streamhub-1c27a.web.app/api/health    # 401 Unauthorized = function ตอบอยู่ ปกติ
 ```
 

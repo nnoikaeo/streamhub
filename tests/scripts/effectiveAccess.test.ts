@@ -304,7 +304,7 @@ describe('F3 — malformed data is decided as the server decides, and flagged', 
     // The server: 'm'.includes('m') → moderator scope; 'yes' inherits the folder grant
     expect(d.strictViewersBy).toEqual({ MODERATOR_SCOPE: 1 })
     expect(d.grants.inheritingFolders).toBe(1)
-    // isActive 'yes': not a viewer by policy, but the route's !isActive lets it in — counted apart
+    // isActive 'yes': not a viewer by policy, but the view decision does not read the status — counted apart
     expect(d.notActive.malformedTruthy).toEqual({ allowed: 1, denied: 0, undetermined: 0 })
     expect(d.decidedOnMalformedData).toBe(1)
     expect(r.anomalies.malformed.folders).toEqual({ assignedModerators: 1, inheritPermissions: 1 })
@@ -433,7 +433,7 @@ describe('folder integrity on malformed trees — no infinite loop', () => {
   })
 })
 
-describe('F9 — server-allowed malformed-status accounts are shown beside the strict counts', () => {
+describe('F9 — malformed-status accounts the view decision allows are shown beside the strict counts', () => {
   it('a public dashboard opened only by an isActive: "yes" user', () => {
     const r = run({ users: [user('u', { isActive: 'yes' })], dashboards: [dash('d1', { access: grant({ public: true }) })] })
     const d = r.dashboards[0]!
@@ -441,7 +441,7 @@ describe('F9 — server-allowed malformed-status accounts are shown beside the s
     expect(d.strictViewers.total).toBe(0)
     expect(d.strictViewerStatus).toEqual({ nonAdmin: 'NO_VIEWERS', roleUser: 'NO_VIEWERS' })
     expect(r.highlights.noStrictNonAdminViewer).toEqual(['D01'])
-    // …and the access the server really grants is reported beside them
+    // …and what the view decision allows the malformed status is reported beside them
     expect(d.malformedStatusAllowed).toEqual({ admin: 0, moderator: 0, user: 1, otherRole: 0, total: 1 })
     expect(r.highlights.onlyMalformedStatusNonAdminAccess).toEqual(['D01'])
     expect(r.highlights.onlyMalformedStatusRoleUserAccess).toEqual(['D01'])
@@ -451,8 +451,11 @@ describe('F9 — server-allowed malformed-status accounts are shown beside the s
       dashboards: 1,
     })
     const text = formatReport(r, META)
-    expect(text).toMatch(/malformed-status non-admin account can still open: 1 D01/)
-    expect(text).toMatch(/Non-archived dashboard cells they can open: user 1 · dashboards reached: 1/)
+    expect(text).toMatch(/the view decision allows a malformed-status non-admin account: 1 D01/)
+    // The text says which routes refuse it, and does not claim to know what is deployed
+    expect(text).toMatch(/since PR-1a only isActive === true gets in; without PR-1a they refuse only on !isActive/)
+    expect(text).toMatch(/cannot tell which version is deployed/)
+    expect(text).toMatch(/Non-archived dashboard cells the view decision allows them: user 1 · dashboards reached: 1/)
   })
 
   it('by role: a malformed-status moderator is non-admin access but not role-user access', () => {

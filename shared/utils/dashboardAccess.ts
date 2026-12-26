@@ -33,6 +33,11 @@
  * admin keeps `manage` and loses `view`/`source`; moderator `delete` is
  * ADMIN_ONLY (D3/D4/D5) — the client and the rules are not changed by this.
  *
+ * Opening the report itself is one step more than `view`: `canOpenEmbed()` is
+ * the view decision, then the archive check (PR-1a). `view` does not read
+ * `isArchived`, because the effective-access audit counts archived dashboards
+ * apart from it.
+ *
  * Account state is the caller's job: every function assumes the user's
  * profile was found and `isActive === true` was checked first, as
  * `POST /api/embed/request` and `validateCompanyAccess` do.
@@ -69,6 +74,15 @@ export interface AccessDashboard {
   restrictions?: AccessRestrictions
 }
 
+/**
+ * What `canOpenEmbed` reads on top. `unknown` because a raw record can hold
+ * anything here, and any truthy value counts as archived — as every list in
+ * the client reads it, and the safe side for bad data.
+ */
+export interface EmbedDashboard extends AccessDashboard {
+  isArchived?: unknown
+}
+
 /** The four user fields the permission rules read. `role` keeps its union. */
 export type AccessUser = Pick<User, 'uid' | 'role' | 'company' | 'groups'>
 
@@ -96,6 +110,11 @@ export type AccessDenyCode =
 export type AccessDecision =
   | { allowed: true, code: AccessAllowCode, reason: string, folderId?: string }
   | { allowed: false, code: AccessDenyCode, reason: string, folderId?: string }
+
+/** The view decision, or refused because the dashboard is archived. */
+export type EmbedDecision =
+  | AccessDecision
+  | { allowed: false, code: 'ARCHIVED', reason: string, folderId?: undefined }
 
 // ─── Folder walk ─────────────────────────────────────────────────────────
 
@@ -253,6 +272,34 @@ export function checkDashboardAccess(
   }
 
   return { allowed: false, code: 'NO_GRANT', reason: 'No matching access rule' }
+}
+
+// ─── Embed ───────────────────────────────────────────────────────────────
+
+/**
+ * Whether the archive keeps this role out of the report. Only an admin opens
+ * an archived dashboard. It says nothing about grants: ask it after the access
+ * check, so someone without access never learns that a dashboard is archived.
+ */
+export function isArchiveBlocked(dashboard: Pick<EmbedDashboard, 'isArchived'>, user: { role: string }): boolean {
+  return Boolean(dashboard.isArchived) && user.role !== 'admin'
+}
+
+/**
+ * Whether the user may open the report in the iframe: the view decision
+ * (`checkDashboardAccess`, unchanged — an admin's revoke still applies), then
+ * the archive. Minting an embed token and redeeming one both ask this.
+ */
+export function canOpenEmbed(
+  dashboard: EmbedDashboard,
+  user: AccessUser,
+  folders: readonly AccessFolder[],
+): EmbedDecision {
+  const view = checkDashboardAccess(dashboard, user, folders)
+  if (view.allowed && isArchiveBlocked(dashboard, user)) {
+    return { allowed: false, code: 'ARCHIVED', reason: 'Dashboard is archived' }
+  }
+  return view
 }
 
 /**

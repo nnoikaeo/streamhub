@@ -229,7 +229,7 @@ Created by: John Admin | Updated: 1 day ago
 - **Edit Info:** Edit dashboard name, description, folder
 - **Download:** Export dashboard as PDF or image
 - **Manage Permissions:** Full 3-layer permission UI (admin only)
-- **Archive:** Archive dashboard (hide from discovery)
+- **Archive:** Archive dashboard (hide from discovery). An archived dashboard opens for an admin only; anyone else with access sees "แดชบอร์ดนี้ถูกเก็บถาวร" and no report is requested
 
 **See:** [dashboard-discover-page.md](./dashboard-discover-page.md) for complete role details
 

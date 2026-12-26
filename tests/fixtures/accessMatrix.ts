@@ -256,7 +256,7 @@ export const dashboards: MatrixDashboard[] = [
     },
   },
   {
-    id: 'd_archived', covers: 'archived — the view decision does not read isArchived (C3, PR-1a)', folderId: 'f_other',
+    id: 'd_archived', covers: 'archived — the view decision does not read isArchived; canOpenEmbed does', folderId: 'f_other',
     isArchived: true,
     access: grant({ public: true }),
     expected: {

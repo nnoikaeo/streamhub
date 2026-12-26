@@ -80,7 +80,7 @@ change code. The R1 pull request flips those expectations, so its diff shows exa
 | Code | Known risk in R0 | Closed by |
 | --- | --- | --- |
 | KR-1 | Reads need only a signed-in account. No profile, a deleted profile or a disabled one still reads `folders`, `dashboards`, `companies`, `regions`, `groups` and `tags` | R1. `users/{self}` stays readable for any signed-in account, because sign-in and invitation acceptance depend on it |
-| KR-2 | `isAdmin()` / `isModerator()` / `isAdminOrMod()` read `role` only. A disabled admin or moderator keeps its writes and its privileged reads | R1 for Firestore, and PR-1a for server routes that check role only (`/api/audit*`, `/api/health`) |
+| KR-2 | `isAdmin()` / `isModerator()` / `isAdminOrMod()` read `role` only. A disabled admin or moderator keeps its writes and its privileged reads | R1 for Firestore. The server routes that checked role only (`/api/audit*`, `/api/health`) were closed by PR-1a |
 | KR-3 | Dashboard docs carry `lookerEmbedUrl` / `sheetEmbedUrl`, so every reader gets every embed URL | **The migration**: the fields leave the docs. R1 only stops accounts without an active profile from reading them |
 | KR-4 | A moderator creates a dashboard in any folder, and a sub-folder under any parent | R1, which denies client writes, together with the server write routes, which check scope |
 | KR-5 | Every moderator reads every user profile (emails) across companies. Pinned with a second, made-up company `XCO` | **B**: a scoped users API, then R2. R1 closes only the disabled-moderator part (KR-2) |

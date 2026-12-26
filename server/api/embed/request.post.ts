@@ -1,7 +1,4 @@
 import { readBody, setCookie } from 'h3'
-import { findById, readJSON } from '../../utils/jsonDatabase'
-import { validateCompanyAccess } from '../../utils/companyAccess'
-import { checkDashboardAccess } from '../../../shared/utils/dashboardAccess'
 import {
   createEmbedToken,
   resolveEmbedSecret,
@@ -9,9 +6,8 @@ import {
   SESSION_COOKIE_NAME,
   SESSION_TTL_SECONDS,
 } from '../../utils/embedToken'
+import { resolveEmbedAccess } from '../../utils/embedAccess'
 import { sendForbidden, sendUnauthorized } from '../../utils/apiResponse'
-import { isFirestoreMode, getAdminDb, fsReadAll } from '../../utils/firestoreAdmin'
-import type { User, Dashboard, Folder } from '~/types/dashboard'
 
 export default defineEventHandler(async (event) => {
   const body = await readBody(event)
@@ -20,6 +16,10 @@ export default defineEventHandler(async (event) => {
   if (!dashboardId) {
     throw createError({ statusCode: 400, message: 'dashboardId is required' })
   }
+  // It becomes a Firestore path and is sealed into the token, so one plain id
+  if (typeof dashboardId !== 'string' || dashboardId.includes('/')) {
+    throw createError({ statusCode: 400, message: 'dashboardId is invalid' })
+  }
 
   // Verify user identity
   const uid = event.context.auth?.uid
@@ -27,60 +27,10 @@ export default defineEventHandler(async (event) => {
     return sendUnauthorized(event, 'Authentication required')
   }
 
-  let user: User | null
-  let dashboard: Dashboard | null
-  let folders: Folder[]
-
-  if (isFirestoreMode()) {
-    // --- Firestore path ---
-    const db = getAdminDb()
-    if (!db) {
-      throw createError({ statusCode: 500, message: 'Firestore not available' })
-    }
-
-    // Fetch user
-    const userDoc = await db.collection('users').doc(uid).get()
-    user = userDoc.exists ? ({ ...userDoc.data(), uid: userDoc.id } as User) : null
-    if (!user) {
-      return sendForbidden(event, 'User not found')
-    }
-    if (!user.isActive) {
-      return sendForbidden(event, 'User is inactive')
-    }
-
-    // Fetch dashboard
-    const dashDoc = await db.collection('dashboards').doc(dashboardId).get()
-    dashboard = dashDoc.exists ? ({ ...dashDoc.data(), id: dashDoc.id } as Dashboard) : null
-
-    // Fetch folders for permission inheritance
-    folders = await fsReadAll<Folder>(db, 'folders')
-  } else {
-    // --- JSON path ---
-    const accessResult = await validateCompanyAccess(event)
-    if (!accessResult.allowed) {
-      return sendForbidden(event, accessResult.reason)
-    }
-    user = accessResult.user
-    dashboard = await findById<Dashboard>('dashboards.json', dashboardId)
-    folders = await readJSON<Folder>('folders.json')
-  }
-
-  if (!dashboard) {
-    throw createError({ statusCode: 404, message: `Dashboard "${dashboardId}" not found` })
-  }
-
-  // Check dashboard-level permissions
-  const access = checkDashboardAccess(dashboard, user, folders)
+  const access = await resolveEmbedAccess(uid, dashboardId)
   if (!access.allowed) {
-    return sendForbidden(event, access.reason)
-  }
-
-  // Which field holds the URL depends on the dashboard type. Everything below
-  // — the AES-256-GCM seal, the session cookie, the 302 — is domain-agnostic
-  // and needs no change for Sheets.
-  const embedUrl = getEmbedUrl(dashboard)
-  if (!embedUrl) {
-    throw createError({ statusCode: 404, message: 'No embed URL configured for this dashboard' })
+    if (access.statusCode === 403) return sendForbidden(event, access.message)
+    throw createError({ statusCode: access.statusCode, message: access.message })
   }
 
   const embedTokenSecret = resolveEmbedSecret(useRuntimeConfig(event).embedTokenSecret)
@@ -88,7 +38,8 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 500, message: 'Embed tokens are not configured' })
   }
 
-  const token = createEmbedToken(embedUrl, uid, embedTokenSecret)
+  // The token names the dashboard; its URL is read again when it is redeemed
+  const token = createEmbedToken(dashboardId, uid, embedTokenSecret)
 
   // Bind the token to this browser. `GET /api/embed/{token}` is an iframe
   // navigation and carries no Authorization header, so the cookie is the only

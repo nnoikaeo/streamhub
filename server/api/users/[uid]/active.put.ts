@@ -21,7 +21,7 @@ import { storedActiveStatus } from '../../../utils/userStatus'
  *   — no write, no audit (`changed: false`).
  * - A profile with no `isActive` field (or a non-boolean one) is in neither
  *   state: login lets it in (`isActive === false` is the only refusal) while
- *   the dashboard and admin checks refuse it (`!isActive`). So asking for
+ *   the embed and admin checks refuse it (only `true` passes). So asking for
  *   either status writes it explicitly, and the audit's `before` is `null`.
  * - The user write and its audit entry commit in one transaction, so a failed
  *   write leaves no audit claiming it happened, and a status change cannot

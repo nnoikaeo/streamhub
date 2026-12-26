@@ -413,7 +413,14 @@ Progress:
 - [x] **PR-0c.2a** (#561, `56dac57`, Development PR 5) — tests only: the real CLI and the real wrapper run in isolated git clones that force each identity state (unpinned and a synthetic pin) under a fail-closed network guard, so no test depends on what the repository pins and none reaches the network. The repository's identity stays `null`. Plan review F36–F56, PR review round 1 F57–F61, approved in round 2; merged 2026-12-24 15:47:02 with the tree equal to the approved head `0d5f8e1`: [Technical Design v2 § PR-0c.2a](technical-design-v2.md#pr-0c2a-as-built)
 - [ ] **PR-0c.2b → assessment → D7-A → D7-B** — PR-0c.2b pins the unique ID (a Configuration PR when it holds only the pin, comments, docs and the one expected literal of M1). Pinning opens production in code only: before D7-A the owner still decides on the read-only security assessment (inherited access, the IAM Credentials logs, the six SetIamPolicy events before D7-A0), and D7-A itself is a separate approval. **No production read is approved.** The runbook is in [effective-access-audit.md § Production](effective-access-audit.md#production-closed-until-pr-0c2)
 - [x] **PR-S1** (#563, `ea74928`) — `scripts/seed-firestore.ts` runs on the emulator only, in every mode. It used to load `.env.local` and replace or delete documents in whatever project the service account named. It also checks every mock file (strict UTF-8, document ids) before the first delete or write. Three review rounds (F91–F92, F101, approval); merged 2026-12-25 23:53:37 with the tree equal to the approved head `2b3be0c`. **On `develop` only:** `main` still has the old script, so do not run `npm run seed:firestore*` from `main` or from a branch cut before this merge. A Development PR outside the go-live path. Details: [Technical Design v2 § PR-S1](technical-design-v2.md#pr-s1-as-built)
-- [ ] PR-1a onward, each waiting on review
+- [ ] **PR-1a — server hardening**: implemented, a Draft PR awaiting independent review. **Not merged, released, deployed or verified on production.** Details: [Technical Design v2 § PR-1a](technical-design-v2.md#pr-1a-as-built)
+  - `/api/audit`, `/api/audit/export` and `/api/health` need an active admin, and `/api/audit/log` needs an active account
+  - An archived dashboard opens for an active admin only, checked when the embed token is minted and again when it is redeemed, together with the account, the grants and the current URL
+  - Both embed routes count an account as active only when `isActive` is the boolean `true` (owner decision 2026-12-26). They used to refuse on `!isActive`, so a malformed truthy value got in. The effective-access audit computes the same numbers as before; only its wording changed
+  - `/api/livez` added, `/api/thumbnail` removed
+  - Known limit, older than this PR: the dashboard page still decides access with the client's own check, so "archived" can show to someone the server refuses for a folder restriction or a folder cycle. No report opens. Proposed for PR-3b
+  - It does not close a report that is already open (B4), the Looker or Sheets URL itself, or a moderator undoing an archive (2b, 3a, R1)
+- [ ] PR-1b onward, each waiting on review
 
 Scope and timeline (2026-12-23):
 
@@ -544,10 +551,6 @@ All entities have REST endpoints under `server/api/mock/`:
 - **Regions** — GET, POST, PUT/:code, DELETE/:code
 - **Tags** — GET, POST, GET/:id, PUT/:id, DELETE/:id
 - **Users** — GET, POST, GET/:uid, PUT/:uid, DELETE/:uid
-
-Thumbnail API under `server/api/thumbnail/`:
-
-- `GET /api/thumbnail/:dashboardId` — Generate SVG placeholder thumbnail
 
 ### Mock Data (`.data/`)
 
