@@ -409,7 +409,7 @@ Residual risks ที่ Emulator และข้อมูลสังเคร�
   - Moderator ในขอบเขตยังยกเลิกการเก็บถาวรผ่านฟอร์มได้จนถึง PR-2b, 3a และ R1
   - ยังไม่ตรวจ `checkRevoked` (PR-1b)
   - หน้า view ตัดสินสิทธิ์ด้วย `checkAccess` ของ client ซึ่งกว้างกว่า server บางกรณี ดูหัวข้อถัดไป
-  - `POST /api/sheet/check-sharing` ยังใช้ `!isActive` อยู่นอกขอบเขตของ PR นี้
+  - `POST /api/sheet/check-sharing` และ `validateCompanyAccess` ยังตรวจสถานะบัญชีด้วย `!user.isActive` ขั้นตรวจนี้จึงยังยอมรับค่าผิดชนิดที่เป็น truthy ส่วนการตรวจขั้นอื่นของแต่ละจุดยังมีผลตามเดิม ทั้งสองจุดอยู่นอกขอบเขตของ PR นี้ และไม่กระทบการขอหรือแลก token ของ embed ซึ่งรับเฉพาะ `isActive === true`
   - ยังไม่ได้ทดสอบ Safari, Firefox, มือถือ, การแสดงรายงานจริงในกรอบ และทุกขั้นบน production
 
 #### ข้อจำกัดที่ทราบ: หน้า view กับ server ตัดสินสิทธิ์ไม่ตรงกัน
