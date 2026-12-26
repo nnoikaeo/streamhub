@@ -17,7 +17,7 @@ vi.mock('firebase/auth', () => ({
   signOut: firebase.signOut,
   signInWithPopup: firebase.popup,
   onIdTokenChanged: vi.fn((_auth: unknown, listener: (user: unknown) => void) => { firebase.listeners.push(listener) }),
-  getIdTokenResult: async (user: { uid: string }, force: boolean) => ({ token: `${user.uid}${force ? '-fresh' : ''}`, claims: { sub: user.uid, auth_time: 100 } }),
+  getIdTokenResult: async (user: { uid: string }, force: boolean) => ({ token: `${user.uid}${force ? '-fresh' : ''}`, claims: { sub: user.uid, auth_time: authTime } }),
 }))
 vi.mock('firebase/firestore', () => ({ doc: (_db: unknown, ...path: string[]) => path.join('/'), getDocFromServer: firebase.getDocFromServer, getDoc: firebase.getDoc }))
 // Nuxt resolves `~`; plain Vitest does not
@@ -30,6 +30,7 @@ vi.mock('~/utils/returnTo', () => import('../../app/utils/returnTo'))
 const person = { uid: 'a', email: 'a@demo.test', displayName: 'A', photoURL: null, refreshToken: 'r' }
 const auth: { currentUser: typeof person | null } = { currentUser: null }
 let firestore: boolean
+let authTime: number
 let http: ReturnType<typeof vi.fn<(url: string, init?: RequestInit) => Promise<Response>>>
 let location: { pathname: string, search: string, replace: ReturnType<typeof vi.fn>, reload: ReturnType<typeof vi.fn> }
 const windowEvents: Record<string, (event: { persisted: boolean }) => void> = {}
@@ -55,6 +56,7 @@ beforeEach(() => {
   firebase.getDocFromServer.mockResolvedValue(snapshot(null))
   auth.currentUser = null
   firestore = true
+  authTime = 100
   http = vi.fn(async () => json(500, {}))
   location = { pathname: '/', search: '', replace: vi.fn(), reload: vi.fn() }
   setActivePinia(createPinia())
@@ -177,6 +179,19 @@ describe('where it goes', () => {
     await inside('/admin/permissions?dashboard=d1&code=secret')
     emit(null)
     expect(location.replace.mock.calls).toEqual([['/login?reason=session&returnTo=%2Fadmin%2Fpermissions%3Fdashboard%3Dd1']])
+  })
+
+  it('F135: signed in again and the profile cannot be read: /login, with the way back and no old rights', async () => {
+    const replace = vi.fn()
+    vi.stubGlobal('useRouter', () => ({ replace }))
+    const { store } = await inside('/admin/permissions?dashboard=d1')
+    firebase.getDocFromServer.mockRejectedValue(new Error('offline'))
+    authTime = 200
+    emit(person)
+    await vi.waitFor(() => expect(store.session.phase).toBe('unavailable'))
+    expect(store.user).toBeNull()
+    expect(replace.mock.calls).toEqual([['/login?returnTo=%2Fadmin%2Fpermissions%3Fdashboard%3Dd1']])
+    expect(firebase.signOut).not.toHaveBeenCalled()
   })
 
   it('another account while on the invite page: that page again — its code goes nowhere else', async () => {

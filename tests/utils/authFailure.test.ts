@@ -1,7 +1,7 @@
 /** app/utils/authFailure.ts — what a failed call means, and what the audit log hears (PR-1c) */
 import { describe, expect, it, vi } from 'vitest'
 import {
-  classifyAuthFailure, createVisitAudit, embedAuditAction, endReasonFor, parseEndReason, requestEmbedUrl, type EmbedOutcome,
+  classifyAuthFailure, createReportVisit, endReasonFor, parseEndReason, requestEmbedUrl, tokenInvalid, type EmbedOutcome,
 } from '../../app/utils/authFailure'
 import { SESSION_NOTICES, embedFailureMessage } from '../../app/utils/errorMessages'
 import { active, authError, httpError, networkDown, openTab, person, settle } from '../fixtures/fakeSession'
@@ -15,7 +15,7 @@ describe('classifyAuthFailure', () => {
     '%i with no code is %s and ends nothing', (status, kind) => {
       const failure = classifyAuthFailure(httpError(status, { message: 'x' }))
       expect(failure).toEqual({ kind, status, code: undefined })
-      expect(endReasonFor(failure.code)).toBeNull()
+      expect(endReasonFor(failure)).toBeNull()
     })
   it('a dropped connection is "unavailable", a Firebase error is "no-token"', () => {
     expect(classifyAuthFailure(networkDown()).kind).toBe('unavailable')
@@ -26,12 +26,18 @@ describe('classifyAuthFailure', () => {
 
 it('D3: only three codes end a session', () => {
   const codes = ['AUTH_MISSING', 'TOKEN_INVALID', 'TOKEN_EXPIRED', 'TOKEN_REVOKED', 'AUTH_USER_DISABLED', 'AUTH_USER_NOT_FOUND', 'AUTH_CHECK_UNAVAILABLE']
-  expect(codes.filter(code => endReasonFor(code))).toEqual(['TOKEN_REVOKED', 'AUTH_USER_DISABLED', 'AUTH_USER_NOT_FOUND'])
+  expect(codes.filter(code => endReasonFor({ kind: 'unauthorized', status: 401, code }))).toEqual(['TOKEN_REVOKED', 'AUTH_USER_DISABLED', 'AUTH_USER_NOT_FOUND'])
 })
 
 it('T15: a reason from the URL is one of the list, or nothing', () => {
   expect(parseEndReason('revoked')).toBe('revoked')
   for (const bad of ['<b>x</b>', 'constructor', '', undefined, null, ['revoked'], 'REVOKED']) expect(parseEndReason(bad)).toBeNull()
+})
+
+describe('F136: TOKEN_INVALID asks for a new token on retry only as a 401', () => {
+  it.each([[401, true], [400, false], [403, false], [500, false], [undefined, false]])('%s: %s', (status, expected) => {
+    expect(tokenInvalid({ kind: 'other', status, code: 'TOKEN_INVALID' })).toBe(expected)
+  })
 })
 
 describe('messages', () => {
@@ -54,11 +60,10 @@ describe('the embed request and the audit log', () => {
     await tab.load(A)
     let alive = true
     const post = vi.fn(async (_action: string, _headers: Record<string, string>) => ({ success: true }))
-    const visit = createVisitAudit(tab.session, post, () => alive)
+    const visit = createReportVisit(tab.session, post, () => alive)
     const open = async (answer: () => unknown): Promise<EmbedOutcome> => {
-      const outcome = await requestEmbedUrl(tab.session.request, async () => answer() as never, { context: visit.context, alive: () => alive })
-      const action = embedAuditAction(outcome)
-      if (action) visit.record(action)
+      // The page's own wiring: the visit, and the service's request inside it
+      const outcome = await visit.open(options => requestEmbedUrl(tab.session.request, async () => answer() as never, options), { alive: () => alive })
       await settle()
       return outcome
     }
@@ -143,5 +148,61 @@ describe('the embed request and the audit log', () => {
     const { open, post } = await page()
     expect(await open(() => ({ success: true }))).toEqual({ kind: 'failed', failure: { kind: 'other' } })
     expect(post).not.toHaveBeenCalled()
+  })
+
+  describe('F138: trying again asks as the session that is here now', () => {
+    const rotated = person('a', { refreshToken: 'another' })
+    const revokedWhile = (tab: Awaited<ReturnType<typeof page>>['tab']) => () => { tab.current = rotated; throw authError('TOKEN_REVOKED') }
+
+    it('revoked while the token changed: not signed out; revoked again on retry: signed out', async () => {
+      const { tab, open, post } = await page()
+      expect(await open(revokedWhile(tab))).toMatchObject({ kind: 'failed', failure: { code: 'TOKEN_REVOKED' } })
+      expect(tab.signOut).not.toHaveBeenCalled()
+      expect(await open(fail(authError('TOKEN_REVOKED')))).toEqual({ kind: 'ended' })
+      await settle()
+      expect(tab.signOut).toHaveBeenCalledTimes(1)
+      expect(tab.left).toEqual(['revoked'])
+      expect(post).not.toHaveBeenCalled()
+    })
+
+    it('and allowed on retry: one "view", still one after more tries', async () => {
+      const { tab, open, post } = await page()
+      await open(revokedWhile(tab))
+      expect(await open(ok)).toMatchObject({ kind: 'ok' })
+      await open(ok)
+      expect(post.mock.calls.map(c => c[0])).toEqual(['view'])
+    })
+
+    it('a change of token does not start the audit over', async () => {
+      const { tab, open, post } = await page()
+      await open(ok)
+      tab.current = rotated
+      await open(ok)
+      expect(post).toHaveBeenCalledTimes(1)
+    })
+
+    it('an earlier press that answers after a newer one tells the audit log nothing', async () => {
+      const { tab, visit, post } = await page()
+      let newest = true
+      const answer = async () => { newest = false; return { success: true, data: { proxyUrl: '/embed/old' } } }
+      await visit.open(options => requestEmbedUrl(tab.session.request, answer, options), { alive: () => newest })
+      await visit.open(async () => { newest = false; return { kind: 'ok', url: '/embed/old' } }, { alive: () => newest })
+      await settle()
+      expect(post).not.toHaveBeenCalled()
+    })
+
+    it('a new sign-in or another account is another visit: nothing sent from the old one', async () => {
+      for (const next of [person('a', { authTime: 300 }), person('b')]) {
+        const { tab, visit, open, post } = await page()
+        expect(visit.over()).toBe(false)
+        tab.emit(next)
+        await settle()
+        const answer = vi.fn(ok)
+        expect(await open(answer)).toEqual({ kind: 'stale' })
+        expect(answer).not.toHaveBeenCalled()
+        expect(visit.over()).toBe(true)
+        expect(post).not.toHaveBeenCalled()
+      }
+    })
   })
 })

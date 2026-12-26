@@ -43,17 +43,23 @@ export function classifyAuthFailure(error: unknown): AuthFailure {
 }
 
 /**
- * The three answers that mean the account no longer accepts this session. An
- * expired or unreadable token, a 403 and a 503 do not.
+ * The three answers that mean the account no longer accepts this session. They
+ * are a 401 with a code: the code alone, on any other status or on none, says
+ * nothing about it.
  */
-export function endReasonFor(code: string | undefined): EndReason | null {
-  switch (code) {
+export function endReasonFor(failure: AuthFailure): EndReason | null {
+  if (failure.status !== 401) return null
+  switch (failure.code) {
     case 'TOKEN_REVOKED': return 'revoked'
     case 'AUTH_USER_DISABLED': return 'disabled'
     case 'AUTH_USER_NOT_FOUND': return 'session'
     default: return null
   }
 }
+
+export const tokenExpired = (failure: AuthFailure) => failure.status === 401 && failure.code === 'TOKEN_EXPIRED'
+/** The same token will not pass; a new one is worth it only when the user asks */
+export const tokenInvalid = (failure: AuthFailure) => failure.status === 401 && failure.code === 'TOKEN_INVALID'
 
 /** Only a value from the list, never the text itself */
 export function parseEndReason(value: unknown): EndReason | null {
@@ -95,24 +101,42 @@ export function embedAuditAction(outcome: EmbedOutcome): 'view' | 'denied' | nul
 }
 
 /**
- * The audit entries of one visit to a dashboard page: each action once, however
- * often the user tries again, and only as the account that opened the page.
- * Not awaited, never repeated, and its answer never ends the session.
+ * One visit to a dashboard page. Three things with different lives:
+ *
+ * - the visit: one account's one sign-in on this page. Each audit action is told
+ *   once in it, however often the user tries again, and only as that session.
+ *   Not awaited, never repeated, and its answer never ends the session.
+ * - an embed request: one press. An older one that answers late is for nobody.
+ * - the context a request is checked against: the session at that press. Kept
+ *   from the page's opening, it would stay in doubt for good once the refresh
+ *   token had changed, and a revoked session could never end from here.
  */
-export function createVisitAudit(
-  session: Pick<AuthSession, 'request' | 'capture'>,
+export function createReportVisit(
+  session: Pick<AuthSession, 'request' | 'capture' | 'verdict'>,
   post: (action: 'view' | 'denied', headers: Record<string, string>) => Promise<unknown>,
   alive: () => boolean,
 ) {
-  const context = session.capture()
+  let context = session.capture()
   const sent = new Set<'view' | 'denied'>()
+
+  function record(action: 'view' | 'denied'): void {
+    if (!context || sent.has(action) || !alive()) return
+    sent.add(action)
+    void session.request(token => post(action, { Authorization: `Bearer ${token}` }), { context, alive, endsSession: false })
+  }
+
   return {
-    /** The session the page was opened in */
-    context,
-    record(action: 'view' | 'denied'): void {
-      if (!context || sent.has(action) || !alive()) return
-      sent.add(action)
-      void session.request(token => post(action, { Authorization: `Bearer ${token}` }), { context, alive, endsSession: false })
+    record,
+    /** Signed in again, or as somebody else, since the page was opened: that is another visit */
+    over: () => !context || session.verdict(context) === 'stale',
+    /** `ask` is the dashboard service's request; it gets the context to use */
+    async open(ask: (options: EmbedRequestOptions) => Promise<EmbedOutcome>, options: Omit<EmbedRequestOptions, 'context'> = {}): Promise<EmbedOutcome> {
+      if (!context) return { kind: 'stale' }
+      if (session.verdict(context) === 'uncertain') context = session.capture() ?? context
+      const outcome = await ask({ ...options, context })
+      const action = embedAuditAction(outcome)
+      if (action && (options.alive?.() ?? true)) record(action)
+      return outcome
     },
   }
 }

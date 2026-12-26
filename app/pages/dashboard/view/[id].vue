@@ -375,7 +375,7 @@ import { useAppToast } from '~/composables/useToast'
 import { useAdminTags } from '~/composables/useAdminTags'
 import { useDashboardStore } from '~/stores/dashboard'
 import { useRecentDashboards } from '~/composables/useRecentDashboards'
-import { createVisitAudit, embedAuditAction, type AuthFailure } from '~/utils/authFailure'
+import { createReportVisit, tokenInvalid, type AuthFailure } from '~/utils/authFailure'
 import { embedFailureMessage } from '~/utils/errorMessages'
 
 // Page metadata
@@ -411,7 +411,7 @@ const embedFailure = ref<AuthFailure | 'session-changed' | null>(null)
 let mounted = true
 /** The newest load; an older one that answers late changes nothing */
 let loadId = 0
-let visit: ReturnType<typeof createVisitAudit> | null = null
+let visit: ReturnType<typeof createReportVisit> | null = null
 /** For the audit log, which also hears about refusals, when `dashboard` is never set */
 let visitName: string | undefined
 const iframeLoading = ref(true)
@@ -558,7 +558,7 @@ const formatDate = (date: Date | string): string => {
 /** Start of one visit: whose it is, and what it has told the audit log */
 const openVisit = (id: string) => {
   const uid = user.value?.uid
-  visit = createVisitAudit(session(), (action, headers) => $fetch('/api/audit/log', {
+  visit = createReportVisit(session(), (action, headers) => $fetch('/api/audit/log', {
     method: 'POST',
     retry: 0,
     headers,
@@ -575,19 +575,18 @@ const loadEmbed = async (load: number) => {
   // TOKEN_INVALID will not pass with the same token, and a refresh is only
   // worth it when the user asks
   const last = embedFailure.value
-  const forceRefresh = !!last && last !== 'session-changed' && last.code === 'TOKEN_INVALID'
+  const forceRefresh = !!last && last !== 'session-changed' && tokenInvalid(last)
   const alive = () => mounted && load === loadId
 
   embedFailure.value = null
   embedUrl.value = null
   embedUrlLoading.value = true
   iframeLoading.value = true
-  const outcome = await dashboardService.getDashboardEmbedUrl(dashboardId.value, { context: visit?.context, alive, forceRefresh })
+  const id = dashboardId.value
+  const outcome = await visit!.open(options => dashboardService.getDashboardEmbedUrl(id, options), { alive, forceRefresh })
   if (!alive()) return
   embedUrlLoading.value = false
 
-  const action = embedAuditAction(outcome)
-  if (action) visit?.record(action)
   if (outcome.kind === 'ok') embedUrl.value = outcome.url
   else if (outcome.kind === 'stale') embedFailure.value = 'session-changed'
   else if (outcome.kind === 'failed') {
@@ -606,7 +605,7 @@ const embedFailureText = computed(() => {
 /** A press is a new request, from whoever is signed in now */
 const retryEmbed = () => {
   // Signed in again since: a new session is a new visit
-  if (embedFailure.value === 'session-changed') openVisit(dashboardId.value)
+  if (visit?.over()) openVisit(dashboardId.value)
   void loadEmbed(++loadId)
 }
 

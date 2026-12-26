@@ -84,7 +84,7 @@ function createSharedSession(): AuthSession {
       if (place() === 'invite') window.location.reload()
       else window.location.replace(reason ? loginUrl(reason, comeBackTo()) : loginUrl(null))
     },
-    showLogin: () => { void router.replace('/login') },
+    showLogin: (comeBack) => { void router.replace(comeBack ? loginUrl(null, comeBackTo()) : '/login') },
   })
   window.addEventListener('pageshow', event => session.onPageShow(event.persisted))
   return session
