@@ -422,13 +422,16 @@ Progress:
   - `/api/livez` added, `/api/thumbnail` removed
   - Known limit, older than this PR: the dashboard page still decides access with the client's own check, so "archived" can show to someone the server refuses for a folder restriction or a folder cycle. No report opens. Proposed for PR-3b
   - It does not close a report that is already open (B4), the Looker or Sheets URL itself, or a moderator undoing an archive (2b, 3a, R1)
-- [ ] **PR-1b — session revocation and account checks**: implemented on `feat/pr-1b-session-revocation`, Draft PR into `develop`, waiting for independent review. **Not merged, released or verified on production.** Details: [Technical Design v2 § PR-1b](technical-design-v2.md#pr-1b-as-built)
+- [x] **PR-1b — session revocation and account checks** ([#569](https://github.com/nnoikaeo/streamhub/pull/569), `9e1eeb4`). Details: [Technical Design v2 § PR-1b](technical-design-v2.md#pr-1b-as-built)
+  - **Merged into `develop`** 2026-12-26 20:34:26. Independent review approved the head `9a16eb6` in round 4, after three revisions. The post-merge review passed, and the merged tree equals that head
+  - **Not released, deployed or verified on production:** `main` does not have it, no deployment came from this merge, and production was not inspected for this record. TC 3.2.21 stays open until the deploy
   - Turning an account off now ends its Firebase Auth sessions, after the commit. A failure leaves the account off and is shown in a dialog; `POST /api/users/:uid/revoke-sessions` and a button on the row try again
   - 13 routes check the token against the live Auth account (D6). A bad token is 401 with a code; a check that could not be made is 503, never let through
   - The emulator guard no longer steps aside for an Admin app that already exists, and `?uid=` stands in for a sign-in only in local JSON mode without an Authorization header
   - Owner decisions OD-1 to OD-12 (2026-12-26) are in the design section. OD-9 accepts that ending a session is not guaranteed: **after a failed revoke, end the sessions before turning the account back on**
-  - **Before Rel-1:** F122 in its own PR (OD-7), the owner's check of the runtime service account's Auth permissions (OD-8), then TC 3.2.21 after the deploy
-- [ ] PR-1c onward: not started, each waiting on its own approval
+  - **Before Rel-1**, on top of the requirements Rel-1 already had: F122 in its own PR (OD-7), PR-1c, and the owner's check of the runtime service account's Auth permissions (OD-8) and of the runtime project. After the deploy: production smoke tests and TC 3.2.21
+- [ ] **F122** — its own Development PR, recommended before PR-1c and required before Rel-1 (OD-7). Not started, waiting on its own approval
+- [ ] PR-1c (client authentication) onward: not started, each waiting on its own approval
 
 Scope and timeline (2026-12-23):
 
@@ -448,6 +451,7 @@ Actual timeline (ICT, 2026-12-23 to 26), from reflog, commits and GitHub events.
 | PR-S1 #563 (outside the go-live path) | — | 16:34:19 (24th) | 16:40:53 (`263c464`) | 16:46:03 | 23:28:09 (`736cb3e`, 25th), 23:45:10 (`2b3be0c`) | 23:48:00 | 23:53:37 | 31 h 19 min 18 s | 11 min 44 s | 2 revisions (F91–F92, F101) + approval |
 | PR-A2 #565 | — | 02:00:08 (26th) | 02:09:23 (`b4e49c2`) | 02:10:55 | 09:19:53 (`ab93ed9`) | 09:24:46 | 10:18:20 | 8 h 18 min 12 s | 10 min 47 s | 1 revision + approval |
 | PR-1a #567 | 2.5 days | 11:08:28 (26th) | 11:13:26 (`f664dd6`) | 11:22:51 | 11:37:26 (`c2a0b42`), 11:39:11 (`c1f285b`) | 11:42:39 | 12:09:37 | 1 h 01 min 09 s | 14 min 23 s | 1 revision + approval |
+| PR-1b #569 | 2 days | 16:33:08 (26th) | 16:53:21 (`f254d4d`) | 16:53:25 | 17:32:15 (`f64c885`), 17:58:38 (`4063366`), 18:25:16 (`9a16eb6`) | 18:30:51 | 20:34:26 | 4 h 01 min 18 s | 20 min 17 s | scope rounds before the branch: 3 (not timed); PR review: 3 revisions + approval |
 
 Where the time went for the first five Development PRs (h:mm:ss), measured from session timestamps: work runs from the message that started a round to the last activity of that round, so it includes local test runs and waiting for CI. Review wait runs from there to the next message, so it holds Codex's review, the owner's decision and any time away from the keyboard; those three cannot be told apart.
 
@@ -471,6 +475,8 @@ PR-S1 detail: CI was green for the first head at 16:49:36 on the 24th and for th
 PR-A2 detail: CI was green for the first reviewed head (`c9b20f0`) at 02:14:33 on the 26th and for the approved head at 09:24:46. Measured from session timestamps in the same way as the second table: development 0:15:09, revision 0:08:00, and PR review wait 7:54:21 in two parts, 7:02:07 overnight and 0:52:14. It is not one of the first five Development PRs, so it is not in that table or its totals.
 
 PR-1a detail: CI was green for the first reviewed head (`d2d5ba2`) at 11:25:57 on the 26th and for the approved head at 11:42:39. The split into development, revision and review wait was not measured. It is not one of the first five Development PRs, so it is not in the second table or its totals.
+
+PR-1b detail: CI was green for the three earlier heads at 16:56:22 (`f254d4d`), 17:35:59 (`f64c885`) and 18:05:12 (`4063366`) on the 26th, and for the approved head at 18:30:51. The PR was marked Ready at 20:33:49. The 2 h 03 min 35 s between the last green CI and the merge hold the review, the owner's decision and any time away; those were not measured apart, and neither was the split into development and revision. It is not one of the first five Development PRs, so it is not in the second table or its totals.
 
 PR-0b detail: round-1 feedback arrived between 22:38:09 and 23:01:45, and the final approval between 23:07:26 and 23:31:14. The PR-0a CI time is not recorded here. For PR-0b, #557 (the shared design docs) was opened 22:30:51 and merged 23:02:08 as `b9c1f1f`.
 
