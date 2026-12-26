@@ -430,7 +430,9 @@ Progress:
   - The emulator guard no longer steps aside for an Admin app that already exists, and `?uid=` stands in for a sign-in only in local JSON mode without an Authorization header
   - Owner decisions OD-1 to OD-12 (2026-12-26) are in the design section. OD-9 accepts that ending a session is not guaranteed: **after a failed revoke, end the sessions before turning the account back on**
   - **Before Rel-1**, on top of the requirements Rel-1 already had: F122 in its own PR (OD-7), PR-1c, and the owner's check of the runtime service account's Auth permissions (OD-8) and of the runtime project. After the deploy: production smoke tests and TC 3.2.21
-- [ ] **F122** — its own Development PR, recommended before PR-1c and required before Rel-1 (OD-7). Not started, waiting on its own approval
+- [ ] **F122 — only the boolean `true` is an active account**, its own Development PR, recommended before PR-1c and required before Rel-1 (OD-7). Details: [Technical Design v2 § F122](technical-design-v2.md#f122-as-built)
+  - **Built, waiting on independent review.** Not merged, released, deployed or verified on production
+  - `POST /api/sheet/check-sharing` and `validateCompanyAccess` used to refuse on `!isActive`, so a malformed truthy value counted as active. Messages, statuses and the order of the checks did not change
 - [ ] PR-1c (client authentication) onward: not started, each waiting on its own approval
 
 Scope and timeline (2026-12-23):

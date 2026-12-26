@@ -409,7 +409,7 @@ Residual risks ที่ Emulator และข้อมูลสังเคร�
   - Moderator ในขอบเขตยังยกเลิกการเก็บถาวรผ่านฟอร์มได้จนถึง PR-2b, 3a และ R1
   - ยังไม่ตรวจ `checkRevoked` (เพิ่มแล้วใน [PR-1b](#pr-1b-as-built) #569 บน `develop`)
   - หน้า view ตัดสินสิทธิ์ด้วย `checkAccess` ของ client ซึ่งกว้างกว่า server บางกรณี ดูหัวข้อถัดไป
-  - `POST /api/sheet/check-sharing` และ `validateCompanyAccess` ยังตรวจสถานะบัญชีด้วย `!user.isActive` ขั้นตรวจนี้จึงยังยอมรับค่าผิดชนิดที่เป็น truthy ส่วนการตรวจขั้นอื่นของแต่ละจุดยังมีผลตามเดิม ทั้งสองจุดอยู่นอกขอบเขตของ PR นี้ และไม่กระทบการขอหรือแลก token ของ embed ซึ่งรับเฉพาะ `isActive === true`
+  - `POST /api/sheet/check-sharing` และ `validateCompanyAccess` ยังตรวจสถานะบัญชีด้วย `!user.isActive` ขั้นตรวจนี้จึงยังยอมรับค่าผิดชนิดที่เป็น truthy ส่วนการตรวจขั้นอื่นของแต่ละจุดยังมีผลตามเดิม ทั้งสองจุดอยู่นอกขอบเขตของ PR นี้ และไม่กระทบการขอหรือแลก token ของ embed ซึ่งรับเฉพาะ `isActive === true` (แก้ใน [F122](#f122-as-built) ซึ่งยังไม่ merge)
   - ยังไม่ได้ทดสอบ Safari, Firefox, มือถือ, การแสดงรายงานจริงในกรอบ และทุกขั้นบน production
 
 #### ข้อจำกัดที่ทราบ: หน้า view กับ server ตัดสินสิทธิ์ไม่ตรงกัน
@@ -616,16 +616,50 @@ Function มี 60 วินาที แอปวางแผนไว้ 50 �
   - การโหลดใหม่ที่ตรวจกับ server อ่าน Firestore ประมาณ 2N เมื่อ N คือจำนวนบัญชี เดิมประมาณ 1N
   - `requireActiveAdmin` ตอบ 403 เมื่ออ่านโปรไฟล์ผู้เรียกไม่ได้ ตามพฤติกรรมเดิม
   - หน้าแดชบอร์ดยังไม่บอกสาเหตุของ 401 และ 503 จนถึง PR-1c
-  - F122 ยังอยู่ที่ check-sharing การตรวจ revocation ไม่ได้แก้ข้อนี้
+  - F122 ยังอยู่ที่ check-sharing การตรวจ revocation ไม่ได้แก้ข้อนี้ (แก้ใน [F122](#f122-as-built) ซึ่งยังไม่ merge)
 
 #### ต้องทำก่อนและหลัง Rel-1
 
-1. F122 (OD-7) และ PR-1c ต้องเข้า `develop` ก่อน ทั้งสองงานยังไม่ได้เริ่ม
+1. F122 (OD-7) และ PR-1c ต้องเข้า `develop` ก่อน [F122](#f122-as-built) ทำแล้วใน PR ของตัวเองและยังไม่ merge ส่วน PR-1c ยังไม่ได้เริ่ม
 2. เจ้าของตรวจสิทธิ์ของ service account ที่ function ใช้ (OD-8) ผลของการขาดแต่ละสิทธิ์ต่างกัน
    - `firebaseauth.users.get`: ถ้าอ่านบัญชี Auth ไม่ได้ การตรวจ revocation อาจล้ม และ route ใน D6 ตอบ 503
    - `firebaseauth.users.update`: ถ้า revoke ไม่สำเร็จหลัง commit แล้ว PUT ยังตอบ 200 พร้อม warning เมื่อแอปยังส่งคำตอบได้ ส่วน Retry อาจตอบ 503
 3. ยืนยันโปรเจกต์ของ runtime ถ้า app หรือ credential มี project ID ที่ตรวจได้และไม่ตรงกับที่ตั้งไว้ ระบบปฏิเสธการ initialize แต่ Application Default Credentials ที่ไม่บอก project ID ในตอนนั้นตรวจไม่พบ จึงต้องตรวจเองก่อน release และยืนยันว่า runtime มี `K_SERVICE` หรือ `FUNCTION_TARGET`
 4. หลัง deploy ทำ TC 3.2.21
+
+### F122 as built
+
+สถานะ: ทำแล้วบน branch `fix/f122-strict-active-account` รอ Independent Review **ยังไม่ merge, release, deploy หรือตรวจบน production**
+
+F122 คือสองจุดที่ตรวจสถานะบัญชีด้วย `!user.isActive` จึงนับค่าผิดชนิดที่เป็น truthy ว่าเปิดใช้งาน ตอนนี้ทั้งสองจุดรับเฉพาะ boolean `true` เหมือน route ของ embed
+
+| จุดที่แก้ | ใช้เมื่อ |
+|---|---|
+| [check-sharing.post.ts](../../server/api/sheet/check-sharing.post.ts) | `POST /api/sheet/check-sharing` ทั้งโหมด Firestore และ JSON |
+| `validateCompanyAccess` ใน [companyAccess.ts](../../server/utils/companyAccess.ts) | check-sharing ในโหมด JSON และ mock routes 4 เส้นทาง ตรวจก่อนทางผ่านของ Admin |
+
+| `isActive` ที่เก็บไว้ | เดิม | ตอนนี้ |
+|---|---|---|
+| `true` | ผ่าน | ผ่าน |
+| `false`, ไม่มี field, `null`, `0` | 403 | 403 |
+| `"true"`, `"false"`, `1`, `{}`, `[]` | **ผ่าน** | 403 |
+
+- **ผลที่ check-sharing:** Admin และ Moderator ที่มีค่าผิดชนิดได้ 403 และระบบไม่เรียก Google ส่วนบทบาท `user` ได้ 403 อยู่แล้ว ข้อความเปลี่ยนจากเรื่องบทบาทเป็นเรื่องสถานะบัญชี
+- **ผลที่ mock routes:** ใช้เฉพาะตอนพัฒนา ทุกบทบาทที่มีค่าผิดชนิดได้ 403
+- **ไม่เปลี่ยน:** ลำดับการตรวจ, ข้อความและรูปแบบของคำตอบ, การตรวจบทบาทและบริษัท, uid จาก token ที่มาก่อน `?uid=`, การสร้าง URL ที่ใช้ตรวจ และการตรวจ revocation ของ PR-1b
+- **Tests:** [sheetCheckSharing.test.ts](../../tests/server/sheetCheckSharing.test.ts) และ [companyAccess.test.ts](../../tests/server/companyAccess.test.ts) ใช้ handler, ฟังก์ชันตรวจ และ JSON store ตัวจริงกับข้อมูลจำลอง `fetch` เป็น stub เสมอ
+
+| หลักฐานของ Claude (Dev) ในเครื่อง | ผล |
+|---|---|
+| Vitest | 90 ไฟล์ 2475 passed, 2 skipped |
+| Rules emulator | 524 passed |
+| Emulator tests | 45 passed ใน 5 ไฟล์ |
+| ทำโค้ดให้ผิดในสำเนาชั่วคราว | จับได้ 18 จาก 18 แบบ โค้ดที่ไม่แก้ได้ 281 passed ทั้งก่อนและหลัง |
+
+- **ข้อจำกัดของหลักฐาน:** tests เรียก handler โดยตรง ไม่ได้ผ่าน HTTP server ของ Nitro และไม่ได้ตรวจ Google Sheet จริง
+- **ข้อจำกัดที่ยังมี:**
+  - บัญชีที่เก็บค่าผิดชนิดไว้จริงจะใช้ check-sharing ไม่ได้จนกว่า Admin ตั้งสถานะใหม่ ยังไม่ได้ตรวจว่ามีบัญชีแบบนี้บน production หรือไม่
+  - อ่านโปรไฟล์จาก Firestore ไม่ได้ handler จะโยน error ตามเดิม ไม่ได้ตอบ 503 เหมือน route ของ embed
 
 ### มติที่ใช้แทนข้อเสนอเดิม
 
