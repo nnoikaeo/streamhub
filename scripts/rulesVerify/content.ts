@@ -17,6 +17,10 @@ export type ContentSha256 = string & { [contentHash]: true }
 export const contentSha256 = (bytes: Buffer): ContentSha256 =>
   createHash('sha256').update(bytes).digest('hex') as ContentSha256
 
+/** The type is gone at run time. Only the form `contentSha256` writes counts, and nothing is corrected into it. */
+export const isContentSha256 = (value: unknown): value is ContentSha256 =>
+  typeof value === 'string' && /^[0-9a-f]{64}$/.test(value)
+
 /** The id git gives these bytes in a SHA-1 repository */
 export const gitBlobId = (bytes: Buffer): string =>
   createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex')

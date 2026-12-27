@@ -1,10 +1,10 @@
 /**
  * N17: what a rules deploy did, cases A–J (Phase 12, F153), and the evidence it
  * takes to say so: C-numbers are CR-575-01 (chronology), P-numbers CR-575-02
- * (attribution). Synthetic evidence only.
+ * (attribution), I-numbers CR-575-05 (identities). Synthetic evidence only.
  */
 import { describe, expect, it } from 'vitest'
-import { contentSha256 } from '../../scripts/rulesVerify/content'
+import { contentSha256, gitBlobId } from '../../scripts/rulesVerify/content'
 import { exitCodeOf } from '../../scripts/rulesVerify/contract'
 import { classifyDeploy, propagationProblem, type ActivationRecord, type DeployEvidence, type ReleaseReading } from '../../scripts/rulesVerify/deployOutcome'
 import { parseUtc } from '../../scripts/rulesVerify/utcTime'
@@ -265,6 +265,142 @@ describe('CR-575-02: attribution', () => {
 
   it('wrong content is reported as wrong, whoever activated it', () => {
     expect(classifyDeploy(evidence({ activation: null, after: wrong, settled: later(wrong) }))).toMatchObject({ case: 'E', attribution: 'unknown', chk05: 'FAIL', next: 'stop' })
+  })
+})
+
+/** A value the types forbid. Evidence is typed in by a person or read from a file, where types stop nothing. */
+const raw = (value: unknown) => value as never
+
+describe('CR-575-05: identities', () => {
+  const NOT_A_RULESET_ID: [string, unknown][] = [
+    ['empty', ''], ['only whitespace', ' \t'], ['a leading space', ' mine'], ['a trailing newline', 'mine\n'], ['a space inside', 'mi ne'],
+    ['a slash', 'rulesets/mine'], ['a full resource name', 'projects/demo-local-check/rulesets/mine'], ['a dot', 'mi.ne'], ['a colon', 'mi:ne'], ['not ASCII', 'miné'],
+    ['undefined', undefined], ['null', null], ['a number', 7], ['a boolean', true], ['an array', ['mine']], ['an object', { id: 'mine' }],
+  ]
+  const NOT_A_CONTENT_HASH: [string, unknown][] = [
+    ['empty', ''], ['only whitespace', ' '.repeat(64)], ['a leading space', ` ${APPROVED}`], ['a trailing newline', `${APPROVED}\n`],
+    ['truncated', APPROVED.slice(1)], ['too long', `${APPROVED}0`], ['not hexadecimal', `g${APPROVED.slice(1)}`], ['upper case', 'AB'.repeat(32)],
+    ['a git blob id', gitBlobId(Buffer.from('approved'))], ['a prefix', `sha256:${APPROVED}`],
+    ['undefined', undefined], ['null', null], ['a number', 7], ['a boolean', true], ['an array', [APPROVED]], ['an object', {}],
+  ]
+  const already = reading({ content: APPROVED })
+  const noOp = { createdRulesetId: null, ...unmoved(already) }
+
+  it('I09: the activation record, P1 and P2 agree on an empty id', () => {
+    // The first evidence of the review, which gave case A, PASS and next-gate
+    const nameless = { ...P1, rulesetId: '' }
+    expectUnusable({ createdRulesetId: null, after: nameless, settled: later(nameless), activation: { ...MINE, rulesetId: '' } }, 'IDENTITY_INVALID')
+  })
+
+  it('I08: a no-op between three empty ids', () => {
+    // The second evidence of the review, which gave ALREADY_ACTIVE, PASS and next-gate
+    expectUnusable({ createdRulesetId: null, ...unmoved({ ...already, rulesetId: '' }) }, 'IDENTITY_INVALID')
+  })
+
+  describe.each(NOT_A_RULESET_ID)('I01–I07: a ruleset id that is %s', (_, value) => {
+    it.each<[string, Partial<DeployEvidence>]>([
+      ['I01: P0', { before: { ...P0, rulesetId: raw(value) } }],
+      ['I02: P1', { after: { ...P1, rulesetId: raw(value) }, settled: null }],
+      ['I03: P2', { settled: later(P1, { rulesetId: raw(value) }) }],
+      ['I04: the activation record', { activation: { ...MINE, rulesetId: raw(value) } }],
+      // null is the contract's own way to say that this run created none
+      ...(value === null ? [] : [['I05: the created ruleset', { createdRulesetId: raw(value) }] as [string, Partial<DeployEvidence>]]),
+      ['I08: a no-op', { createdRulesetId: null, ...unmoved({ ...already, rulesetId: raw(value) }) }],
+      ['I09: an activation that agrees', { createdRulesetId: null, after: { ...P1, rulesetId: raw(value) }, settled: later(P1, { rulesetId: raw(value) }), activation: { ...MINE, rulesetId: raw(value) } }],
+    ])('%s', (_, over) => {
+      expectUnusable(over, 'IDENTITY_INVALID')
+    })
+  })
+
+  describe.each(NOT_A_CONTENT_HASH)('I10: a content hash that is %s', (_, value) => {
+    const content = raw(value)
+    it.each<[string, Partial<DeployEvidence>]>([
+      ['the approved one', { approved: content }],
+      ['P0', { before: { ...P0, content } }],
+      ['P1', { after: { ...P1, content }, settled: null }],
+      ['P2', { settled: later(P1, { content }) }],
+      ['an emergency one', { emergency: [ER, content] }],
+      ['all that agree', { approved: content, after: { ...P1, content }, settled: later(P1, { content }) }],
+      ['a no-op', { approved: content, createdRulesetId: null, ...unmoved({ ...already, content }) }],
+    ])('%s', (_, over) => {
+      expectUnusable(over, 'IDENTITY_INVALID')
+    })
+  })
+
+  it.each<[string, unknown]>([['missing', undefined], ['null', null], ['one hash, not a list', ER], ['an object', { 0: ER }], ['a list with a hole', Array(1)]])('I10: an emergency list that is %s', (_, emergency) => {
+    expectUnusable({ emergency: raw(emergency) }, 'IDENTITY_INVALID')
+    expectUnusable({ ...noOp, emergency: raw(emergency) }, 'IDENTITY_INVALID')
+  })
+
+  it('rules cannot be approved and forbidden at once', () => {
+    expectUnusable({ emergency: [ER, APPROVED] }, 'APPROVAL_CONTRADICTS')
+    expectUnusable({ ...noOp, emergency: [APPROVED] }, 'APPROVAL_CONTRADICTS')
+  })
+
+  it.each<[string, unknown]>([['undefined', undefined], ['false', false], ['empty', ''], ['text', 'mine'], ['a list', [MINE]], ['without fields', {}]])('an activation or P2 that is %s is not null', (_, value) => {
+    expectUnusable({ activation: raw(value) }, 'IDENTITY_INVALID')
+    expectUnusable({ ...noOp, activation: raw(value) }, 'IDENTITY_INVALID')
+    expectUnusable({ settled: raw(value) }, 'IDENTITY_INVALID')
+  })
+
+  it.each<[string, Partial<DeployEvidence>, string]>([
+    ['the functional check', { functional: raw('PASSED') }, 'EVIDENCE_INVALID'],
+    ['the functional check, missing', { functional: raw(undefined) }, 'EVIDENCE_INVALID'],
+    ['the actor', { activation: { ...MINE, actor: raw('This-Run') } }, 'EVIDENCE_INVALID'],
+    ['the actor, missing', { activation: { ...MINE, actor: raw(undefined) } }, 'EVIDENCE_INVALID'],
+    ['the clock, as text that says no', { clockSynchronized: raw('false') }, 'CLOCK_UNVERIFIED'],
+    ['the clock, as a number', { clockSynchronized: raw(1) }, 'CLOCK_UNVERIFIED'],
+    ['the clock, missing', { clockSynchronized: raw(undefined) }, 'CLOCK_UNVERIFIED'],
+  ])('a value outside the contract: %s', (_, over, reason) => {
+    expectUnusable(over, reason)
+  })
+
+  it.each([undefined, null, '', 'Succeeded', 'token=secret', ['succeeded']])('a CLI result of %j is unknown, and is not repeated', (cli) => {
+    const expected = { operation: 'unknown', content: 'unknown', attribution: 'unknown', effective: 'unknown', incident: true, chk05: 'UNKNOWN', next: 'stop' }
+    expect(classifyDeploy(evidence({ cli: raw(cli) }))).toEqual({ ...expected, case: null, reason: 'EVIDENCE_INVALID' })
+    expect(classifyDeploy(evidence({ cli: raw(cli), before: null }))).toEqual({ ...expected, case: 'G', reason: 'READING_MISSING' })
+  })
+
+  describe('which reason comes first', () => {
+    const nameless = { ...P1, rulesetId: '' }
+    it.each(['failed', 'unknown'] as const)('the operation stays what was seen: a CLI that %s', (cli) => {
+      expectUnusable({ cli, after: nameless, settled: later(nameless) }, 'IDENTITY_INVALID')
+    })
+    it('a missing reading before an invalid one', () => {
+      expect(classifyDeploy(evidence({ before: null, after: nameless }))).toMatchObject({ case: 'G', reason: 'READING_MISSING', next: 'stop' })
+    })
+    it('an invalid identity before times, contradictions, changes and failed checks', () => {
+      expectUnusable({ after: nameless, startedAt: 'soon' }, 'IDENTITY_INVALID')
+      expectUnusable({ settled: later(P1, { rulesetId: '', content: ER }) }, 'IDENTITY_INVALID')
+      expectUnusable({ settled: later(P1, { rulesetId: '', updateTime: at('10:05:00') }) }, 'IDENTITY_INVALID')
+      expectUnusable({ after: nameless, settled: null, functional: 'failed' }, 'IDENTITY_INVALID')
+      expectUnusable({ after: nameless, settled: null, functional: 'not-run', functionalAt: null }, 'IDENTITY_INVALID')
+    })
+  })
+
+  it('P1 and P2 without an identity have not been shown to be the same release', () => {
+    for (const bad of [{ ...P1, rulesetId: '' }, { ...P1, content: raw('') }]) {
+      expect(propagationProblem(bad, later(bad))).toBe('IDENTITY_INVALID')
+      expect(propagationProblem(P1, later(bad))).toBe('IDENTITY_INVALID')
+    }
+  })
+
+  it('I11: valid identities still pass, whatever form the id has', () => {
+    const passed = { operation: 'succeeded', content: 'match', effective: 'approved', incident: false, chk05: 'PASS', next: 'next-gate' }
+    for (const rulesetId of ['mine', '0f8fad5b-d9cb-469f-a165-70867728950e', 'a1B2_c3', 'f'.repeat(40)]) {
+      const release = { ...P1, rulesetId }
+      for (const createdRulesetId of [rulesetId, null]) {
+        expect(classifyDeploy(evidence({ createdRulesetId, after: release, settled: later(release), activation: { ...MINE, rulesetId } })))
+          .toEqual({ ...passed, case: 'A', reason: null, attribution: 'verified' })
+      }
+      expect(classifyDeploy(evidence({ createdRulesetId: null, ...unmoved({ ...already, rulesetId }) })))
+        .toEqual({ ...passed, case: 'A', reason: 'ALREADY_ACTIVE', attribution: 'not-applicable' })
+    }
+  })
+
+  it('I11: emergency rules can be the approved ones, with others listed as forbidden', () => {
+    const release = { ...P1, content: ER }
+    expect(classifyDeploy(evidence({ approved: ER, emergency: [hash('another emergency')], after: release, settled: later(release) }))).toMatchObject({ case: 'A', reason: null, chk05: 'PASS', next: 'next-gate' })
   })
 })
 

@@ -199,6 +199,7 @@ describe('N13, N21: the API fails', () => {
     ['no ruleset name', release({ rulesetName: undefined })], ['no update time', release({ updateTime: undefined })],
     ['an update time that is not one', release({ updateTime: 'CANARY' })], ['an impossible time', release({ updateTime: '2026-99-99T00:00:00Z' })], ['30 February', release({ updateTime: '2026-02-30T00:00:00Z' })],
     ['a ruleset name that is a path', release({ rulesetName: `${RULESET}/../x` })],
+    ['a ruleset with no id', release({ rulesetName: `projects/${PROJECT}/rulesets/` })], ['a ruleset id with a space', release({ rulesetName: `${RULESET} ` })], ['a ruleset id with a dot', release({ rulesetName: `${RULESET}.x` })],
   ])('a release that is %s, exit 5', async (_, body) => {
     await expectFailure(setup({ release: [body] }), 'API_RESPONSE_INVALID', 5)
   })

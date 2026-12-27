@@ -25,6 +25,14 @@ export interface ActiveRelease {
   content: ContentSha256
 }
 
+/**
+ * The last part of `projects/<project>/rulesets/<id>`. Google does not say how
+ * an id is made up, so this asks only that it is one path segment of the
+ * characters ids have.
+ */
+export const isRulesetId = (value: unknown): value is string =>
+  typeof value === 'string' && /^[\w-]+$/.test(value)
+
 const record = (value: unknown): Record<string, unknown> => {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new RulesVerifyError('API_RESPONSE_INVALID')
   return value as Record<string, unknown>
@@ -65,13 +73,13 @@ export async function readActiveRelease(api: RulesApi, project: string, timeoutM
       throw new RulesVerifyError('API_RESPONSE_INVALID')
     }
     if (release.name !== releaseName) throw new RulesVerifyError('RELEASE_NAME_MISMATCH')
-    const ruleset = /^projects\/([^/]+)\/rulesets\/([\w-]+)$/.exec(release.rulesetName)
+    const ruleset = /^projects\/([^/]+)\/rulesets\/([^/]+)$/.exec(release.rulesetName)
     // Being a real timestamp is also what makes it safe to print
-    if (!ruleset || parseUtc(release.updateTime) === null) {
+    if (!ruleset || !isRulesetId(ruleset[2]) || parseUtc(release.updateTime) === null) {
       throw new RulesVerifyError('API_RESPONSE_INVALID')
     }
     if (ruleset[1] !== project) throw new RulesVerifyError('RULESET_PROJECT_MISMATCH')
-    return { rulesetName: release.rulesetName, rulesetId: ruleset[2]!, updateTime: release.updateTime }
+    return { rulesetName: release.rulesetName, rulesetId: ruleset[2], updateTime: release.updateTime }
   }
 
   const release = await readRelease()

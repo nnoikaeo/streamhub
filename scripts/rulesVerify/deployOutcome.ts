@@ -16,9 +16,14 @@
  * itself. It cannot tell whether the evidence is true. The person running the
  * release collects it, during a freeze on other deploys. `rules:verify` cannot
  * see the CLI, so it never calls this.
+ *
+ * The types below are a promise the caller makes. Evidence is typed in by a
+ * person or read from a file, so every value a result rests on is checked again
+ * here: two empty ids are equal, and equal must not mean the same release.
  */
 
-import type { ContentSha256 } from './content'
+import { isRulesetId } from './activeRelease'
+import { isContentSha256, type ContentSha256 } from './content'
 import { parseUtc } from './utcTime'
 
 /** Firebase documents up to ten minutes for new rules to reach every listener */
@@ -78,6 +83,12 @@ export type DeployCase = 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'G' | 'H' | 'I' | '
 
 export type OutcomeReason =
   | 'READING_MISSING'
+  /** A CLI result, functional result or actor that is not one of its values */
+  | 'EVIDENCE_INVALID'
+  /** A ruleset id or content hash that is missing or malformed */
+  | 'IDENTITY_INVALID'
+  /** The approved rules are also listed as ones that must not remain */
+  | 'APPROVAL_CONTRADICTS'
   | 'TIME_INVALID'
   | 'CLOCK_UNVERIFIED'
   | 'CHRONOLOGY_IMPOSSIBLE'
@@ -98,7 +109,7 @@ export interface DeployOutcome {
   case: DeployCase | null
   /** What decided the result; null for an ordinary A or B */
   reason: OutcomeReason | null
-  /** The CLI's own result, unchanged by anything found afterwards */
+  /** The CLI's own result, unchanged by anything found afterwards. `unknown` when the evidence holds no such result. */
   operation: DeployEvidence['cli']
   content: 'match' | 'mismatch' | 'unknown'
   /** `not-applicable`: the release did not move, so there is no activation to attribute */
@@ -124,9 +135,30 @@ export interface DeployOutcome {
 const sameTime = (a: string, b: string) => parseUtc(a) !== null && parseUtc(a) === parseUtc(b)
 const sameRelease = (a: ReleaseReading, b: ReleaseReading) => a.rulesetId === b.rulesetId && sameTime(a.updateTime, b.updateTime)
 
+const oneOf = (values: readonly unknown[], value: unknown) => values.includes(value)
+const CLI_RESULTS = ['succeeded', 'failed', 'unknown'] as const satisfies readonly DeployEvidence['cli'][]
+const FUNCTIONAL_RESULTS = ['passed', 'failed', 'not-run'] as const satisfies readonly DeployEvidence['functional'][]
+const ACTORS = ['this-run', 'other', 'unverified'] as const satisfies readonly ActivationRecord['actor'][]
+
+const hasIdentity = (r: ReleaseReading) => isRulesetId(r.rulesetId) && isContentSha256(r.content)
+
+/** Only null says "none". Anything else in its place, undefined included, has to be a real value. */
+function identityProblem(e: DeployEvidence, before: ReleaseReading, after: ReleaseReading): OutcomeReason | null {
+  const identified = hasIdentity(before) && hasIdentity(after)
+    && (e.settled === null || hasIdentity(e.settled ?? {}))
+    && (e.activation === null || isRulesetId(e.activation?.rulesetId))
+    && (e.createdRulesetId === null || isRulesetId(e.createdRulesetId))
+    && isContentSha256(e.approved)
+    // Spread, because `every` skips the holes in a list
+    && Array.isArray(e.emergency) && [...e.emergency].every(isContentSha256)
+  if (!identified) return 'IDENTITY_INVALID'
+  return e.emergency.includes(e.approved) ? 'APPROVAL_CONTRADICTS' : null
+}
+
 /** Why P1 and P2 do not show a settled release, or null when they do */
 export function propagationProblem(after: ReleaseReading, settled: ReleaseReading | null): OutcomeReason | null {
   if (!settled) return 'PROPAGATION_INCOMPLETE'
+  if (!hasIdentity(after) || !hasIdentity(settled)) return 'IDENTITY_INVALID'
   const [first, second] = [parseUtc(after.readAt), parseUtc(settled.readAt)]
   if (first === null || second === null) return 'TIME_INVALID'
   if (!sameRelease(after, settled) || after.content !== settled.content) return 'RELEASE_CHANGED'
@@ -139,6 +171,12 @@ export function propagationProblem(after: ReleaseReading, settled: ReleaseReadin
  * content looks.
  */
 function evidenceProblem(e: DeployEvidence, before: ReleaseReading, after: ReleaseReading): OutcomeReason | null {
+  // First, because every comparison below takes two equal ids for the same thing
+  const identity = identityProblem(e, before, after)
+  if (identity) return identity
+  const known = oneOf(CLI_RESULTS, e.cli) && oneOf(FUNCTIONAL_RESULTS, e.functional) && (e.activation === null || oneOf(ACTORS, e.activation.actor))
+  if (!known) return 'EVIDENCE_INVALID'
+
   const readings = [before, after, ...(e.settled ? [e.settled] : [])]
 
   // The operator's own sequence: P0, start, end, P1, P2
@@ -148,9 +186,10 @@ function evidenceProblem(e: DeployEvidence, before: ReleaseReading, after: Relea
     ...(e.functionalAt === null ? [] : [parseUtc(e.functionalAt)]),
     ...(e.activation ? [parseUtc(e.activation.updateTime)] : []),
   ]
-  const known = (times: (bigint | null)[]): times is bigint[] => times.every(t => t !== null)
-  if (!known(sequence) || !known(updates) || !known(extra)) return 'TIME_INVALID'
-  if (!e.clockSynchronized) return 'CLOCK_UNVERIFIED'
+  const areTimes = (times: (bigint | null)[]): times is bigint[] => times.every(t => t !== null)
+  if (!areTimes(sequence) || !areTimes(updates) || !areTimes(extra)) return 'TIME_INVALID'
+  // `true` itself: the text "false" is truthy
+  if (e.clockSynchronized !== true) return 'CLOCK_UNVERIFIED'
 
   // A ruleset never changes, and a release has one ruleset at one time
   for (const a of readings) {
@@ -210,14 +249,16 @@ function openCheck(e: DeployEvidence, after: ReleaseReading): OutcomeReason | nu
 }
 
 /**
- * First match wins: a reading is missing (G), the evidence is unusable, the
- * release changed while waiting (H), it is not this run's (J), the content is
- * wrong (I, E, F, C), the activation is contradictory or unproven, and only then
- * A, B or D.
+ * First match wins: a reading is missing (G), the evidence is unusable
+ * (identities before anything that compares them), the release changed while
+ * waiting (H), it is not this run's (J), the content is wrong (I, E, F, C), the
+ * activation is contradictory or unproven, and only then A, B or D.
  */
 export function classifyDeploy(e: DeployEvidence): DeployOutcome {
   const { before, after, settled } = e
-  const stop = { operation: e.cli, incident: true, next: 'stop' } as const
+  // Never repeats a value it does not know
+  const operation = oneOf(CLI_RESULTS, e.cli) ? e.cli : 'unknown'
+  const stop = { operation, incident: true, next: 'stop' } as const
   const unknown = { ...stop, content: 'unknown', attribution: 'unknown', effective: 'unknown' } as const
 
   if (!before || !after) return { ...unknown, case: 'G', reason: 'READING_MISSING', chk05: 'UNKNOWN' }
@@ -245,7 +286,7 @@ export function classifyDeploy(e: DeployEvidence): DeployOutcome {
 
   const open = openCheck(e, after)
   const effective = open ? 'pending' : 'approved'
-  const found = { operation: e.cli, content, attribution, effective } as const
+  const found = { operation, content, attribution, effective } as const
   const kind = attribution === 'unknown' ? null : e.cli === 'succeeded' ? 'A' : moved ? 'B' : 'D'
   const incident = kind !== 'A'
 
