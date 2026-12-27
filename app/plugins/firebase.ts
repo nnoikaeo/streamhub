@@ -1,5 +1,8 @@
 import { initializeApp } from 'firebase/app'
-import { getAuth, setPersistence, browserLocalPersistence, connectAuthEmulator } from 'firebase/auth'
+import {
+  initializeAuth, connectAuthEmulator, browserPopupRedirectResolver,
+  browserLocalPersistence, browserSessionPersistence, indexedDBLocalPersistence,
+} from 'firebase/auth'
 import { getFirestore, connectFirestoreEmulator } from 'firebase/firestore'
 import { getStorage } from 'firebase/storage'
 import { getFirebaseConfig } from '~/utils/firebase'
@@ -28,7 +31,15 @@ export default defineNuxtPlugin(() => {
     }
 
     const app = initializeApp(firebaseConfig)
-    const auth = getAuth(app)
+    // localStorage is named here, not through setPersistence() later: the SDK
+    // listens for other tabs on the first store only, and moving the session
+    // afterwards left that listener behind — a sign-out or another account in
+    // one tab never reached the others (PR-1c). The other stores are where a
+    // session may still be found, and the fallback.
+    const auth = initializeAuth(app, {
+      persistence: [browserLocalPersistence, indexedDBLocalPersistence, browserSessionPersistence],
+      popupRedirectResolver: browserPopupRedirectResolver,
+    })
     const db = getFirestore(app)
     const storage = getStorage(app)
 
@@ -38,15 +49,6 @@ export default defineNuxtPlugin(() => {
       connectFirestoreEmulator(db, fsHost!, Number(fsPort))
       console.warn(`🧪 [firebase] Emulator mode: project ${emulator.projectId}, Auth ${emulator.authHost}, Firestore ${emulator.firestoreHost}`)
     }
-
-    // Enable persistent session storage so auth state survives page refresh and across tabs
-    setPersistence(auth, browserLocalPersistence)
-      .then(() => {
-        console.log('✅ Firebase session persistence enabled')
-      })
-      .catch((error) => {
-        console.warn('⚠️  Session persistence unavailable:', error.message)
-      })
 
     console.log('✅ Firebase initialized successfully')
 

@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import logoImage from '../../../assets/images/logo.png'
-import type { InvitationAcceptResponse, InvitationVerifyData, InvitationVerifyResponse } from '~/types/invitation'
-import { POPUP_HINT_DELAY_MS, acceptedSessionUser, createAttemptGuard } from '~/utils/inviteAccept'
+import type { InvitationVerifyData, InvitationVerifyResponse } from '~/types/invitation'
+import { POPUP_HINT_DELAY_MS, acceptErrorMessage, createAttemptGuard, createInviteCheck, matchesInvitation } from '~/utils/inviteAccept'
+import { SESSION_NOTICES } from '~/utils/errorMessages'
 
 definePageMeta({
   layout: false,
@@ -9,109 +10,146 @@ definePageMeta({
 })
 
 const route = useRoute()
-const code = route.query.code as string
+/** The page stays when only the query changes, so this is read again */
+const code = computed(() => typeof route.query.code === 'string' ? route.query.code : '')
+
+/** Counts the links opened on this page. The same link opened again is another one. */
+let link = 0
+/** For something started now: false for good once another link has been opened */
+const forThisLink = () => {
+  const mine = link
+  return () => mine === link
+}
 
 const { apiBase: getApiBase } = useServiceMode()
 const apiBase = getApiBase('invitations')
 
 const authStore = useAuthStore()
-const permissionsStore = usePermissionsStore()
+const { session, initAuth, signInWithGoogle } = useAuth()
+/** Who is signed in to Google here, with or without a profile */
+const identity = computed(() => authStore.user ?? authStore.pendingIdentity)
+/** The address that did not match, kept after its session is gone */
+const mismatchEmail = ref('')
 const invitation = ref<InvitationVerifyData | null>(null)
 const errorMessage = ref('')
-const status = ref<'loading' | 'valid' | 'invalid' | 'expired' | 'cancelled' | 'already_accepted' | 'email_mismatch' | 'processing' | 'success' | 'error'>('loading')
+const status = ref<'loading' | 'valid' | 'invalid' | 'expired' | 'cancelled' | 'already_accepted' | 'email_mismatch' | 'processing' | 'success' | 'registered' | 'unresolved' | 'error'>('loading')
+
+const inviteCheck = createInviteCheck(session(), invitationCode =>
+  $fetch<InvitationVerifyResponse>(`${apiBase}/verify`, { query: { code: invitationCode } }))
 
 // Phase 1: Verify invitation (read-only)
 const verifyInvitation = async () => {
-  if (!code) {
-    status.value = 'invalid'
-    errorMessage.value = 'ไม่พบรหัสคำเชิญ'
+  const answer = await inviteCheck.run(code.value)
+  if (!alive || !answer) return
+  switch (answer.status) {
+    case 'valid':
+      invitation.value = answer.data
+      await checkEmailMatch()
+      return
+    case 'already_accepted':
+      // Used, but not necessarily by whoever is here. Someone with an account
+      // can go in; the link says no more than that.
+      status.value = authStore.user ? 'registered' : 'already_accepted'
+      return
+    case 'expired':
+    case 'cancelled':
+      status.value = answer.status
+      return
+    case 'failed':
+      status.value = 'error'
+      errorMessage.value = 'ไม่สามารถตรวจสอบคำเชิญได้ กรุณาลองใหม่อีกครั้ง'
+      return
+    default:
+      status.value = 'invalid'
+      errorMessage.value = answer.status === 'no-code' ? 'ไม่พบรหัสคำเชิญ' : 'ไม่พบคำเชิญหรือคำเชิญไม่ถูกต้อง'
+  }
+}
+
+/** Is the person signed in the one invited? Someone with a profile stays signed in either way. */
+const checkEmailMatch = async () => {
+  if (!invitation.value) return
+  if (identity.value && !matchesInvitation(identity.value.email, invitation.value.email)) {
+    mismatchEmail.value = identity.value.email ?? ''
+    status.value = 'email_mismatch'
+    // Compared with the person here now, whoever was here when the link was looked up
+    await session().dropPending(undefined, forThisLink())
     return
   }
-
-  try {
-    const response = await $fetch<InvitationVerifyResponse>(`${apiBase}/verify`, {
-      query: { code }
-    })
-
-    if (response.status === 'valid') {
-      invitation.value = response.data
-      checkEmailMatch()
-    } else if (response.status === 'already_accepted') {
-      status.value = 'already_accepted'
-    } else if (response.status === 'expired') {
-      status.value = 'expired'
-    } else if (response.status === 'cancelled') {
-      status.value = 'cancelled'
-    } else {
-      status.value = 'invalid'
-      errorMessage.value = 'ไม่พบคำเชิญหรือคำเชิญไม่ถูกต้อง'
-    }
-  } catch (err: unknown) {
-    console.error('Failed to verify invitation:', err)
-    status.value = 'error'
-    errorMessage.value = 'ไม่สามารถตรวจสอบคำเชิญได้ กรุณาลองใหม่อีกครั้ง'
-  }
+  status.value = 'valid'
 }
 
-// Check if current user email matches invitation email
-const checkEmailMatch = () => {
-  if (!invitation.value) return
-
-  if (authStore.isAuthenticated) {
-    if (authStore.user?.email?.toLowerCase() === invitation.value.email.toLowerCase()) {
-      status.value = 'valid'
-    } else {
-      status.value = 'email_mismatch'
+let enterTimer: ReturnType<typeof setTimeout> | undefined
+/** On to the app, unless the page is left or the account changes first */
+const enterSoon = () => {
+  const context = session().capture()
+  clearTimeout(enterTimer)
+  enterTimer = setTimeout(() => {
+    if (alive && context && session().verdict(context) !== 'stale') {
+      void navigateTo('/dashboard/discover', { external: session().needsNewDocument() })
     }
-  } else {
-    status.value = 'valid'
-  }
+  }, 2000)
 }
 
-// Phase 2: Accept invitation
+// Phase 2: Accept invitation. The session sends it and looks for the answer;
+// this page only shows what came of it, if it is still here.
 const handleAccept = async () => {
   status.value = 'processing'
+  // A refusal ends a session with no profile, and the address with it
+  mismatchEmail.value = identity.value?.email ?? ''
+  const wanted = forThisLink()
+  const outcome = await session().accept(code.value, { wanted })
+  if (!alive || !wanted()) return
 
-  try {
-    // The server takes who is accepting from this token, not from the body
-    const token = await useAuth().getIdToken()
-    if (!token) {
-      status.value = 'error'
-      errorMessage.value = 'ไม่พบการลงชื่อเข้า กรุณาลงชื่อเข้าด้วย Google อีกครั้ง'
-      return
-    }
-    const response = await $fetch<InvitationAcceptResponse>(`${apiBase}/accept`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${token}` },
-      body: {
-        invitationCode: code,
-        uid: authStore.user?.uid,
-        email: authStore.user?.email,
-        displayName: authStore.user?.displayName,
-        photoURL: authStore.user?.photoURL
-      }
-    })
-
-    if (response.success) {
-      // Same session user as useAuth's auto-accept: name and groups from the
-      // profile the server just wrote, not the Google account (BUG-044).
-      const userData = acceptedSessionUser(authStore.user!, response.data.user)
-      authStore.setUser(userData)
-      permissionsStore.initializePermissions(userData)
-      authStore.setAuthError(null)
+  switch (outcome.kind) {
+    case 'accepted':
       status.value = 'success'
-      setTimeout(() => navigateTo('/dashboard/discover'), 2000)
-    } else if (response.error === 'Email mismatch') {
-      status.value = 'email_mismatch'
-    } else {
+      enterSoon()
+      return
+    case 'registered':
+      status.value = 'registered'
+      return
+    case 'unresolved':
+      status.value = 'unresolved'
+      return
+    case 'refused':
+      if (outcome.error === 'Email mismatch') {
+        status.value = 'email_mismatch'
+        return
+      }
       status.value = 'error'
-      errorMessage.value = response.message || response.error || 'ไม่สามารถยืนยันคำเชิญได้ กรุณาลองใหม่อีกครั้ง'
-    }
-  } catch (err: unknown) {
-    console.error('Failed to accept invitation:', err)
-    status.value = 'error'
-    errorMessage.value = 'ไม่สามารถยืนยันคำเชิญได้ กรุณาลองใหม่อีกครั้ง'
+      errorMessage.value = acceptErrorMessage(outcome.error)
+      return
+    case 'disabled':
+      status.value = 'error'
+      errorMessage.value = SESSION_NOTICES.disabled.message
+      return
+    case 'not-sent':
+      // Not looked at yet, so pressing again is safe — while still signed in
+      if (identity.value) {
+        status.value = 'valid'
+        errorMessage.value = SESSION_NOTICES.unavailable.message
+        return
+      }
+      status.value = 'error'
+      errorMessage.value = SESSION_NOTICES[authStore.session.notice ?? 'session'].message
+      return
+    case 'stale':
+      await checkEmailMatch()
   }
+}
+
+/** After an accept whose answer was lost: look again, and offer the button if nothing came of it */
+const recheck = async () => {
+  status.value = 'processing'
+  const wanted = forThisLink()
+  const result = await session().retry()
+  if (!alive || !wanted()) return
+  if (result.kind === 'active') status.value = 'registered'
+  else if (result.kind === 'refused' && result.notice === 'unavailable') status.value = 'unresolved'
+  else if (result.kind === 'refused') {
+    status.value = 'error'
+    errorMessage.value = SESSION_NOTICES[result.notice].message
+  } else await verifyInvitation()
 }
 
 // Waiting on Google's popup. Firebase cannot tell when that popup is closed
@@ -122,6 +160,7 @@ const awaitingPopup = ref(false)
 const popupSlow = ref(false)
 let popupHintTimer: ReturnType<typeof setTimeout> | undefined
 const signInAttempts = createAttemptGuard()
+let alive = true
 
 const stopPopupWait = () => {
   clearTimeout(popupHintTimer)
@@ -134,18 +173,20 @@ const stopPopupWait = () => {
 // and fails its promise, which the attempt guard then ignores.
 const signInAndAccept = async () => {
   const attempt = signInAttempts.start()
-  const { signInWithGoogle } = useAuth()
+  errorMessage.value = ''
   stopPopupWait()
   status.value = 'processing'
   awaitingPopup.value = true
   popupHintTimer = setTimeout(() => { popupSlow.value = true }, POPUP_HINT_DELAY_MS)
 
-  const result = await signInWithGoogle({ skipAutoAccept: true })
+  const result = await signInWithGoogle({ invite: { alive: () => alive } })
   if (!signInAttempts.isCurrent(attempt)) return
   stopPopupWait()
 
   if (!result.success) {
-    if (result.error) {
+    if (result.error && authStore.session.phase === 'unavailable') {
+      status.value = 'unresolved'
+    } else if (result.error) {
       status.value = 'error'
       errorMessage.value = result.error
     } else {
@@ -155,29 +196,35 @@ const signInAndAccept = async () => {
     return
   }
   // Signed in — check email match then accept
-  if (authStore.user?.email?.toLowerCase() === invitation.value?.email?.toLowerCase()) {
-    await handleAccept()
-  } else {
-    status.value = 'email_mismatch'
-  }
+  if (matchesInvitation(identity.value?.email, invitation.value?.email)) await handleAccept()
+  else await checkEmailMatch()
 }
 
 onBeforeUnmount(() => {
+  alive = false
+  inviteCheck.reset()
   signInAttempts.reset()
   stopPopupWait()
+  clearTimeout(enterTimer)
+  // Leaving without accepting: someone with no profile has no reason to stay
+  // signed in. Someone with one keeps their session.
+  void session().leaveInvite()
 })
 
-// Sign out and reset to valid state
+const signingOut = computed(() => authStore.session.phase === 'ending')
+const unresolvedNotice = computed(() => SESSION_NOTICES[authStore.session.notice ?? 'accept-unresolved'])
+const signOutFailed = computed(() => authStore.session.phase === 'end-failed')
+
+/** Sign out here, on this page, to come back with the invited account */
 const handleSignOutAndRetry = async () => {
-  const { logout } = useAuth()
-  try {
-    await logout()
-    // Don't redirect — stay on this page
-    status.value = 'valid'
-  } catch {
-    // Even if logout fails, reset status
-    status.value = 'valid'
-  }
+  const wanted = forThisLink()
+  await session().logout(true)
+  if (alive && wanted() && !signOutFailed.value && !identity.value) status.value = 'valid'
+}
+const handleRetrySignOut = async () => {
+  const wanted = forThisLink()
+  await session().retryEnd()
+  if (alive && wanted() && !signOutFailed.value && invitation.value) status.value = 'valid'
 }
 
 // แปลชื่อ role เป็นภาษาไทย
@@ -190,18 +237,32 @@ const formatRole = (role: string) => {
   return roleMap[role] || role
 }
 
-// Re-check email match when auth state changes after invitation is loaded
-watch(() => authStore.isAuthenticated, () => {
-  if (invitation.value && (status.value === 'valid' || status.value === 'email_mismatch')) {
-    checkEmailMatch()
-  }
+// Someone signed in, or the pending session ended, while this page was open.
+// A mismatch stays on screen: its own sign-out must not turn it into "valid".
+watch(() => identity.value?.uid, (uid) => {
+  if (!uid) return
+  if (invitation.value && (status.value === 'valid' || status.value === 'email_mismatch')) void checkEmailMatch()
+  // An invitation nobody can use: the answer has to be found out for them too
+  else if (['invalid', 'expired', 'cancelled', 'already_accepted'].includes(status.value)) void verifyInvitation()
+})
+
+// Another link opened in this tab. Nothing under way for the last one counts.
+watch(code, () => {
+  link++
+  inviteCheck.reset()
+  signInAttempts.reset()
+  stopPopupWait()
+  clearTimeout(enterTimer)
+  invitation.value = null
+  errorMessage.value = ''
+  mismatchEmail.value = ''
+  status.value = 'loading'
+  void verifyInvitation()
 })
 
 onMounted(async () => {
-  const { initAuth } = useAuth()
-  // Always call initAuth — SSR hydrates loading=false before client Firebase auth initializes
   await initAuth()
-  await verifyInvitation()
+  if (alive) await verifyInvitation()
 })
 </script>
 
@@ -214,8 +275,15 @@ onMounted(async () => {
       </div>
 
       <ClientOnly>
+        <!-- The sign-out has not been confirmed: nothing else until it is -->
+        <div v-if="signOutFailed" class="text-center" role="alert">
+          <h2 class="text-xl font-bold text-slate-900 mb-2">{{ SESSION_NOTICES['sign-out-pending'].title }}</h2>
+          <p class="text-slate-600 mb-5">{{ SESSION_NOTICES['sign-out-pending'].message }}</p>
+          <button class="invite-button" @click="handleRetrySignOut">ลองออกจากระบบอีกครั้ง</button>
+        </div>
+
         <!-- Loading State -->
-        <div v-if="status === 'loading'" class="text-center">
+        <div v-else-if="status === 'loading'" class="text-center">
           <div class="flex justify-center mb-4">
             <div class="animate-spin rounded-full h-10 w-10 border-4 border-slate-200 border-t-blue-500" />
           </div>
@@ -223,7 +291,7 @@ onMounted(async () => {
         </div>
 
         <!-- Valid: Not logged in -->
-        <div v-else-if="status === 'valid' && !authStore.isAuthenticated" class="text-center">
+        <div v-else-if="status === 'valid' && !identity" class="text-center">
           <div class="mb-4">
             <div class="inline-flex items-center justify-center w-14 h-14 rounded-full bg-blue-50 mb-3">
               <svg class="w-7 h-7 text-blue-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -261,7 +329,7 @@ onMounted(async () => {
         </div>
 
         <!-- Valid: Logged in, email matches -->
-        <div v-else-if="status === 'valid' && authStore.isAuthenticated" class="text-center">
+        <div v-else-if="status === 'valid' && identity" class="text-center">
           <div class="mb-4">
             <div class="inline-flex items-center justify-center w-14 h-14 rounded-full bg-green-50 mb-3">
               <svg class="w-7 h-7 text-green-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -284,8 +352,9 @@ onMounted(async () => {
           </div>
 
           <p class="text-sm text-slate-500 mb-4">
-            ลงชื่อเข้าเป็น: <span class="font-medium text-slate-700">{{ authStore.user?.email }}</span>
+            ลงชื่อเข้าเป็น: <span class="font-medium text-slate-700">{{ identity.email }}</span>
           </p>
+          <p v-if="errorMessage" class="text-sm text-red-600 mb-4" role="alert">{{ errorMessage }}</p>
 
           <button class="invite-button invite-button--accept" @click="handleAccept">
             <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -306,7 +375,7 @@ onMounted(async () => {
             <h2 class="text-xl font-bold text-slate-900 mb-2">อีเมลไม่ตรงกัน</h2>
             <p class="text-slate-600 mb-3">
               คุณลงชื่อเข้าด้วย
-              <span class="font-semibold text-slate-800">{{ authStore.user?.email }}</span>
+              <span class="font-semibold text-slate-800">{{ mismatchEmail }}</span>
             </p>
             <p class="text-slate-600">
               แต่คำเชิญนี้ส่งถึง
@@ -314,7 +383,11 @@ onMounted(async () => {
             </p>
           </div>
 
-          <button class="invite-button invite-button--warning" @click="handleSignOutAndRetry">
+          <!-- Already signed out (no account here): straight to the right one -->
+          <button v-if="!identity" class="invite-button" :disabled="signingOut" @click="signInAndAccept">
+            ลงชื่อเข้าด้วยบัญชีที่ได้รับเชิญ
+          </button>
+          <button v-else class="invite-button invite-button--warning" :disabled="signingOut" @click="handleSignOutAndRetry">
             <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
             </svg>
@@ -358,6 +431,24 @@ onMounted(async () => {
             <h2 class="text-xl font-bold text-green-700 mb-2">ยินดีต้อนรับ!</h2>
             <p class="text-slate-600">ตั้งค่าบัญชีของคุณเรียบร้อยแล้ว กำลังนำคุณเข้าสู่ระบบ...</p>
           </div>
+        </div>
+
+        <!-- Has an account. Says nothing about which invitation made it. -->
+        <div v-else-if="status === 'registered'" class="text-center">
+          <h2 class="text-xl font-bold text-slate-900 mb-2">บัญชีของคุณเข้าสู่ระบบได้แล้ว</h2>
+          <p class="text-slate-600 mb-5">
+            ลงชื่อเข้าเป็น <span class="font-medium text-slate-700">{{ identity?.email }}</span>
+          </p>
+          <NuxtLink to="/dashboard/discover" :external="session().needsNewDocument()" class="invite-link">
+            ไปที่หน้าหลัก
+          </NuxtLink>
+        </div>
+
+        <!-- The answer was lost, or who they are here could not be read -->
+        <div v-else-if="status === 'unresolved'" class="text-center" role="alert">
+          <h2 class="text-xl font-bold text-slate-900 mb-2">{{ unresolvedNotice.title }}</h2>
+          <p class="text-slate-600 mb-5">{{ unresolvedNotice.message }}</p>
+          <button class="invite-button" @click="recheck">ตรวจอีกครั้ง</button>
         </div>
 
         <!-- Already Accepted -->

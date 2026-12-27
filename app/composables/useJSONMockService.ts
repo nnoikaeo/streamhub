@@ -23,6 +23,7 @@ import type {
   SavePermissionsResponse,
 } from '~/types/dashboard'
 import type { IDashboardService } from '~/composables/useDashboardService'
+import { requestEmbedUrl, type EmbedOutcome, type EmbedRequestOptions } from '~/utils/authFailure'
 
 /**
  * The $fetch options this service passes through `fetchWithAuth`, which fills in
@@ -355,32 +356,16 @@ export class JSONMockService implements IDashboardService {
    * Request a one-time proxy URL for a dashboard embed (server URL proxy).
    * Returns a short-lived /api/embed/{token} URL — the real Looker URL never reaches the client.
    */
-  async getDashboardEmbedUrl(dashboardId: string): Promise<string | null> {
-    try {
-      this.log('getDashboardEmbedUrl (proxy):', dashboardId)
-
-      const authStore = useAuthStore()
-      const uid = authStore.user?.uid
-
-      const response = await this.fetchWithAuth<{ success: boolean; data?: { token: string; proxyUrl: string } }>('/api/embed/request', {
-        method: 'POST',
-        body: { dashboardId },
-        query: uid ? { uid } : {},
-      })
-
-      if (response.success && response.data?.proxyUrl) {
-        return response.data.proxyUrl
-      }
-
-      return null
-    } catch (error: unknown) {
-      if (getErrorStatus(error) === 403) {
-        console.error('🚫 [JSONMockService] Embed URL access denied')
-      } else {
-        console.error('❌ [JSONMockService] getDashboardEmbedUrl error:', error)
-      }
-      return null
-    }
+  async getDashboardEmbedUrl(dashboardId: string, options?: EmbedRequestOptions): Promise<EmbedOutcome> {
+    this.log('getDashboardEmbedUrl:', dashboardId)
+    const uid = useAuthStore().user?.uid
+    return requestEmbedUrl(useAuth().session().request, headers => $fetch('/api/embed/request', {
+      method: 'POST',
+      retry: 0,
+      body: { dashboardId },
+      query: uid ? { uid } : {},
+      headers,
+    }), options)
   }
 
   /**

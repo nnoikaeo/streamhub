@@ -8,7 +8,7 @@
  */
 
 import { describe, it, expect } from 'vitest'
-import { safeReturnTo, shouldRemember, DEFAULT_LANDING } from '../../app/utils/returnTo'
+import { loginUrl, safeReturnTo, shouldRemember, DEFAULT_LANDING } from '../../app/utils/returnTo'
 
 describe('shouldRemember', () => {
   it('remembers a protected route the user was actually trying to reach', () => {
@@ -70,5 +70,71 @@ describe('safeReturnTo', () => {
 
   it('honours a caller-supplied fallback', () => {
     expect(safeReturnTo('https://evil.example', '/dashboard/discover')).toBe('/dashboard/discover')
+  })
+})
+
+// PR-1c: the session code hands the result to location.replace, so the path is
+// parsed, and the query is kept by route, key and value.
+describe('safeReturnTo — path (PR-1c)', () => {
+  it.each([
+    '/login/', '/Login', '/LOGIN?x=1', '/%6Cogin', '/login/x',
+    '/invite/accept?code=123e4567-e89b-42d3-a456-426614174000', '/INVITE/accept', '/invite',
+    '/\t/evil.example', '/\n/evil.example', '/a\\b', '/dashboard/../login', '/./', '/%zz',
+    '/dashboard/view/a%2Fb', '/dashboard/view/someone@example.com', '/dashboard/view/aaa.bbb.ccc',
+    `/dashboard/view/${'x'.repeat(129)}`, `/dashboard?${'x'.repeat(2048)}`,
+  ])('refuses %j', (path) => {
+    expect(safeReturnTo(path)).toBe(DEFAULT_LANDING)
+  })
+
+  it.each([
+    '/dashboard', '/dashboard/discover', '/dashboard/view/dash_1', '/profile', '/admin/users',
+    '/admin/explorer/folder_1700000000000', '/manage/explorer/folder-a', '/admin/permissions?folder=f_1', '/manage/permissions?dashboard=dash_1',
+    '/dashboard/discover?filter=my&type=sheet&company=STTH&folder=f_1&tag=tag_1,tag_2',
+  ])('keeps %j as it is', (path) => {
+    expect(safeReturnTo(path)).toBe(path)
+  })
+
+  it('drops the hash', () => {
+    expect(safeReturnTo('/dashboard#access_token=x')).toBe('/dashboard')
+  })
+})
+
+describe('safeReturnTo — query (T15, T38)', () => {
+  it('T15: a nested returnTo, a code, a reason, a token or an address never comes along', () => {
+    expect(safeReturnTo('/admin/permissions?dashboard=d1&returnTo=/admin/users&reason=revoked&code=c&token=t&email=a@b.c&uid=u'))
+      .toBe('/admin/permissions?dashboard=d1')
+  })
+
+  it('T38: a key only counts on its own route', () => {
+    expect(safeReturnTo('/dashboard/discover?dashboard=d1')).toBe('/dashboard/discover')
+    expect(safeReturnTo('/admin/users?folder=f1')).toBe('/admin/users')
+  })
+
+  it.each([
+    'filter=all', 'type=ALL', 'company=a@b.c', 'company=', 'folder=aaa.bbb.ccc', 'folder=a/b', `folder=${'x'.repeat(129)}`,
+    'tag=ok,no@no', 'tag=a,,b', `tag=${Array.from({ length: 21 }, (_, i) => `t${i}`).join(',')}`,
+  ])('T38: drops %s and keeps the rest', (bad) => {
+    const good = bad.startsWith('type') ? 'filter=my' : 'type=sheet'
+    expect(safeReturnTo(`/dashboard/discover?${bad}&${good}`)).toBe(`/dashboard/discover?${good}`)
+  })
+
+  it('T38: a repeated key is dropped whole, not guessed', () => {
+    expect(safeReturnTo('/admin/permissions?dashboard=d1&dashboard=d2')).toBe('/admin/permissions')
+    expect(safeReturnTo('/admin/permissions?dashboard=d1&dashboard=d1&folder=f1')).toBe('/admin/permissions?folder=f1')
+  })
+})
+
+describe('loginUrl', () => {
+  it('carries a reason and a checked way back', () => {
+    expect(loginUrl('revoked', '/admin/permissions?dashboard=d1&code=c')).toBe('/login?reason=revoked&returnTo=%2Fadmin%2Fpermissions%3Fdashboard%3Dd1')
+  })
+  it('leaves out what is not there, or not allowed', () => {
+    expect(loginUrl(null)).toBe('/login')
+    expect(loginUrl('session', '/invite/accept?code=c')).toBe('/login?reason=session')
+    expect(loginUrl('session', '/login?returnTo=/admin')).toBe('/login?reason=session')
+  })
+  it('survives the round trip through the login page', () => {
+    const url = new URL(loginUrl('session', '/dashboard/discover?tag=t1,t2&filter=my'), 'http://x')
+    expect(safeReturnTo(url.searchParams.get('returnTo'))).toBe('/dashboard/discover?filter=my&tag=t1,t2')
   })
 })

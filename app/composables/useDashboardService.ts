@@ -13,6 +13,7 @@
  * const dashboards = await dashboardService.getDashboards(userId)
  */
 
+import type { EmbedOutcome, EmbedRequestOptions } from '~/utils/authFailure'
 import type {
   User,
   Folder,
@@ -108,9 +109,10 @@ export interface IDashboardService {
   getDashboard(dashboardId: string): Promise<Dashboard | null>
 
   /**
-   * Get embed URL for a dashboard (requires authentication + access check)
+   * Ask for a proxy URL to embed (requires authentication + access check).
+   * Failures come back as values: the page has to tell them apart.
    */
-  getDashboardEmbedUrl(dashboardId: string): Promise<string | null>
+  getDashboardEmbedUrl(dashboardId: string, options?: EmbedRequestOptions): Promise<EmbedOutcome>
 
   /**
    * Get dashboards in specific folder (accessible to user)
@@ -317,9 +319,9 @@ export const useDashboardService = (): IDashboardService => {
           return service.getDashboard(dashboardId)
         }
 
-        async getDashboardEmbedUrl(dashboardId: string) {
+        async getDashboardEmbedUrl(dashboardId: string, options?: EmbedRequestOptions) {
           const service = await this.initFirestoreService()
-          return service.getDashboardEmbedUrl(dashboardId)
+          return service.getDashboardEmbedUrl(dashboardId, options)
         }
 
         async getDashboardsByFolder(folderId: string, userId: string) {
@@ -468,9 +470,9 @@ export const useDashboardService = (): IDashboardService => {
           return service.getDashboard(dashboardId)
         }
 
-        async getDashboardEmbedUrl(dashboardId: string) {
+        async getDashboardEmbedUrl(dashboardId: string, options?: EmbedRequestOptions) {
           const service = await this.initJsonService()
-          return service.getDashboardEmbedUrl(dashboardId)
+          return service.getDashboardEmbedUrl(dashboardId, options)
         }
 
         async getDashboardsByFolder(folderId: string, userId: string) {

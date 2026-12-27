@@ -43,6 +43,7 @@ import type {
   SavePermissionsResponse,
 } from '~/types/dashboard'
 import type { IDashboardService } from '~/composables/useDashboardService'
+import { requestEmbedUrl, type EmbedOutcome, type EmbedRequestOptions } from '../utils/authFailure'
 
 // ============================================================================
 // HELPERS
@@ -269,30 +270,16 @@ export class FirestoreService implements IDashboardService {
     }
   }
 
-  async getDashboardEmbedUrl(dashboardId: string): Promise<string | null> {
-    try {
-      this.log('getDashboardEmbedUrl:', dashboardId)
-
-      // Use server proxy endpoint (same as JSONMockService)
-      const authStore = useAuthStore()
-      const uid = authStore.user?.uid
-
-      const authHeaders = await this.getAuthHeaders()
-      const response = await $fetch<{ success: boolean; data?: { proxyUrl: string } }>('/api/embed/request', {
-        method: 'POST',
-        body: { dashboardId },
-        query: uid ? { uid } : {},
-        headers: authHeaders,
-      })
-
-      if (response.success && response.data?.proxyUrl) {
-        return response.data.proxyUrl
-      }
-      return null
-    } catch (error) {
-      console.error('❌ [FirestoreService] getDashboardEmbedUrl error:', error)
-      return null
-    }
+  async getDashboardEmbedUrl(dashboardId: string, options?: EmbedRequestOptions): Promise<EmbedOutcome> {
+    this.log('getDashboardEmbedUrl:', dashboardId)
+    const uid = useAuthStore().user?.uid
+    return requestEmbedUrl(useAuth().session().request, headers => $fetch('/api/embed/request', {
+      method: 'POST',
+      retry: 0,
+      body: { dashboardId },
+      query: uid ? { uid } : {},
+      headers,
+    }), options)
   }
 
   async getDashboardsByFolder(folderId: string, userId: string): Promise<Dashboard[]> {

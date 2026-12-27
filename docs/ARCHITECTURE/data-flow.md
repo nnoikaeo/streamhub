@@ -18,13 +18,13 @@ login.vue
   └─ useAuth().signInWithGoogle()
        └─ signInWithPopup(auth, GoogleAuthProvider)   ← popup, not redirect
             └─ Google consent
-                 └─ onAuthStateChanged fires
+                 └─ onIdTokenChanged fires; users/{uid} is read
                       └─ authStore.setUser()
                            └─ middleware/auth.ts lets the route through
 ```
 
 The popup is the failure surface: a blocked popup gives `auth/popup-blocked` and nothing else
-happens. `browserLocalPersistence` is set in `app/plugins/firebase.ts`, so a refresh restores
+happens. `app/plugins/firebase.ts` keeps the session in localStorage, so a refresh restores
 the session without a second popup. Details and the `authDomain` caveat:
 [authentication.md](../GUIDES/authentication.md).
 
