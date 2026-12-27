@@ -615,12 +615,12 @@ Function มี 60 วินาที แอปวางแผนไว้ 50 �
   - หน้า `/admin/users` ห้ามรายการที่มาช้าเขียนทับตารางไม่ได้ ทำได้เพียงตรวจพบและเตือน เพราะ `useAdminResource` ใช้ร่วมกันหลายหน้า
   - การโหลดใหม่ที่ตรวจกับ server อ่าน Firestore ประมาณ 2N เมื่อ N คือจำนวนบัญชี เดิมประมาณ 1N
   - `requireActiveAdmin` ตอบ 403 เมื่ออ่านโปรไฟล์ผู้เรียกไม่ได้ ตามพฤติกรรมเดิม
-  - หน้าแดชบอร์ดยังไม่บอกสาเหตุของ 401 และ 503 จนถึง [PR-1c](#pr-1c-as-built)
+  - ณ PR นี้ หน้าแดชบอร์ดยังไม่บอกสาเหตุของ 401 และ 503 (แก้ภายหลังใน [PR-1c](#pr-1c-as-built) [#573](https://github.com/nnoikaeo/streamhub/pull/573) ซึ่ง merge เข้า `develop` แล้ว)
   - ณ PR นี้ F122 ยังอยู่ที่ check-sharing การตรวจ revocation ไม่ได้แก้ข้อนี้ (แก้ภายหลังใน [F122](#f122-as-built) [#571](https://github.com/nnoikaeo/streamhub/pull/571) ซึ่ง merge เข้า `develop` แล้ว)
 
 #### ต้องทำก่อนและหลัง Rel-1
 
-1. F122 (OD-7) และ PR-1c ต้องเข้า `develop` ก่อน [F122](#f122-as-built) เข้าแล้วใน [#571](https://github.com/nnoikaeo/streamhub/pull/571) ส่วน [PR-1c](#pr-1c-as-built) พัฒนาแล้ว ยังไม่ได้เข้า `develop`
+1. F122 (OD-7) และ PR-1c ต้องเข้า `develop` ก่อน **ครบแล้ว:** [F122](#f122-as-built) ใน [#571](https://github.com/nnoikaeo/streamhub/pull/571) และ [PR-1c](#pr-1c-as-built) ใน [#573](https://github.com/nnoikaeo/streamhub/pull/573) ข้อนี้เป็นเงื่อนไขด้าน Development เท่านั้น ข้ออื่นยังต้องทำ และ Rel-1 ยังไม่ได้รับอนุมัติ
 2. เจ้าของตรวจสิทธิ์ของ service account ที่ function ใช้ (OD-8) ผลของการขาดแต่ละสิทธิ์ต่างกัน
    - `firebaseauth.users.get`: ถ้าอ่านบัญชี Auth ไม่ได้ การตรวจ revocation อาจล้ม และ route ใน D6 ตอบ 503
    - `firebaseauth.users.update`: ถ้า revoke ไม่สำเร็จหลัง commit แล้ว PUT ยังตอบ 200 พร้อม warning เมื่อแอปยังส่งคำตอบได้ ส่วน Retry อาจตอบ 503
@@ -639,7 +639,7 @@ Function มี 60 วินาที แอปวางแผนไว้ 50 �
 | Deployed to Production | ไม่พบ deployment จากการ merge นี้ |
 | Production Verified | ยัง |
 
-การ merge นี้ทำให้เงื่อนไขด้าน implementation ของ OD-7 ครบ การปิด finding F122 อย่างเป็นทางการเป็นการยืนยันของเจ้าของแยกต่างหาก
+การ merge นี้ทำให้เงื่อนไขด้าน implementation ของ OD-7 ครบ เจ้าของยืนยันแล้วว่า finding F122 ปิดที่ระดับ Development (CLOSED AT DEVELOPMENT LEVEL)
 
 #### หลักฐาน merge ของ F122
 
@@ -724,7 +724,42 @@ F122 คือสองจุดที่ตรวจสถานะบัญช
 
 ### PR-1c as built
 
-สถานะ: พัฒนาและทดสอบในเครื่องแล้ว (27 ธ.ค. 2569) ยังไม่เปิด PR ยังไม่ merge ยังไม่ release และไม่ได้ตรวจ production
+| ขั้น | สถานะ (27 ธ.ค. 2569) |
+|---|---|
+| Developer Validation | เสร็จ ในเครื่องด้วยข้อมูลสังเคราะห์และ emulator |
+| Final Independent Development Verification | ผ่านที่ head `a8f34a5` พร้อมข้อสังเกตที่ไม่ขวาง หลังแก้สามรอบก่อนเปิด PR |
+| Independent Pre-Merge Review | ผ่าน พร้อมข้อสังเกตที่ไม่ขวาง |
+| Merged into `develop` | ใช่ 11:08:08 ICT (04:08:08 UTC) [#573](https://github.com/nnoikaeo/streamhub/pull/573), squash `e86e012` |
+| Independent Post-Merge Review | ผ่าน พร้อมข้อสังเกตที่ไม่ขวาง |
+| Released to `main` | ยัง |
+| Deployed to Production | ไม่พบ deployment จากการ merge นี้ |
+| Production Verified | ยัง |
+
+#### หลักฐาน merge ของ PR-1c
+
+| รายการ | ค่า |
+|---|---|
+| Base ที่อนุมัติ | `8281ed642fd39c1253a95842e470024de9439f1b` |
+| Head ที่อนุมัติ | `a8f34a5dd74148b5415df96f5279f9a37d9d8298` |
+| Tree ที่อนุมัติ | `75329be56bfa555c66611523f1263e5fa90ecc5b` |
+| Merge commit | `e86e0129b49b8b96f8dc84d6fe1b53941522c089` |
+| Parent ของ merge commit | `8281ed642fd39c1253a95842e470024de9439f1b` ตัวเดียว ตรงกับ base ที่อนุมัติ |
+| Tree ของ merge commit | `75329be56bfa555c66611523f1263e5fa90ecc5b` ตรงกับ tree ที่อนุมัติ และกับ tree ที่ CI ตรวจก่อน merge |
+| ขนาด | 13 commits รวมเป็นหนึ่ง, 29 ไฟล์ +4731 −531 |
+
+ใช้ squash merge head ที่อนุมัติจึงไม่ได้เป็น ancestor ของ `develop` เหมือน PR-1b การ merge เข้า `develop` ไม่เรียก workflow deploy บันทึกนี้มาจาก Git และ GitHub ไม่ได้ตรวจ production
+
+#### ผลของ findings ใน PR-1c
+
+F135–F139 พบในการตรวจอิสระระหว่างพัฒนา ปิดที่ระดับ Development ทั้งหมด (CLOSED AT DEVELOPMENT LEVEL) การปิดนี้ไม่ได้หมายความว่าตรวจบน production แล้ว สาเหตุและการแก้อยู่ในหัวข้อของแต่ละรอบด้านล่าง
+
+| Finding | ระดับ | เรื่อง | ผ่านการตรวจอิสระหลัง |
+|---|---|---|---|
+| F135 | High | สิทธิ์และหน้าเดิมค้างเมื่อมี session ใหม่ของบัญชีเดิม | F135-A: Fix Round 2 · F135-B: รอบสุดท้าย |
+| F136 | Medium | code ที่ไม่ได้มากับ 401 | Fix Round 1 |
+| F137 | Medium | คำตอบเก่าทำให้ sign out | Fix Round 1 พร้อมข้อสังเกตเรื่องเวลารอรวมที่ไม่ขวาง |
+| F138 | Medium | ปุ่ม "ลองอีกครั้ง" ใช้ context เดิม | Fix Round 1 |
+| F139 | Medium | ผลตรวจคำเชิญเก่ากระทบ session หรือลิงก์ใหม่ | Fix Round 2 |
 
 #### ขอบเขตของ PR-1c
 
@@ -856,6 +891,21 @@ SDK ฟังการเปลี่ยนแปลงจาก tab อื่�
 - คำเชิญ: [inviteAccept.test.ts](../../tests/utils/inviteAccept.test.ts)
 - ผล emulator ไม่ใช่หลักฐานของ production หลัง release ทำ TC 1.1.7, 1.1.8, 1.2.7 และ 2.3.17
 
+| แหล่ง | Commit | ผล |
+|---|---|---|
+| Claude (Dev) ในเครื่อง | `a8f34a5` | Vitest 94 ไฟล์ 2929 passed, 2 skipped · rules emulator 524 passed · emulator tests 51 passed ใน 6 ไฟล์ · ESLint, typecheck ทั้ง 4 ชุด, docs checks และ build ผ่าน |
+| Claude (Dev) ใน Chrome headless บน dev server และ emulator | `a8f34a5` | 41 จาก 41 scenarios |
+| Claude (Dev) ทำโค้ดให้ผิดในสำเนาชั่วคราว ตรวจด้วย unit tests | `a8f34a5` | จับได้ 123 จาก 123 แบบ โค้ดที่ไม่แก้ได้ 478 จาก 478 ทั้งก่อนและหลัง |
+| Claude (Dev) ทำโค้ดให้ผิดในสำเนาชั่วคราว ตรวจด้วย Chrome | `a8f34a5` | จับได้ 17 จาก 18 แบบ อีกแบบคือ M30a ซึ่งยอมรับแล้วว่าให้พฤติกรรมเท่ากัน |
+| GitHub CI ก่อน merge | `a8f34a5` | [checks](https://github.com/nnoikaeo/streamhub/actions/runs/52011422051): 94 ไฟล์ 2927 passed, 4 skipped · [rules](https://github.com/nnoikaeo/streamhub/actions/runs/52011421982): 524 passed · [Docs](https://github.com/nnoikaeo/streamhub/actions/runs/52011422049) ผ่าน |
+| GitHub CI หลัง merge | `e86e012` | [Docs](https://github.com/nnoikaeo/streamhub/actions/runs/52054746494) ผ่าน |
+| Codex ก่อน push, ก่อน merge และหลัง merge | `a8f34a5`, `e86e012` | PASS WITH NON-BLOCKING OBSERVATIONS ทั้งสามครั้ง |
+
+- **Skip:** 2 ข้อที่เหมือนกันคือ folder cycle ที่ทราบแล้ว CI ข้ามเพิ่ม 2 ข้อใน [productionReadiness.test.ts](../../tests/config/productionReadiness.test.ts) เพราะไม่มีไฟล์ `.env`
+- **Unit และ rules ไม่ได้รันซ้ำบน merge commit** แต่ tree ตรงกับที่ CI ตรวจแล้ว
+- **T09 (reload ระหว่าง accept):** ผ่านในชุดเต็มที่เริ่มจากข้อมูลใหม่ แต่ไม่ผ่านในรอบอุ่นเครื่องหลังชุดเต็มซึ่งไม่ได้สร้างข้อมูลใหม่ คาดว่าเพราะบัญชีทดสอบรับคำเชิญไปแล้ว ไม่ได้ตรวจสาเหตุต่อ เป็นข้อสังเกตเรื่องการแยกข้อมูลของสคริปต์
+- ยังไม่ได้ทดสอบ Safari
+
 #### T41 และ bfcache
 
 | ระดับ | สถานะ |
@@ -866,7 +916,7 @@ SDK ฟังการเปลี่ยนแปลงจาก tab อื่�
 
 #### Fix Round 1 ของ PR-1c
 
-แก้ในเครื่องแล้ว 27 ธ.ค. 2569 ผลตรวจอยู่ใน[รอบถัดไป](#fix-round-2-ของ-pr-1c)
+แก้เมื่อ 27 ธ.ค. 2569 ผลตรวจอยู่ใน[รอบถัดไป](#fix-round-2-ของ-pr-1c)
 
 | รายการ | ปัญหา | สิ่งที่แก้ |
 |---|---|---|
@@ -878,7 +928,7 @@ SDK ฟังการเปลี่ยนแปลงจาก tab อื่�
 
 #### Fix Round 2 ของ PR-1c
 
-แก้ในเครื่องแล้ว 27 ธ.ค. 2569 Codex ตรวจอิสระแล้ว: F135-A และ F136–F139 ผ่าน (F137 มีข้อสังเกตเรื่องเวลารอรวม) เหลือ F135-B ซึ่งแก้ต่อใน[รอบสุดท้าย](#แก้ไขรอบสุดท้ายของ-pr-1c)
+แก้เมื่อ 27 ธ.ค. 2569 ผลตรวจอิสระของรอบนี้: F135-A และ F136–F139 ผ่าน (F137 มีข้อสังเกตเรื่องเวลารอรวม) ส่วน F135-B แก้ต่อและผ่านใน[รอบสุดท้าย](#แก้ไขรอบสุดท้ายของ-pr-1c)
 
 | รายการ | สิ่งที่เหลือจาก Round 1 | สิ่งที่แก้ |
 |---|---|---|
@@ -889,7 +939,7 @@ SDK ฟังการเปลี่ยนแปลงจาก tab อื่�
 
 #### แก้ไขรอบสุดท้ายของ PR-1c
 
-F135-B แก้ในเครื่องแล้ว 27 ธ.ค. 2569 **ยังไม่ปิด รอ Codex ตรวจรอบสุดท้าย**
+แก้ F135-B เมื่อ 27 ธ.ค. 2569 และผ่าน Final Independent Development Verification ที่ `a8f34a5` แล้ว F135 จึงปิดที่ระดับ Development
 
 สาเหตุ: เมื่อคำขอ API อ่าน token ได้และพบ `auth_time` ใหม่ ระบบไม่ใช้ผลที่อ่านได้ แต่สั่งอ่าน token อีกครั้ง ถ้าครั้งหลังล้มหรือไม่ตอบ user สิทธิ์ และหน้ารายงานเดิมยังอยู่ ตอนนี้ผลที่อ่านได้มีผลทันทีก่อนรออะไรต่อ
 
