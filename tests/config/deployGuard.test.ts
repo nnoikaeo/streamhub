@@ -1,5 +1,5 @@
 /**
- * What the production workflow refuses (CR-576-01 to 04). Every case runs the
+ * What the production workflow refuses (CR-576-01 to 05). Every case runs the
  * real steps of deploy.yml in a sandbox; see fixtures/deployWorkflow.ts.
  */
 
@@ -36,8 +36,16 @@ const quiet = (out: string) => {
 const check = (env = {}) => {
   const r = box.run(CHECK, env)
   const sha256 = box.has('output') ? box.read('output').match(/^index_sha256=(.*)$/m)?.[1] : undefined
+  rmSync(box.file('output'), { force: true }) // the runner gives every step its own
   box.steps.check = { outcome: r.status === 0 ? 'success' : 'failure', outputs: sha256 ? { index_sha256: sha256 } : {} }
   return r
+}
+
+/** A page that passed the real check step, whose digest the deploy step then gets */
+const checkedPage = () => {
+  const page = box.buildPage()
+  expect(check()).toMatchObject({ status: 0 })
+  return page
 }
 
 describe('CR-576-01: Hosting serves the page that was checked', () => {
@@ -183,7 +191,7 @@ describe('CR-576-01: Hosting serves the page that was checked', () => {
 })
 
 describe('CR-576-02: only the newest commit of main is deployed', () => {
-  beforeEach(() => { box.buildPage() })
+  beforeEach(() => { checkedPage() })
   const refused = (env = {}, code = /❌ SOURCE_/) => {
     const r = box.run(DEPLOY, env)
     expect(r.status).toBe(1)
@@ -278,7 +286,7 @@ describe('CR-576-02: only the newest commit of main is deployed', () => {
 })
 
 describe('CR-576-03: the target is the approved project and site', () => {
-  beforeEach(() => { box.buildPage() })
+  beforeEach(() => { checkedPage() })
   const refused = (code: RegExp) => {
     const r = box.run(DEPLOY)
     expect(r.status).toBe(1)
@@ -303,8 +311,10 @@ describe('CR-576-03: the target is the approved project and site', () => {
     for (const value of [OTHER, '', undefined, `${PROJECT} `, PROJECT.toUpperCase()]) {
       if (value === undefined) Reflect.deleteProperty(box.secrets, name)
       else box.secrets[name] = value
+      const passed = box.steps.check!
       refused(/❌ TARGET_/)
-      expect(check().status).toBe(1)
+      expect(check()).toMatchObject({ status: 1, out: expect.stringContaining('❌ TARGET_') })
+      box.steps.check = passed // or the next value would stop at the missing digest
     }
   })
 
@@ -356,7 +366,7 @@ describe('CR-576-03: the target is the approved project and site', () => {
 })
 
 describe('CR-576-04: the credential', () => {
-  beforeEach(() => { box.buildPage() })
+  beforeEach(() => { checkedPage() })
   const gone = () => {
     expect(readdirSync(box.temp)).toEqual([])
     expect(box.has('repo/firebase-debug.log')).toBe(false)
@@ -414,6 +424,88 @@ describe('CR-576-04: the credential', () => {
   })
 })
 
+describe('CR-576-05: the page that is deployed is the page that was checked', () => {
+  let page: string
+  beforeEach(() => { page = checkedPage() })
+
+  const other = (p: string) => p.replace('synthetic-api-key', 'synthetic-other-key')
+  /** Refused by this guard and no other, before the CLI, with nothing left behind */
+  const refused = (code: string, env = {}) => {
+    const r = box.run(DEPLOY, env)
+    expect(r.out).toMatch(new RegExp(`^❌ ${code}: [^\\n]*\\n$`))
+    expect(r.status).toBe(1)
+    expect(box.deploys).toEqual([])
+    expect(box.has('credential-seen')).toBe(false)
+    expect(box.has('output')).toBe(false)
+    expect(readdirSync(box.temp)).toEqual([])
+    quiet(r.out)
+    box.steps.deploy = { outcome: 'failure', outputs: {} }
+    box.run(RESULT)
+    expect(box.read('summary.md')).toContain('Not started')
+    quiet(box.read('summary.md'))
+  }
+
+  it('I01: the checked page is deployed once and verified', () => {
+    expect(box.run(DEPLOY)).toMatchObject({ status: 0 })
+    box.live([{ status: '200', body: page }])
+    expect(box.run(VERIFY)).toMatchObject({ status: 0 })
+    expect(box.deploys).toHaveLength(1)
+  })
+
+  it.each<[string, (p: string) => string]>([
+    ['another apiKey', other],
+    ['another setting of the same project', p => p.replace('synthetic-bucket.invalid', 'synthetic-bucket-2.invalid')],
+    ['another entry chunk, which is in the build', p => p.replaceAll('entry.new.js', 'entry.other.js')],
+  ])('I02: %s after the check, valid in itself, is not deployed', (_, change) => {
+    box.write('.output/public/_nuxt/entry.other.js', '')
+    rewrite(change)
+    refused('PAGE_CHANGED')
+    // Valid in itself: a check of its own accepts it, so only the digest can tell
+    expect(check()).toMatchObject({ status: 0 })
+  })
+
+  it.each<[string, (sha: string) => string | undefined]>([
+    ['missing', () => undefined], ['empty', () => ''], ['one short', h => h.slice(1)], ['one long', h => `${h}0`], ['not hex', h => `g${h.slice(1)}`],
+    ['in capitals', () => 'A'.repeat(64)], ['with a space before', h => ` ${h}`], ['with a space after', h => `${h} `], ['with a newline', h => `${h}\n`], ['two of them', h => `${h}\n${h}`],
+  ])('I03: the digest is %s', (_, change) => {
+    const value = change(box.steps.check!.outputs!.index_sha256!)
+    box.steps.check!.outputs = value === undefined ? {} : { index_sha256: value }
+    refused('PAGE_DIGEST')
+    expect(box.run(VERIFY).status).toBe(1)
+    expect(box.requests).toEqual([])
+  })
+
+  it('I04: a digest of the right form and another page', () => {
+    box.steps.check!.outputs = { index_sha256: '0'.repeat(64) }
+    refused('PAGE_CHANGED')
+  })
+
+  it('I05: a change after the deploy fails the verification and does not deploy again', () => {
+    expect(box.run(DEPLOY).status).toBe(0)
+    rewrite(other)
+    box.live([{ status: '200', body: box.page() }])
+    const r = box.run(VERIFY)
+    expect(r).toMatchObject({ status: 1, out: expect.stringContaining('❌ PAGE_CHANGED') })
+    expect(box.deploys).toHaveLength(1)
+  })
+
+  it.each([['the changed page', other], ['the checked page', (p: string) => p]])('I06: the page on disk changes while the site is asked, and the site serves %s', (_, served) => {
+    writeFileSync(box.file('changed.html'), other(page))
+    const answers = [{ status: '503', body: '' }, { status: '200', body: served(page) }]
+    box.live(answers)
+    box.program('sleep', 'echo "$1" >> "$SANDBOX/slept"; [ ! -f "$SANDBOX/requests" ] || cp "$SANDBOX/changed.html" .output/public/index.html')
+    const r = box.run(VERIFY)
+    expect(r.status).toBe(1)
+    expect(r.out).not.toContain('✅')
+    quiet(r.out)
+  })
+
+  it('I07: a stale commit is still found last, after the page matched', () => {
+    box.remote = `${'a'.repeat(40)}\trefs/heads/main\n`
+    refused('SOURCE_STALE')
+  })
+})
+
 describe('the summary tells the outcomes apart', () => {
   const result = (deploy: string | undefined, verify: string | undefined, started: boolean) => {
     box.steps = { deploy: { outcome: deploy, outputs: started ? { started: 'true' } : {} }, verify: { outcome: verify } }
@@ -441,7 +533,7 @@ describe('the summary tells the outcomes apart', () => {
   })
 
   it('R02: "started" is written only when every guard passed', () => {
-    box.buildPage()
+    checkedPage()
     box.remote = null
     expect(box.run(DEPLOY).status).toBe(1)
     expect(box.has('output')).toBe(false)

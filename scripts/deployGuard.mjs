@@ -1,9 +1,13 @@
 /**
  * What .github/workflows/deploy.yml checks around the production deploy.
  *
- *   node scripts/deployGuard.mjs check                  before any credential; prints the page's SHA-256
- *   node scripts/deployGuard.mjs deploy <credential>    right before the deploy; prints the project to deploy to
- *   node scripts/deployGuard.mjs verify <sha256>        after it; prints the address that must serve the page
+ *   node scripts/deployGuard.mjs check                         before any credential; prints the page's SHA-256
+ *   node scripts/deployGuard.mjs deploy <sha256> <credential>  right before the deploy; prints the project to deploy to
+ *   node scripts/deployGuard.mjs verify <sha256>               after it; prints the address that must serve the page
+ *   node scripts/deployGuard.mjs served <sha256> <file>        the answer of the site is the page that was checked
+ *
+ * <sha256> is what `check` printed, handed on by the workflow. It is never
+ * worked out again from the file it is compared with.
  *
  * Anything missing, unreadable or ambiguous is a refusal: exit 1 and one line
  * with a code. No value is ever printed with it — not a key, not a line of the
@@ -39,7 +43,9 @@ const REFUSALS = {
   PAGE_ENTRY: 'The import map, preload and module do not name one entry chunk of this build',
   PAGE_CONFIG: 'The configuration in index.html is incomplete or contradicts itself',
   PAGE_PROJECT: 'index.html is configured for another project',
-  PAGE_CHANGED: 'index.html is not the page that was checked before the deploy',
+  PAGE_DIGEST: 'The SHA-256 of the checked page is missing or malformed',
+  PAGE_CHANGED: 'index.html is not the page that was checked',
+  PAGE_SERVED: 'The site did not answer with the page that was checked',
 }
 
 class Refused extends Error {
@@ -105,6 +111,8 @@ const PAGE = new RegExp('^<!DOCTYPE html><html><head><meta charset="utf-8"><meta
   + '<body><div id="__nuxt" class="isolate"></div><div id="teleports"></div><3><4></body></html>$')
 const CONFIG = 'window.__NUXT__={};window.__NUXT__.config='
 
+const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
+
 /** Reads the built page as text — nothing in it is run — and returns its SHA-256. */
 function checkPage(project) {
   const bytes = attempt('PAGE_MISSING', () => readFileSync(join(ROOT, PUBLIC, 'index.html')))
@@ -132,11 +140,15 @@ function checkPage(project) {
   // A web app id names its sender: 1:<sender>:web:<hash>
   need(Number.isSafeInteger(firebase.messagingSenderId) && firebase.messagingSenderId > 0 && firebase.appId.split(':')[1] === String(firebase.messagingSenderId), 'PAGE_CONFIG')
   need(firebase.projectId === project, 'PAGE_PROJECT')
-  return createHash('sha256').update(bytes).digest('hex')
+  return sha256(bytes)
 }
 
-function main([command, value, ...rest]) {
-  need(rest.length === 0 && (command === 'check') === (value === undefined), 'ARGUMENTS')
+const VALUES = { check: 0, deploy: 2, verify: 1, served: 2 }
+
+function main([command, ...values]) {
+  need(Object.hasOwn(VALUES, command ?? '') && values.length === VALUES[command], 'ARGUMENTS')
+  const [checked, file] = values
+  need(command === 'check' || /^[0-9a-f]{64}$/.test(checked), 'PAGE_DIGEST')
   const { project, url } = approvedTarget()
   if (command === 'check') {
     checkSource()
@@ -145,16 +157,17 @@ function main([command, value, ...rest]) {
   }
   if (command === 'deploy') {
     checkSecrets(project)
-    checkPage(project)
-    checkCredential(value, project)
+    need(checkPage(project) === checked, 'PAGE_CHANGED')
+    checkCredential(file, project)
     checkSource() // last: main may have moved while the rest ran
     return project
   }
   if (command === 'verify') {
-    need(checkPage(project) === value, 'PAGE_CHANGED')
+    need(checkPage(project) === checked, 'PAGE_CHANGED')
     return url
   }
-  throw new Refused('ARGUMENTS')
+  need(sha256(attempt('PAGE_SERVED', () => readFileSync(file))) === checked, 'PAGE_SERVED')
+  return '✅ Hosting index content match'
 }
 
 try {

@@ -145,6 +145,7 @@ jobs:
       - name: Deploy to Firebase (Hosting + Functions)
         id: deploy
         env:
+          INDEX_SHA256: ${{ steps.check.outputs.index_sha256 }}
           SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
           FIREBASE_PROJECT_ID: ${{ secrets.FIREBASE_PROJECT_ID }}
           NUXT_PUBLIC_FIREBASE_PROJECT_ID: ${{ secrets.NUXT_PUBLIC_FIREBASE_PROJECT_ID }}
@@ -169,7 +170,7 @@ jobs:
           printf '%s' "$SERVICE_ACCOUNT" > "$CREDENTIAL"
           unset SERVICE_ACCOUNT
 
-          PROJECT=$(node scripts/deployGuard.mjs deploy "$CREDENTIAL")
+          PROJECT=$(node scripts/deployGuard.mjs deploy "$INDEX_SHA256" "$CREDENTIAL")
           echo 'started=true' >> "$GITHUB_OUTPUT"
           GOOGLE_APPLICATION_CREDENTIALS="$CREDENTIAL" firebase deploy --only hosting,functions --project "$PROJECT" --force &
           CLI=$!
@@ -197,8 +198,8 @@ jobs:
             STATUS=$(curl --silent --max-time 20 --header 'Accept-Encoding: identity' --output "$LIVE" --write-out '%{http_code}' "$SITE_URL") || STATUS=failed
             if [ "$STATUS" != 200 ]; then
               echo "Attempt $i: request ended with $STATUS"
-            elif cmp -s "$LIVE" .output/public/index.html; then
-              echo "✅ Hosting index content match"
+            # Both: the file on disk can change while the site is being asked
+            elif cmp -s "$LIVE" .output/public/index.html && node scripts/deployGuard.mjs served "$INDEX_SHA256" "$LIVE"; then
               exit 0
             else
               echo "Attempt $i: another page"
