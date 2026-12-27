@@ -63,7 +63,11 @@ export interface DeployEvidence {
    * let readings pass that contradict each other.
    */
   clockSynchronized: boolean
-  /** The ruleset this run created, when its output or the API shows one. null also covers a reused one. */
+  /**
+   * The ruleset this run created, when its output or the API shows one. null
+   * when none is shown, which covers a reused one: a run can activate a ruleset
+   * that was there before, but it did not create it.
+   */
   createdRulesetId: string | null
   activation: ActivationRecord | null
   approved: ContentSha256
@@ -93,6 +97,8 @@ export type OutcomeReason =
   | 'CLOCK_UNVERIFIED'
   | 'CHRONOLOGY_IMPOSSIBLE'
   | 'READINGS_CONTRADICT'
+  /** The ruleset this run is said to have created was already active in P0 */
+  | 'CREATION_CONTRADICTS'
   | 'RELEASE_CHANGED'
   | 'RELEASE_NOT_FROM_RUN'
   | 'ACTIVATION_CONTRADICTS'
@@ -207,7 +213,10 @@ function evidenceProblem(e: DeployEvidence, before: ReleaseReading, after: Relea
     // … and one that moved after the last reading did so after that reading
     if (i > 0 && !sameRelease(readings[i - 1]!, readings[i]!) && updated <= readAt[i - 1]!) return 'CHRONOLOGY_IMPOSSIBLE'
   }
-  return null
+
+  // Ids are unique and a ruleset never changes, so what P0 saw active was not
+  // created afterwards. Last, because only the order above puts P0 before the run.
+  return e.createdRulesetId !== null && e.createdRulesetId === before.rulesetId ? 'CREATION_CONTRADICTS' : null
 }
 
 type Attribution = Pick<DeployOutcome, 'attribution' | 'reason'>

@@ -1,7 +1,8 @@
 /**
  * N17: what a rules deploy did, cases A–J (Phase 12, F153), and the evidence it
  * takes to say so: C-numbers are CR-575-01 (chronology), P-numbers CR-575-02
- * (attribution), I-numbers CR-575-05 (identities). Synthetic evidence only.
+ * (attribution), I-numbers CR-575-05 (identities), CE-numbers CR-575-06
+ * (creation). Synthetic evidence only.
  */
 import { describe, expect, it } from 'vitest'
 import { contentSha256, gitBlobId } from '../../scripts/rulesVerify/content'
@@ -404,23 +405,92 @@ describe('CR-575-05: identities', () => {
   })
 })
 
+describe('CR-575-06: a ruleset cannot be older than the run that created it', () => {
+  // Rulesets are immutable and their ids unique, so one that P0 saw active was not made by this run
+  const already = reading({ rulesetId: 'x', content: APPROVED })
+  /** The same ruleset, activated again by this run. Allowed, as long as nobody says the run created it. */
+  const again = { ...already, updateTime: P1.updateTime, readAt: P1.readAt }
+  const reactivated = { before: already, after: again, settled: later(again), activation: { ...MINE, rulesetId: 'x' } }
+  const created = { createdRulesetId: 'x' }
+
+  it('CE01: activated again, in evidence that is otherwise complete', () => {
+    // The evidence of the review, which gave case A, PASS and next-gate
+    expect(classifyDeploy(evidence({ ...reactivated, ...created }))).toEqual({
+      case: null, reason: 'CREATION_CONTRADICTS', operation: 'succeeded', content: 'unknown', attribution: 'unknown', effective: 'unknown', incident: true, chk05: 'UNKNOWN', next: 'stop',
+    })
+  })
+
+  it.each<[string, Partial<DeployEvidence>]>([
+    ['CE02: nothing moved', { ...unmoved(already) }],
+    ['CE03: the CLI failed', { ...reactivated, cli: 'failed' }],
+    ['CE03: the CLI failed and nothing moved', { ...unmoved(already), cli: 'failed' }],
+    ['CE04: nobody saw how the CLI ended', { ...reactivated, cli: 'unknown' }],
+    ['CE04: the same, and nothing moved', { ...unmoved(already), cli: 'unknown' }],
+    ['CE05: P1 is another ruleset', { before: already }],
+    ['CE05: P1 is another ruleset with other content', { before: already, after: wrong, settled: null, activation: null }],
+    ['CE06: no record of an activation', { ...reactivated, activation: null }],
+    ['CE06: a record of somebody else\'s activation', { ...reactivated, activation: { ...MINE, rulesetId: 'x', actor: 'other' } }],
+    ['CE12: emergency rules remain', { ...unmoved({ ...already, content: ER }), emergency: [ER] }],
+    ['CE12: the functional check failed', { ...reactivated, functional: 'failed' }],
+    ['CE12: not settled', { ...reactivated, settled: null }],
+    ['CE12: changed while waiting', { ...reactivated, settled: later(P1, { updateTime: '2026-12-27T10:05:00Z' }) }],
+  ])('%s', (_, over) => {
+    expectUnusable({ ...over, ...created }, 'CREATION_CONTRADICTS')
+  })
+
+  const passed = { operation: 'succeeded', content: 'match', effective: 'approved', incident: false, chk05: 'PASS', next: 'next-gate' }
+  it('CE07: the same activation, reported as a reuse', () => {
+    expect(classifyDeploy(evidence({ ...reactivated, createdRulesetId: null }))).toEqual({ ...passed, case: 'A', reason: null, attribution: 'verified' })
+  })
+  it('CE08: a new ruleset, activated by this run', () => {
+    expect(classifyDeploy(evidence({ before: already }))).toEqual({ ...passed, case: 'A', reason: null, attribution: 'verified' })
+  })
+  it('CE09: a no-op', () => {
+    expect(classifyDeploy(evidence({ ...unmoved(already), createdRulesetId: null }))).toEqual({ ...passed, case: 'A', reason: 'ALREADY_ACTIVE', attribution: 'not-applicable' })
+  })
+  it('CE13: a ruleset that was created and never activated is still F, or D when the approved rules were there before', () => {
+    expect(classifyDeploy(evidence({ cli: 'failed', ...unmoved(P0) }))).toMatchObject({ case: 'F', chk05: 'FAIL', next: 'stop' })
+    expect(classifyDeploy(evidence({ cli: 'failed', ...unmoved(already) }))).toMatchObject({ case: 'D', chk05: 'PASS_WITH_INCIDENT', next: 'owner-decision' })
+  })
+
+  it('CE10: a missing reading comes first', () => {
+    expect(classifyDeploy(evidence({ ...created, before: null }))).toMatchObject({ case: 'G', reason: 'READING_MISSING', chk05: 'UNKNOWN', next: 'stop' })
+    expect(classifyDeploy(evidence({ ...created, before: already, after: null }))).toMatchObject({ case: 'G', reason: 'READING_MISSING', chk05: 'UNKNOWN', next: 'stop' })
+  })
+  it('CE11: two empty ids are no identity, not a contradiction', () => {
+    expectUnusable({ createdRulesetId: '', before: { ...already, rulesetId: '' } }, 'IDENTITY_INVALID')
+  })
+  it.each<[string, Partial<DeployEvidence>, string]>([
+    ['approved and forbidden', { emergency: [APPROVED] }, 'APPROVAL_CONTRADICTS'],
+    ['a functional result that is not one', { functional: raw('PASSED') }, 'EVIDENCE_INVALID'],
+    ['a time that is not one', { startedAt: 'soon' }, 'TIME_INVALID'],
+    ['an unchecked clock', { clockSynchronized: false }, 'CLOCK_UNVERIFIED'],
+    ['readings that contradict each other', { settled: later(again, { content: ER }) }, 'READINGS_CONTRADICT'],
+    // P0 shows what was there before the run only when it was read before the run
+    ['P0 read after the run started', { before: { ...already, readAt: '2026-12-27T10:00:31Z' } }, 'CHRONOLOGY_IMPOSSIBLE'],
+  ])('CE12: %s comes first', (_, over, reason) => {
+    expectUnusable({ ...reactivated, ...created, ...over }, reason)
+  })
+})
+
 it('every combination: next-gate takes a success, usable evidence, approved content and proof or a no-op', () => {
   const already = reading({ content: APPROVED })
   let passed = 0
   for (const cli of ['succeeded', 'failed', 'unknown'] as const)
     for (const clockSynchronized of [true, false])
-      for (const createdRulesetId of ['mine', 'theirs', null])
+      for (const createdRulesetId of ['mine', 'theirs', 'old', null])
         for (const activation of [null, MINE, { ...MINE, actor: 'other' as const }, { ...MINE, actor: 'unverified' as const }, { ...MINE, rulesetId: 'x' }])
           for (const [before, after] of [[P0, P1], [P0, wrong], [P0, { ...P0, readAt: P1.readAt }], [already, { ...already, readAt: P1.readAt }], [null, P1]] as const)
             for (const settled of [null, later(after), later(after, { readAt: at('09:00:00') })])
               for (const functional of ['passed', 'failed', 'not-run'] as const) {
                 const outcome = classifyDeploy(evidence({ cli, clockSynchronized, createdRulesetId, activation, before, after, settled, functional }))
                 expect(outcome.operation).toBe(cli)
-                const proven = before === P0 && after === P1 && activation === MINE && createdRulesetId !== 'theirs'
+                const proven = before === P0 && after === P1 && activation === MINE && (createdRulesetId === 'mine' || createdRulesetId === null)
                 const noOp = before === already && activation === null && createdRulesetId === null
                 const allowed = cli === 'succeeded' && clockSynchronized && functional === 'passed' && settled !== null && settled.readAt === at('10:12:00') && (proven || noOp)
                 expect(outcome.next === 'next-gate').toBe(allowed)
                 expect(outcome.chk05 === 'PASS').toBe(allowed)
+                if (createdRulesetId === before?.rulesetId) expect(outcome).toMatchObject({ case: null, chk05: 'UNKNOWN', next: 'stop' })
                 if (allowed) passed++
               }
   expect(passed).toBe(3)
