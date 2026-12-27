@@ -20,6 +20,8 @@ import { spawnSync } from 'child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { delimiter, join, resolve } from 'path'
+import { createHash } from 'crypto'
+import { Sandbox } from './fixtures/deployWorkflow'
 
 const dir = resolve(__dirname, '../../.github/workflows')
 const files = readdirSync(dir).filter(f => /\.ya?ml$/.test(f))
@@ -255,39 +257,35 @@ describe('.github/workflows/deploy.yml — steps', () => {
 
     it('deploys Hosting and Functions, once, and no Firestore rules', () => {
       expect(code.match(/firebase deploy .*/g)).toEqual([
-        'firebase deploy --only hosting,functions --project ${{ secrets.FIREBASE_PROJECT_ID }} --force',
+        // $PROJECT is what deployGuard.mjs approved; deployGuard.test.ts runs it
+        'firebase deploy --only hosting,functions --project "$PROJECT" --force &',
       ])
+      expect(code).not.toMatch(/firestore:|deploy --force|--except/)
     })
   })
 
   describe('Verify deployment', () => {
-    const page = (entry: string, apiKey = 'key') =>
-      `<script type="importmap">{"imports":{"#entry":"${entry}"}}</script><script>x={"apiKey":"${apiKey}"}</script>`
-    const NEW = page('/_nuxt/new.js')
-    const OLD = page('/_nuxt/old.js')
+    // The page the real generator writes. Its hash is always handed over as
+    // "checked", so what fails here is the comparison or the second look at it.
+    let box: Sandbox
+    let NEW: string
+    let OLD: string
+    beforeEach(() => {
+      box = new Sandbox()
+      NEW = box.buildPage()
+      OLD = NEW.replaceAll('entry.new', 'entry.old')
+    })
+    afterEach(() => { box.remove() })
+    const KEY = '"apiKey":"synthetic-api-key"'
 
     /** Each answer is [status, body]; the last one repeats. No status = no answer, `200-cut` = the transfer broke off. */
     const verify = (built: string | null, answers: [string, string][]) => {
-      if (built !== null) {
-        mkdirSync(join(dir, '.output/public'), { recursive: true })
-        writeFileSync(join(dir, '.output/public/index.html'), built)
-      }
-      answers.forEach(([status, body], i) => {
-        writeFileSync(join(dir, `status-${i + 1}`), status)
-        writeFileSync(join(dir, `body-${i + 1}`), body)
-      })
-      program('sleep', ':')
-      program('curl', `
-        n=$(( $(cat "$RUNNER_TEMP/calls" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$RUNNER_TEMP/calls"
-        [ "$n" -gt ${answers.length} ] && n=${answers.length}
-        status=$(cat "$RUNNER_TEMP/status-$n")
-        [ -n "$status" ] || { echo 000; exit 28; }
-        while [ $# -gt 0 ]; do [ "$1" = --output ] && cp "$RUNNER_TEMP/body-$n" "$2"; shift; done
-        printf '%s' "${'$'}{status%-cut}"
-        [ "$status" = "${'$'}{status%-cut}" ] || exit 18`)
-      const r = run('Verify deployment', { SITE_URL: 'https://site.invalid/', ATTEMPTS: '3', WAIT_SECONDS: '0' })
-      const calls = existsSync(join(dir, 'calls')) ? Number(readFileSync(join(dir, 'calls'), 'utf8')) : 0
-      return { ...r, calls }
+      const index = join(box.repo, '.output/public/index.html')
+      if (built === null) rmSync(index)
+      else writeFileSync(index, built)
+      box.steps.check = { outputs: { index_sha256: createHash('sha256').update(built ?? NEW).digest('hex') } }
+      box.live(answers.map(([status, body]) => ({ status: status.replace('-cut', ''), body, cut: status.endsWith('-cut') })))
+      return { ...box.run('Verify deployment'), calls: box.requests.length }
     }
 
     it('passes when Hosting serves this build', () => {
@@ -298,22 +296,23 @@ describe('.github/workflows/deploy.yml — steps', () => {
       expect(verify(NEW, [['200', OLD], ['503', ''], ['200', NEW]])).toMatchObject({ status: 0, calls: 3 })
     })
 
-    it.each<[string, string | null, [string, string][]]>([
-      ['the old release stays', NEW, [['200', OLD]]],
-      ['neither side has an entry chunk', '<html></html>', [['200', '<html></html>']]],
-      ['both entry chunks are empty', page(''), [['200', page('')]]],
-      ['there is no build output', null, [['200', NEW]]],
-      ['the live page has no entry chunk', NEW, [['200', '<html></html>']]],
-      ['an error page carries the entry chunk', NEW, [['500', NEW]]],
-      ['the site redirects', NEW, [['302', NEW]]],
-      ['the site cannot be reached', NEW, [['', '']]],
-      ['the transfer breaks off after the entry chunk', NEW, [['200-cut', NEW]]],
-      ['the old release is followed by silence', NEW, [['200', OLD], ['', '']]],
-      ['the API key is empty', NEW, [['200', page('/_nuxt/new.js', '')]]],
-      ['one of two API keys is empty', NEW, [['200', NEW + page('/_nuxt/new.js', '')]]],
-      ['the API key is missing', NEW, [['200', NEW.replace('apiKey', 'other')]]],
+    it.each<[string, (page: string) => string | null, () => [string, string][]]>([
+      ['the old release stays', p => p, () => [['200', OLD]]],
+      ['neither side has an entry chunk', () => '<html></html>', () => [['200', '<html></html>']]],
+      ['both entry chunks are empty', p => p.replaceAll('/_nuxt/entry.new.js', ''), () => [['200', NEW.replaceAll('/_nuxt/entry.new.js', '')]]],
+      ['there is no build output', () => null, () => [['200', NEW]]],
+      ['the live page has no entry chunk', p => p, () => [['200', '<html></html>']]],
+      ['an error page carries the entry chunk', p => p, () => [['500', NEW]]],
+      ['the site redirects', p => p, () => [['302', NEW]]],
+      ['the site cannot be reached', p => p, () => [['', '']]],
+      ['the transfer breaks off after the entry chunk', p => p, () => [['200-cut', NEW]]],
+      ['the old release is followed by silence', p => p, () => [['200', OLD], ['', '']]],
+      ['the API key is empty', p => p, () => [['200', NEW.replace(KEY, '"apiKey":""')]]],
+      ['the API key is empty on both sides', p => p.replace(KEY, '"apiKey":""'), () => [['200', NEW.replace(KEY, '"apiKey":""')]]],
+      ['one of two API keys is empty', p => p, () => [['200', NEW + '<script>x={"apiKey":""}</script>']]],
+      ['the API key is missing', p => p, () => [['200', NEW.replace('"apiKey"', '"other"')]]],
     ])('fails when %s', (_, built, answers) => {
-      const r = verify(built, answers)
+      const r = verify(built(NEW), answers())
       expect(r.status).toBe(1)
       expect(r.out).toContain('❌')
       expect(r.out).not.toContain('✅')
@@ -322,7 +321,8 @@ describe('.github/workflows/deploy.yml — steps', () => {
     it('comes after the deploy and is given real attempts', () => {
       const { body } = step('Verify deployment')
       expect(position('Verify deployment')).toBeGreaterThan(position('Deploy to Firebase (Hosting + Functions)'))
-      expect(body).toMatch(/SITE_URL: https:\/\/\$\{\{ secrets\.FIREBASE_PROJECT_ID \}\}\.web\.app\//)
+      // The address comes from the approved target, not from a secret
+      expect(body).not.toMatch(/secrets\./)
       expect(Number(body.match(/ATTEMPTS: (\d+)/)?.[1])).toBeGreaterThan(1)
       expect(Number(body.match(/WAIT_SECONDS: (\d+)/)?.[1])).toBeGreaterThan(0)
     })
@@ -362,8 +362,8 @@ describe('.github/workflows/deploy.yml — steps', () => {
     })
 
     it.each([
-      [{ DEPLOY: 'success', VERIFY: 'failure' }, 'Deploy step: **success** · Hosting check: **failure**'],
-      [{ DEPLOY: '', VERIFY: '' }, 'Deploy step: **not reached** · Hosting check: **not reached**'],
+      [{ STARTED: 'true', DEPLOY: 'success', VERIFY: 'failure' }, '**Result: Deploy command succeeded, Hosting check failed**'],
+      [{ STARTED: '', DEPLOY: '', VERIFY: '' }, '**Result: Not started: this run did not reach the deploy command**'],
     ])('records the result, whatever it was: %j', (env, line) => {
       expect(run('Record the result', env).status).toBe(0)
       expect(summary()).toContain(line)

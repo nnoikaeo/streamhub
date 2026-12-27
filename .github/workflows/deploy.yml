@@ -7,9 +7,10 @@ on:
 
 concurrency:
   group: deploy-${{ github.ref }}
-  # Never cut a deploy short: Functions go out before Hosting, so a cancelled
-  # run can leave a new server behind the old client. A newer push waits, and
-  # GitHub keeps only the newest waiting run.
+  # Never cut a running deploy short: Functions go out before Hosting, so a
+  # cancelled run can leave a new server behind the old client. This does not
+  # put runs in order, and a waiting run can be replaced or rerun later — what
+  # keeps an old commit out is scripts/deployGuard.mjs, not this group.
   cancel-in-progress: false
 
 permissions:
@@ -109,6 +110,18 @@ jobs:
       - name: Prepare functions.yaml (secrets + config)
         run: node scripts/prepare-firebase-deploy.mjs
 
+      # The first look, before any deploy credential is there. The deploy step
+      # looks again: main can move while a run waits, builds or is rerun.
+      - name: Check source, page and target
+        id: check
+        env:
+          FIREBASE_PROJECT_ID: ${{ secrets.FIREBASE_PROJECT_ID }}
+          NUXT_PUBLIC_FIREBASE_PROJECT_ID: ${{ secrets.NUXT_PUBLIC_FIREBASE_PROJECT_ID }}
+        run: |
+          set -euo pipefail
+          INDEX_SHA256=$(node scripts/deployGuard.mjs check)
+          echo "index_sha256=$INDEX_SHA256" >> "$GITHUB_OUTPUT"
+
       # Written before the deploy, so it is there when the deploy fails
       - name: Record what is deployed
         run: |
@@ -131,62 +144,88 @@ jobs:
 
       - name: Deploy to Firebase (Hosting + Functions)
         id: deploy
-        run: |
-          echo '${{ secrets.FIREBASE_SERVICE_ACCOUNT }}' > $RUNNER_TEMP/firebase-sa.json
-          firebase deploy --only hosting,functions --project ${{ secrets.FIREBASE_PROJECT_ID }} --force
         env:
-          GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/firebase-sa.json
+          SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          FIREBASE_PROJECT_ID: ${{ secrets.FIREBASE_PROJECT_ID }}
+          NUXT_PUBLIC_FIREBASE_PROJECT_ID: ${{ secrets.NUXT_PUBLIC_FIREBASE_PROJECT_ID }}
+        run: |
+          set -euo pipefail
+          CREDENTIAL='' CLI=''
+          clean() { rm -f "$CREDENTIAL" firebase-debug.log firebase-debug.*.log; }
+          # The key goes first, then the CLI: the runner kills what is left after a few seconds
+          stop() {
+            trap '' INT TERM HUP
+            clean
+            if [ -n "$CLI" ]; then kill -TERM "$CLI" 2>/dev/null || true; wait "$CLI" || true; fi
+            exit "$1"
+          }
+          trap clean EXIT
+          trap 'stop 129' HUP
+          trap 'stop 130' INT
+          trap 'stop 143' TERM
 
-      # Hosting only: it says nothing about which Functions revision has the
-      # traffic. Asks again while the new release reaches the edge, and passes
-      # on nothing but a 200 with this build's entry chunk.
+          umask 077
+          CREDENTIAL=$(mktemp "$RUNNER_TEMP/deploy-credential.XXXXXX")
+          printf '%s' "$SERVICE_ACCOUNT" > "$CREDENTIAL"
+          unset SERVICE_ACCOUNT
+
+          PROJECT=$(node scripts/deployGuard.mjs deploy "$CREDENTIAL")
+          echo 'started=true' >> "$GITHUB_OUTPUT"
+          GOOGLE_APPLICATION_CREDENTIALS="$CREDENTIAL" firebase deploy --only hosting,functions --project "$PROJECT" --force &
+          CLI=$!
+          wait "$CLI"
+
+      # Asks again while the release reaches the edge. Passes only on a 200 with
+      # the very bytes that were checked before the deploy. It says nothing about
+      # whether this release is new, which Functions revision has the traffic, or
+      # the Firestore rules. A failure never deploys again.
       - name: Verify deployment
         id: verify
         env:
-          SITE_URL: https://${{ secrets.FIREBASE_PROJECT_ID }}.web.app/
+          INDEX_SHA256: ${{ steps.check.outputs.index_sha256 }}
           ATTEMPTS: 12
           WAIT_SECONDS: 15
         run: |
           set -euo pipefail
+          SITE_URL=$(node scripts/deployGuard.mjs verify "$INDEX_SHA256")
           LIVE="$RUNNER_TEMP/live.html"
-          entry_of() { grep -oE '"#entry":"/_nuxt/[^"]+[.]js"' "$1" | sort -u || true; }
-
-          EXPECTED=$(entry_of .output/public/index.html)
-          if [ -z "$EXPECTED" ]; then
-            echo "❌ No entry chunk in the build output, nothing to compare with"
-            exit 1
-          fi
-          echo "Expected entry: $EXPECTED"
 
           for ((i = 1; i <= ATTEMPTS; i++)); do
             sleep "$WAIT_SECONDS"
-            STATUS=$(curl --silent --show-error --max-time 20 --output "$LIVE" --write-out '%{http_code}' "$SITE_URL") || STATUS=failed
+            rm -f "$LIVE"
+            # Uncompressed, so that the bytes can be compared as they are
+            STATUS=$(curl --silent --max-time 20 --header 'Accept-Encoding: identity' --output "$LIVE" --write-out '%{http_code}' "$SITE_URL") || STATUS=failed
             if [ "$STATUS" != 200 ]; then
               echo "Attempt $i: request ended with $STATUS"
-              continue
+            elif cmp -s "$LIVE" .output/public/index.html; then
+              echo "✅ Hosting index content match"
+              exit 0
+            else
+              echo "Attempt $i: another page"
             fi
-            DEPLOYED=$(entry_of "$LIVE")
-            echo "Attempt $i: deployed entry: ${DEPLOYED:-none}"
-            [ "$DEPLOYED" = "$EXPECTED" ] || continue
-            if ! grep -qE '"apiKey":"[^"]+"' "$LIVE" || grep -q '"apiKey":""' "$LIVE"; then
-              echo "❌ Firebase API key is missing or empty in deployed index.html!"
-              exit 1
-            fi
-            echo "✅ Hosting serves this build"
-            exit 0
           done
-          echo "❌ Hosting did not serve this build in $ATTEMPTS attempts"
+          echo "❌ Hosting did not serve the checked index.html in $ATTEMPTS attempts"
           exit 1
 
       - name: Record the result
         if: always()
         env:
           DEPLOY: ${{ steps.deploy.outcome }}
+          STARTED: ${{ steps.deploy.outputs.started }}
           VERIFY: ${{ steps.verify.outcome }}
         run: |
+          case "$STARTED/$DEPLOY/$VERIFY" in
+            true/success/success) RESULT='Hosting index content match' ;;
+            true/success/failure) RESULT='Deploy command succeeded, Hosting check failed' ;;
+            true/success/*) RESULT='Deploy command succeeded, Hosting check has no result' ;;
+            true/failure/*) RESULT='Deploy command failed; production may have changed in part, read its real state' ;;
+            # Cancelled in the middle: the output may be lost, so it proves nothing
+            true/*|*/cancelled/*) RESULT='UNKNOWN; production may have changed, read its real state' ;;
+            *) RESULT='Not started: this run did not reach the deploy command' ;;
+          esac
           {
             echo
-            echo "Deploy step: **${DEPLOY:-not reached}** · Hosting check: **${VERIFY:-not reached}**"
+            echo "**Result: $RESULT**"
             echo
-            echo 'Not checked here: which Functions revision has the traffic, and the Firestore rules.'
+            echo 'Not checked here: whether the release is new, which Functions revision has the traffic, and the Firestore rules.'
           } >> "$GITHUB_STEP_SUMMARY"
