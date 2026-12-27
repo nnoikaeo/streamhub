@@ -7,7 +7,10 @@ on:
 
 concurrency:
   group: deploy-${{ github.ref }}
-  cancel-in-progress: true
+  # Never cut a deploy short: Functions go out before Hosting, so a cancelled
+  # run can leave a new server behind the old client. A newer push waits, and
+  # GitHub keeps only the newest waiting run.
+  cancel-in-progress: false
 
 permissions:
   checks: write
@@ -26,6 +29,8 @@ jobs:
     environment: production
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      FIREBASE_TOOLS_VERSION: 15.39.0
 
     steps:
       - name: Checkout
@@ -39,6 +44,18 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      # Its own step, before any step that holds the deploy credentials: the
+      # install scripts of the CLI's dependencies must not see them.
+      - name: Install Firebase CLI
+        run: |
+          set -euo pipefail
+          npm install --global "firebase-tools@$FIREBASE_TOOLS_VERSION"
+          INSTALLED=$(firebase --version)
+          if [ "$INSTALLED" != "$FIREBASE_TOOLS_VERSION" ]; then
+            echo "❌ Firebase CLI is '$INSTALLED', expected '$FIREBASE_TOOLS_VERSION'"
+            exit 1
+          fi
 
       - name: Run tests
         run: npm test
@@ -92,27 +109,84 @@ jobs:
       - name: Prepare functions.yaml (secrets + config)
         run: node scripts/prepare-firebase-deploy.mjs
 
+      # Written before the deploy, so it is there when the deploy fails
+      - name: Record what is deployed
+        run: |
+          set -euo pipefail
+          COMMIT=$(git rev-parse HEAD)
+          TREE=$(git rev-parse 'HEAD^{tree}')
+          WORKFLOW_BLOB=$(git rev-parse HEAD:.github/workflows/deploy.yml)
+          CLI=$(firebase --version)
+          {
+            echo '## Production deploy'
+            echo
+            echo '| | |'
+            echo '|---|---|'
+            echo "| Commit | \`$COMMIT\` |"
+            echo "| Tree | \`$TREE\` |"
+            echo "| deploy.yml blob | \`$WORKFLOW_BLOB\` |"
+            echo "| Firebase CLI | \`$CLI\` |"
+            echo "| Run | $GITHUB_RUN_ID, attempt $GITHUB_RUN_ATTEMPT, $GITHUB_EVENT_NAME |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Deploy to Firebase (Hosting + Functions)
+        id: deploy
         run: |
           echo '${{ secrets.FIREBASE_SERVICE_ACCOUNT }}' > $RUNNER_TEMP/firebase-sa.json
-          npx firebase-tools deploy --only hosting,functions --project ${{ secrets.FIREBASE_PROJECT_ID }} --force
+          firebase deploy --only hosting,functions --project ${{ secrets.FIREBASE_PROJECT_ID }} --force
         env:
           GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/firebase-sa.json
 
+      # Hosting only: it says nothing about which Functions revision has the
+      # traffic. Asks again while the new release reaches the edge, and passes
+      # on nothing but a 200 with this build's entry chunk.
       - name: Verify deployment
+        id: verify
+        env:
+          SITE_URL: https://${{ secrets.FIREBASE_PROJECT_ID }}.web.app/
+          ATTEMPTS: 12
+          WAIT_SECONDS: 15
         run: |
-          sleep 10
-          DEPLOYED=$(curl -s "https://${{ secrets.FIREBASE_PROJECT_ID }}.web.app/")
-          EXPECTED_ENTRY=$(grep -o '"#entry":"[^"]*"' .output/public/index.html | head -1)
-          DEPLOYED_ENTRY=$(echo "$DEPLOYED" | grep -o '"#entry":"[^"]*"' | head -1)
-          echo "Expected entry: $EXPECTED_ENTRY"
-          echo "Deployed entry: $DEPLOYED_ENTRY"
-          if [ "$EXPECTED_ENTRY" != "$DEPLOYED_ENTRY" ]; then
-            echo "❌ Deployed entry chunk does not match build output!"
+          set -euo pipefail
+          LIVE="$RUNNER_TEMP/live.html"
+          entry_of() { grep -oE '"#entry":"/_nuxt/[^"]+[.]js"' "$1" | sort -u || true; }
+
+          EXPECTED=$(entry_of .output/public/index.html)
+          if [ -z "$EXPECTED" ]; then
+            echo "❌ No entry chunk in the build output, nothing to compare with"
             exit 1
           fi
-          if echo "$DEPLOYED" | grep -q '"apiKey":""'; then
-            echo "❌ Firebase API key is empty in deployed index.html!"
-            exit 1
-          fi
-          echo "✅ Deployment verified"
+          echo "Expected entry: $EXPECTED"
+
+          for ((i = 1; i <= ATTEMPTS; i++)); do
+            sleep "$WAIT_SECONDS"
+            STATUS=$(curl --silent --show-error --max-time 20 --output "$LIVE" --write-out '%{http_code}' "$SITE_URL") || STATUS=failed
+            if [ "$STATUS" != 200 ]; then
+              echo "Attempt $i: request ended with $STATUS"
+              continue
+            fi
+            DEPLOYED=$(entry_of "$LIVE")
+            echo "Attempt $i: deployed entry: ${DEPLOYED:-none}"
+            [ "$DEPLOYED" = "$EXPECTED" ] || continue
+            if ! grep -qE '"apiKey":"[^"]+"' "$LIVE" || grep -q '"apiKey":""' "$LIVE"; then
+              echo "❌ Firebase API key is missing or empty in deployed index.html!"
+              exit 1
+            fi
+            echo "✅ Hosting serves this build"
+            exit 0
+          done
+          echo "❌ Hosting did not serve this build in $ATTEMPTS attempts"
+          exit 1
+
+      - name: Record the result
+        if: always()
+        env:
+          DEPLOY: ${{ steps.deploy.outcome }}
+          VERIFY: ${{ steps.verify.outcome }}
+        run: |
+          {
+            echo
+            echo "Deploy step: **${DEPLOY:-not reached}** · Hosting check: **${VERIFY:-not reached}**"
+            echo
+            echo 'Not checked here: which Functions revision has the traffic, and the Firestore rules.'
+          } >> "$GITHUB_STEP_SUMMARY"

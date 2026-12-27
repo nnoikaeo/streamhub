@@ -15,9 +15,11 @@
  * repository settings this cannot see; if they change, these tests stay green.
  */
 
-import { describe, it, expect } from 'vitest'
-import { readdirSync, readFileSync, existsSync } from 'fs'
-import { resolve } from 'path'
+import { afterEach, beforeEach, describe, it, expect } from 'vitest'
+import { spawnSync } from 'child_process'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { tmpdir } from 'os'
+import { delimiter, join, resolve } from 'path'
 
 const dir = resolve(__dirname, '../../.github/workflows')
 const files = readdirSync(dir).filter(f => /\.ya?ml$/.test(f))
@@ -165,5 +167,212 @@ describe('.github/workflows/deploy.yml — production only from main', () => {
   it('is the only workflow that deploys Functions', () => {
     const deployers = files.filter(f => /deploy --only [\w,]*functions/.test(uncommented(read(f))))
     expect(deployers).toEqual(['deploy.yml'])
+  })
+})
+
+// Runs the text of a step as bash, the way the runner does, with stand-ins for
+// the programs that would reach the network. What the step decides is tested,
+// not how it is spelled.
+describe('.github/workflows/deploy.yml — steps', () => {
+  const src = read('deploy.yml')
+  const code = uncommented(src)
+  const steps = code.split(/^ {6}- name: /m).slice(1).map((text) => {
+    const [, name, body] = text.match(/^(.*)\n([\s\S]*)$/)!
+    return { name: name!.trim(), body: body! }
+  })
+  const step = (name: string) => {
+    const found = steps.filter(s => s.name === name)
+    expect(found, `one step called "${name}"`).toHaveLength(1)
+    return found[0]!
+  }
+  /** From the raw file: `uncommented` would cut a script at a `#` */
+  const script = (name: string) => {
+    const from = src.indexOf(`      - name: ${name}\n`)
+    const lines = src.slice(src.indexOf('        run: |\n', from)).split('\n').slice(1)
+    const end = lines.findIndex(l => l.trim() !== '' && !l.startsWith(' '.repeat(10)))
+    return lines.slice(0, end < 0 ? undefined : end).map(l => l.slice(10)).join('\n')
+  }
+  const position = (name: string) => steps.indexOf(step(name))
+
+  let dir: string
+  beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'deploy-step-')) })
+  afterEach(() => { rmSync(dir, { recursive: true, force: true }) })
+
+  const program = (name: string, text: string) => {
+    mkdirSync(join(dir, 'bin'), { recursive: true })
+    writeFileSync(join(dir, 'bin', name), `#!/usr/bin/env bash\n${text}\n`)
+    chmodSync(join(dir, 'bin', name), 0o755)
+  }
+  const run = (name: string, env: Record<string, string> = {}, cwd = dir) => {
+    const text = script(name)
+    expect(text, `${name} takes expressions through env, not in the script`).not.toContain('${{')
+    const r = spawnSync('bash', ['-e', '-c', text], {
+      cwd,
+      encoding: 'utf8',
+      timeout: 20_000,
+      env: { PATH: [join(dir, 'bin'), process.env.PATH].join(delimiter), RUNNER_TEMP: dir, GITHUB_STEP_SUMMARY: join(dir, 'summary.md'), ...env },
+    })
+    expect(r.error).toBeUndefined()
+    return { status: r.status, out: r.stdout + r.stderr }
+  }
+
+  it('never cancels a deploy that is running', () => {
+    expect(code).toMatch(/^ {2}cancel-in-progress: false$/m)
+    expect(code).not.toMatch(/cancel-in-progress: (?!false$)/m)
+  })
+
+  describe('Firebase CLI', () => {
+    const PIN = code.match(/^ {6}FIREBASE_TOOLS_VERSION: (.*)$/m)?.[1] ?? ''
+    const cli = (version: string) => {
+      program('npm', `echo "$@" > "$RUNNER_TEMP/npm-args"`)
+      program('firebase', `echo '${version}'`)
+      return run('Install Firebase CLI', { FIREBASE_TOOLS_VERSION: PIN })
+    }
+
+    it('is the reviewed version, set in one place', () => {
+      expect(PIN).toBe('15.39.0')
+      expect(code.match(/FIREBASE_TOOLS_VERSION:/g)).toHaveLength(1)
+    })
+
+    it('is installed at that version, and nothing fetches another one', () => {
+      expect(cli(PIN).status).toBe(0)
+      expect(readFileSync(join(dir, 'npm-args'), 'utf8').trim()).toBe(`install --global firebase-tools@${PIN}`)
+      expect(code.match(/firebase-tools/g)).toHaveLength(1)
+      expect(code).not.toMatch(/\bnpx\b/)
+    })
+
+    it.each(['16.0.1', '15.39.1', '', '15.39.0-rc.1'])('stops the run when the version is "%s"', (version) => {
+      expect(cli(version).status).not.toBe(0)
+    })
+
+    it('is installed before any step that holds the deploy credentials', () => {
+      expect(step('Install Firebase CLI').body).not.toMatch(/secrets\./)
+      const holders = steps.filter(s => /secrets\.FIREBASE_SERVICE_ACCOUNT|GOOGLE_APPLICATION_CREDENTIALS/.test(s.body))
+      expect(holders.map(s => s.name)).toEqual(['Deploy to Firebase (Hosting + Functions)'])
+      expect(position('Install Firebase CLI')).toBeLessThan(steps.indexOf(holders[0]!))
+      expect(code.slice(0, code.indexOf('    steps:'))).not.toMatch(/secrets\./)
+    })
+
+    it('deploys Hosting and Functions, once, and no Firestore rules', () => {
+      expect(code.match(/firebase deploy .*/g)).toEqual([
+        'firebase deploy --only hosting,functions --project ${{ secrets.FIREBASE_PROJECT_ID }} --force',
+      ])
+    })
+  })
+
+  describe('Verify deployment', () => {
+    const page = (entry: string, apiKey = 'key') =>
+      `<script type="importmap">{"imports":{"#entry":"${entry}"}}</script><script>x={"apiKey":"${apiKey}"}</script>`
+    const NEW = page('/_nuxt/new.js')
+    const OLD = page('/_nuxt/old.js')
+
+    /** Each answer is [status, body]; the last one repeats. No status = no answer, `200-cut` = the transfer broke off. */
+    const verify = (built: string | null, answers: [string, string][]) => {
+      if (built !== null) {
+        mkdirSync(join(dir, '.output/public'), { recursive: true })
+        writeFileSync(join(dir, '.output/public/index.html'), built)
+      }
+      answers.forEach(([status, body], i) => {
+        writeFileSync(join(dir, `status-${i + 1}`), status)
+        writeFileSync(join(dir, `body-${i + 1}`), body)
+      })
+      program('sleep', ':')
+      program('curl', `
+        n=$(( $(cat "$RUNNER_TEMP/calls" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$RUNNER_TEMP/calls"
+        [ "$n" -gt ${answers.length} ] && n=${answers.length}
+        status=$(cat "$RUNNER_TEMP/status-$n")
+        [ -n "$status" ] || { echo 000; exit 28; }
+        while [ $# -gt 0 ]; do [ "$1" = --output ] && cp "$RUNNER_TEMP/body-$n" "$2"; shift; done
+        printf '%s' "${'$'}{status%-cut}"
+        [ "$status" = "${'$'}{status%-cut}" ] || exit 18`)
+      const r = run('Verify deployment', { SITE_URL: 'https://site.invalid/', ATTEMPTS: '3', WAIT_SECONDS: '0' })
+      const calls = existsSync(join(dir, 'calls')) ? Number(readFileSync(join(dir, 'calls'), 'utf8')) : 0
+      return { ...r, calls }
+    }
+
+    it('passes when Hosting serves this build', () => {
+      expect(verify(NEW, [['200', NEW]])).toMatchObject({ status: 0, calls: 1 })
+    })
+
+    it('waits for the edge: old release and errors first, then this build', () => {
+      expect(verify(NEW, [['200', OLD], ['503', ''], ['200', NEW]])).toMatchObject({ status: 0, calls: 3 })
+    })
+
+    it.each<[string, string | null, [string, string][]]>([
+      ['the old release stays', NEW, [['200', OLD]]],
+      ['neither side has an entry chunk', '<html></html>', [['200', '<html></html>']]],
+      ['both entry chunks are empty', page(''), [['200', page('')]]],
+      ['there is no build output', null, [['200', NEW]]],
+      ['the live page has no entry chunk', NEW, [['200', '<html></html>']]],
+      ['an error page carries the entry chunk', NEW, [['500', NEW]]],
+      ['the site redirects', NEW, [['302', NEW]]],
+      ['the site cannot be reached', NEW, [['', '']]],
+      ['the transfer breaks off after the entry chunk', NEW, [['200-cut', NEW]]],
+      ['the old release is followed by silence', NEW, [['200', OLD], ['', '']]],
+      ['the API key is empty', NEW, [['200', page('/_nuxt/new.js', '')]]],
+      ['one of two API keys is empty', NEW, [['200', NEW + page('/_nuxt/new.js', '')]]],
+      ['the API key is missing', NEW, [['200', NEW.replace('apiKey', 'other')]]],
+    ])('fails when %s', (_, built, answers) => {
+      const r = verify(built, answers)
+      expect(r.status).toBe(1)
+      expect(r.out).toContain('❌')
+      expect(r.out).not.toContain('✅')
+    })
+
+    it('comes after the deploy and is given real attempts', () => {
+      const { body } = step('Verify deployment')
+      expect(position('Verify deployment')).toBeGreaterThan(position('Deploy to Firebase (Hosting + Functions)'))
+      expect(body).toMatch(/SITE_URL: https:\/\/\$\{\{ secrets\.FIREBASE_PROJECT_ID \}\}\.web\.app\//)
+      expect(Number(body.match(/ATTEMPTS: (\d+)/)?.[1])).toBeGreaterThan(1)
+      expect(Number(body.match(/WAIT_SECONDS: (\d+)/)?.[1])).toBeGreaterThan(0)
+    })
+
+    it('no step may fail quietly', () => {
+      expect(code).not.toMatch(/continue-on-error/)
+    })
+  })
+
+  describe('run summary', () => {
+    const summary = () => readFileSync(join(dir, 'summary.md'), 'utf8')
+
+    it('names the commit, tree, workflow, CLI and run, before the deploy', () => {
+      const repo = join(dir, 'repo')
+      mkdirSync(join(repo, '.github/workflows'), { recursive: true })
+      writeFileSync(join(repo, '.github/workflows/deploy.yml'), 'x\n')
+      const git = (...args: string[]) => {
+        const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t.invalid', '-c', 'commit.gpgsign=false', ...args], { cwd: repo, encoding: 'utf8' })
+        expect(r.status, r.stderr).toBe(0)
+        return r.stdout.trim()
+      }
+      git('init', '-q')
+      git('add', '.')
+      git('commit', '-q', '-m', 'x')
+      program('firebase', 'echo 15.39.0')
+      const r = run('Record what is deployed', { GITHUB_RUN_ID: '77', GITHUB_RUN_ATTEMPT: '2', GITHUB_EVENT_NAME: 'push' }, repo)
+      expect(r.status, r.out).toBe(0)
+      for (const value of [git('rev-parse', 'HEAD'), git('rev-parse', 'HEAD^{tree}'), git('rev-parse', 'HEAD:.github/workflows/deploy.yml'), '15.39.0', '77, attempt 2, push']) {
+        expect(summary()).toContain(value)
+      }
+      expect(position('Record what is deployed')).toBeLessThan(position('Deploy to Firebase (Hosting + Functions)'))
+    })
+
+    it('stops before the deploy when the source cannot be read', () => {
+      program('firebase', 'echo 15.39.0')
+      expect(run('Record what is deployed', { GIT_CEILING_DIRECTORIES: dir, GITHUB_RUN_ID: '1', GITHUB_RUN_ATTEMPT: '1', GITHUB_EVENT_NAME: 'push' }).status).not.toBe(0)
+    })
+
+    it.each([
+      [{ DEPLOY: 'success', VERIFY: 'failure' }, 'Deploy step: **success** · Hosting check: **failure**'],
+      [{ DEPLOY: '', VERIFY: '' }, 'Deploy step: **not reached** · Hosting check: **not reached**'],
+    ])('records the result, whatever it was: %j', (env, line) => {
+      expect(run('Record the result', env).status).toBe(0)
+      expect(summary()).toContain(line)
+      expect(step('Record the result').body).toMatch(/^ {8}if: always\(\)$/m)
+      expect(steps.at(-1)!.name).toBe('Record the result')
+    })
+
+    it('holds no secret', () => {
+      for (const name of ['Record what is deployed', 'Record the result']) expect(step(name).body).not.toMatch(/secrets\./)
+    })
   })
 })
