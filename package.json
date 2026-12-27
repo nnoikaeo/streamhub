@@ -29,6 +29,7 @@
     "audit:access:emulator": "tsx --env-file=.env.emulator scripts/audit-effective-access.ts --target emulator",
     "rules:verify": "tsx scripts/verify-firestore-rules.mjs",
     "rules:bundle": "tsx scripts/prepare-firestore-rules-bundle.mjs",
+    "rules:evidence": "tsx scripts/assess-rules-deploy.mjs",
     "docs:links": "node scripts/check-doc-links.mjs",
     "docs:lint": "npx --yes markdownlint-cli2@0.23.2",
     "cloudbuild:status": "node scripts/cloudbuild-status.mjs",

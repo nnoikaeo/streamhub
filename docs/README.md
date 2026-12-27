@@ -119,6 +119,7 @@ the snippets predate the current types.
 |---|---|
 | [environment-variables.md](REFERENCE/environment-variables.md) | Every env var and where it is set |
 | [firestore-rules-tests.md](REFERENCE/firestore-rules-tests.md) | `firestore.rules` on the emulator: principals, the R0 baseline matrix, known-risk codes, how CI runs it |
+| [rules-evidence.md](REFERENCE/rules-evidence.md) | `rules:evidence`: what proves that a rules deploy activated a release, its three input files, exit codes, limits |
 | [google-sheets-embeds.md](REFERENCE/google-sheets-embeds.md) | ⭐ Sheets embeds as measured: modes, what edits on which browser, CSP/sandbox values that must stay, console noise, how to test |
 | [common-issues.md](TROUBLESHOOTING/common-issues.md) | Known issues and their fixes |
 | [faq.md](TROUBLESHOOTING/faq.md) | Frequently asked questions |
