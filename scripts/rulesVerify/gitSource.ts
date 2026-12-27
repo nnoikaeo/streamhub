@@ -65,8 +65,12 @@ export interface ApprovedSource {
 
 /**
  * `HEAD` is the approved commit, it has the approved tree, the variant's path is
- * the approved blob, the working tree is exactly that commit, and the bytes hash
- * back to the blob id.
+ * the approved blob, and the bytes hash back to the blob id.
+ *
+ * The working tree has no change to a tracked file and no untracked file that git
+ * reports. Ignored files are allowed: node_modules and .env.local have to be
+ * there. The approved bytes never come from any of them, but the installed
+ * packages do run this check, so they are trusted, not verified.
  */
 export function readApprovedSource(root: string, approval: Approval, git: GitRunner = realGit(root)): ApprovedSource {
   const top = line(git(['rev-parse', '--show-toplevel']))

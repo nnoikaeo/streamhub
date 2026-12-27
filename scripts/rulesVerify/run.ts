@@ -8,7 +8,7 @@
  */
 
 import { assertSameContent, contentSha256 } from './content'
-import { createRulesBundle, deployCommandTemplate, withRulesBundle } from './bundle'
+import { createRulesBundle, withRulesBundle } from './bundle'
 import { describeFailure, exitCodeOf, EXIT, failureCode, parseApproval, usage, type Approval, type ExitCode } from './contract'
 import { assertCredentialProject, loadServiceAccount, type ServiceAccount } from './credential'
 import { googleRulesApi } from './googleRulesApi'
@@ -92,9 +92,11 @@ export function runBundle(argv: readonly string[], deps: Dependencies): ExitCode
     const bundle = createRulesBundle(source.bytes, approval, deps.bundleParent)
     printApproval(approval, contentSha256(source.bytes), deps)
     deps.out(`bundle sha-256   : ${bundle.content}`)
-    deps.out(`bundle directory : ${bundle.dir}`)
-    deps.out('\nNothing was deployed. Template only; running it needs its own approval:')
-    deps.out(`  ${deployCommandTemplate(bundle, approval)}`)
+    // Quoted as JSON: a path is data here, whatever characters it holds
+    deps.out(`bundle directory : ${JSON.stringify(bundle.dir)}`)
+    deps.out(`bundle config    : ${JSON.stringify(bundle.configPath)}`)
+    deps.out('\nPrepared only, nothing was deployed. Deploying takes the approved deployment')
+    deps.out('runbook, the Firebase CLI version it names, and a separate owner authorization.')
     deps.out('\nDelete the bundle directory when it is no longer needed.')
     return EXIT.VERIFIED
   } catch (error) {

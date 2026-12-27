@@ -6,7 +6,7 @@ import { chmodSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync,
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { checkRulesBundle, createRulesBundle, deployCommandTemplate, withRulesBundle } from '../../scripts/rulesVerify/bundle'
+import { checkRulesBundle, createRulesBundle, withRulesBundle } from '../../scripts/rulesVerify/bundle'
 import { exitCodeOf, failureCode, RulesVerifyError, type Approval, type FailureCode } from '../../scripts/rulesVerify/contract'
 import { contentSha256 } from '../../scripts/rulesVerify/content'
 import { gitEnvironment, readApprovedSource, realGit, type GitRunner } from '../../scripts/rulesVerify/gitSource'
@@ -302,10 +302,5 @@ describe('bundle', () => {
     }],
   ])('N11: %s', (_, change) => {
     expect(tampered(change)).toBe('BUNDLE_UNEXPECTED_FILE')
-  })
-
-  it('the command template names one target and has no --force', () => {
-    expect(deployCommandTemplate({ configPath: '/tmp/it\'s here/firebase.json' }, { project: 'demo-approved' }))
-      .toBe(`firebase deploy --only firestore:rules --project demo-approved --config '/tmp/it'\\''s here/firebase.json'`)
   })
 })

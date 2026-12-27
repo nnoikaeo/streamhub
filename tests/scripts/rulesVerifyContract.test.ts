@@ -2,7 +2,7 @@
  * rules:verify — arguments, content rules, credential and what a failure prints
  * (Phase 12, F153). N-numbers are the negative tests of the approved design.
  */
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -166,6 +166,64 @@ describe('credential', () => {
   ])('%s is exit 2', (_, env, code) => {
     expect(codeOf(() => loadServiceAccount(dir, env))).toBe(code)
     expect(exitCodeOf(code as 'CREDENTIAL_MISSING')).toBe(2)
+  })
+
+  // CR-575-03. Every key names its place, so the test sees which one was chosen
+  const INLINE = 'GOOGLE_SERVICE_ACCOUNT_KEY'
+  const PATH = 'GOOGLE_APPLICATION_CREDENTIALS'
+  const keyOf = (place: string) => JSON.stringify({ ...key, project_id: `demo-${place}` })
+  const keyFile = (place: string) => {
+    writeFileSync(join(dir, `${place}.json`), keyOf(place))
+    return join(dir, `${place}.json`)
+  }
+  const local = (...lines: string[]) => writeFileSync(join(dir, '.env.local'), `${lines.join('\n')}\n`)
+  const chosen = (env: NodeJS.ProcessEnv) => loadServiceAccount(dir, env).projectId
+
+  it('K01: a path in the environment wins over an inline key in .env.local', () => {
+    local(`${INLINE}=${keyOf('local')}`)
+    expect(chosen({ [PATH]: keyFile('explicit') })).toBe('demo-explicit')
+  })
+
+  it('K02: an inline key in the environment wins over a path in .env.local', () => {
+    local(`${PATH}=${keyFile('local')}`)
+    expect(chosen({ [INLINE]: keyOf('explicit') })).toBe('demo-explicit')
+  })
+
+  it.each<[string, () => NodeJS.ProcessEnv, string]>([
+    ['K03: both in the environment', () => ({ [INLINE]: keyOf('one'), [PATH]: keyFile('one') }), 'CREDENTIAL_AMBIGUOUS'],
+    ['K04, K09: an explicit key that is not JSON', () => ({ [INLINE]: '{' }), 'CREDENTIAL_UNREADABLE'],
+    ['K05: an explicit file that is not there', () => ({ [PATH]: join(dir, 'missing.json') }), 'CREDENTIAL_UNREADABLE'],
+    ['K06: an explicit key that is empty', () => ({ [INLINE]: '' }), 'CREDENTIAL_EMPTY'],
+    ['K06: an explicit path that is blank', () => ({ [PATH]: '  ' }), 'CREDENTIAL_EMPTY'],
+    ['K06: one blank and one good', () => ({ [INLINE]: '', [PATH]: keyFile('one') }), 'CREDENTIAL_AMBIGUOUS'],
+  ])('%s fails although .env.local has a good one, exit 2', (_, env, code) => {
+    local(`${INLINE}=${keyOf('local')}`)
+    expect(codeOf(() => loadServiceAccount(dir, env()))).toBe(code)
+    expect(exitCodeOf(code as 'CREDENTIAL_EMPTY')).toBe(2)
+  })
+
+  it('K07: .env.local is used when the environment names nothing', () => {
+    local('# GOOGLE_SERVICE_ACCOUNT_KEY=commented out', 'GOOGLE_SERVICE_ACCOUNT_KEY_ID=another name', `  export ${PATH} = "${keyFile('local')}"`)
+    expect(chosen({})).toBe('demo-local')
+  })
+
+  it('K11: with an explicit credential .env.local is not opened', () => {
+    // A directory cannot be read as a file, so opening it would fail
+    mkdirSync(join(dir, '.env.local'))
+    expect(chosen({ [INLINE]: keyOf('explicit') })).toBe('demo-explicit')
+    expect(codeOf(() => loadServiceAccount(dir, {}))).toBe('CREDENTIAL_UNREADABLE')
+  })
+
+  it.each([
+    ['K12: the same setting twice', [`${INLINE}=${keyOf('one')}`, `${INLINE}=${keyOf('two')}`], 'CREDENTIAL_AMBIGUOUS'],
+    ['K12: both settings', [`${INLINE}=${keyOf('one')}`, `${PATH}=/somewhere.json`], 'CREDENTIAL_AMBIGUOUS'],
+    ['a blank setting', [`${INLINE}=""`], 'CREDENTIAL_EMPTY'],
+    ['a setting without =', [INLINE], 'CREDENTIAL_UNREADABLE'],
+    ['a quote that is not closed', [`${INLINE}='${keyOf('one')}`], 'CREDENTIAL_UNREADABLE'],
+  ])('%s in .env.local, exit 2', (_, lines, code) => {
+    local(...lines)
+    expect(codeOf(() => loadServiceAccount(dir, {}))).toBe(code)
+    expect(exitCodeOf(code as 'CREDENTIAL_EMPTY')).toBe(2)
   })
 
   it('N2: another project is exit 4', () => {

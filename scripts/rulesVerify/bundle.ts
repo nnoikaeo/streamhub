@@ -1,7 +1,7 @@
 /**
- * A directory `firebase deploy` can be pointed at that holds the approved rules
- * and nothing else (F153). This file prepares and checks it; nothing in the
- * repository deploys it.
+ * A directory a Firebase deploy can be pointed at that holds the approved rules
+ * and nothing else (F153). This file prepares and checks it. How it is deployed,
+ * and with which CLI version, belongs to the approved deployment runbook.
  *
  * Deploying from the repository root would send whatever firestore.rules says on
  * disk at that moment, with the root firebase.json around it. The bundle is a
@@ -94,9 +94,3 @@ export function withRulesBundle<T>(source: Buffer, approval: Pick<Approval, 'dat
     bundle.remove()
   }
 }
-
-const shellQuote = (value: string) => `'${value.replaceAll('\'', `'\\''`)}'`
-
-/** Text for a person to read. Running it needs its own approval; no code here runs it. */
-export const deployCommandTemplate = (bundle: Pick<RulesBundle, 'configPath'>, approval: Pick<Approval, 'project'>) =>
-  `firebase deploy --only firestore:rules --project ${approval.project} --config ${shellQuote(bundle.configPath)}`

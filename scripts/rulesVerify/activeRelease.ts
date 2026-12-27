@@ -7,6 +7,7 @@
 
 import { RulesVerifyError, type FailureCode } from './contract'
 import { activeBytes, contentSha256, type ContentSha256 } from './content'
+import { parseUtc } from './utcTime'
 
 /** Two read-only calls. Each returns the response body, unchecked. */
 export interface RulesApi {
@@ -65,8 +66,8 @@ export async function readActiveRelease(api: RulesApi, project: string, timeoutM
     }
     if (release.name !== releaseName) throw new RulesVerifyError('RELEASE_NAME_MISMATCH')
     const ruleset = /^projects\/([^/]+)\/rulesets\/([\w-]+)$/.exec(release.rulesetName)
-    // UTC timestamp, as the API writes it; also what makes it safe to print
-    if (!ruleset || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,9})?Z$/.test(release.updateTime) || Number.isNaN(Date.parse(release.updateTime))) {
+    // Being a real timestamp is also what makes it safe to print
+    if (!ruleset || parseUtc(release.updateTime) === null) {
       throw new RulesVerifyError('API_RESPONSE_INVALID')
     }
     if (ruleset[1] !== project) throw new RulesVerifyError('RULESET_PROJECT_MISMATCH')

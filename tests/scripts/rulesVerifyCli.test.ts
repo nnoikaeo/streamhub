@@ -93,6 +93,28 @@ describe('rules:verify', () => {
     }
   })
 
+  it('K01, K10, K13: the environment\'s file is the one judged, not .env.local', () => {
+    const explicit = join(tmp, 'explicit.json')
+    writeFileSync(explicit, KEY.replace(PROJECT, 'demo-other-project'))
+    // The local key is the one that would pass the project check
+    writeFileSync(join(repo.root, '.env.local'), `GOOGLE_SERVICE_ACCOUNT_KEY='${KEY}'\n`)
+    try {
+      const wrong = cli(VERIFY, argvOf(repo.approval()), { GOOGLE_APPLICATION_CREDENTIALS: explicit })
+      const missing = cli(VERIFY, argvOf(repo.approval()), { GOOGLE_APPLICATION_CREDENTIALS: join(tmp, 'CANARY-missing.json') })
+      const invalid = cli(VERIFY, argvOf(repo.approval()), { GOOGLE_SERVICE_ACCOUNT_KEY: 'CANARY' })
+      const blank = cli(VERIFY, argvOf(repo.approval()), { GOOGLE_SERVICE_ACCOUNT_KEY: '' })
+      expect([wrong, missing, invalid, blank].map(r => [r.status, /CREDENTIAL_\w+/.exec(r.output)?.[0]])).toEqual([
+        [4, 'CREDENTIAL_PROJECT_MISMATCH'], [2, 'CREDENTIAL_UNREADABLE'], [2, 'CREDENTIAL_UNREADABLE'], [2, 'CREDENTIAL_EMPTY'],
+      ])
+      for (const r of [wrong, missing, invalid, blank]) {
+        expect(r.output).not.toMatch(/CANARY|canary|demo-other/)
+        expect(r.connections).toBe('')
+      }
+    } finally {
+      writeFileSync(join(repo.root, '.env.local'), '')
+    }
+  })
+
   it('N21: the real API client failing prints a code and nothing it was given', () => {
     const r = cli(VERIFY, argvOf(repo.approval()), { GOOGLE_SERVICE_ACCOUNT_KEY: KEY, GOOGLE_SDK_NODE_LOGGING: '*' })
     expect(r.status).toBe(5)
@@ -136,8 +158,10 @@ describe('rules:verify', () => {
   })
 })
 
-it('rules:bundle writes the bundle and connects to nothing', () => {
-  const r = cli(BUNDLE, argvOf(repo.approval()))
+it('T03–T05: rules:bundle writes the bundle, reads no credential, connects to nothing and gives no command', () => {
+  // Reading this credential would fail the run
+  const r = cli(BUNDLE, argvOf(repo.approval()), { GOOGLE_SERVICE_ACCOUNT_KEY: 'CANARY' })
+  expect(r.output).not.toMatch(/firebase deploy|CANARY/)
   expect(r.status).toBe(0)
   expect(r.leftovers).toHaveLength(1)
   expect(existsSync(join(tmp, 'tmp', r.leftovers[0]!, 'firebase.json'))).toBe(true)
@@ -162,6 +186,8 @@ describe('the scripts', () => {
     const source = files.map(f => readFileSync(join(ROOT, f), 'utf8')).join('\n')
     expect(source.match(/^.*child_process.*$/gm)).toEqual(['import { spawnSync } from \'node:child_process\''])
     expect(source.match(/spawnSync\([^,]*/g)).toEqual(['spawnSync(\'git\''])
+    // T01: no text in the code can print a deploy command either
+    expect(source).not.toMatch(/firebase deploy|firebase-tools/)
     expect(source).not.toMatch(/\.(releases|rulesets)\.(create|patch|delete|test|list)\b/)
     expect(source.match(/googleapis\.com\/auth\/[\w.-]+/g)).toEqual(['googleapis.com/auth/firebase.readonly'])
   })

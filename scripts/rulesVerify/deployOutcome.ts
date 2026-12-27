@@ -2,35 +2,65 @@
  * What a rules deploy did, from evidence somebody collected (F153, cases A–J of
  * the Rel-1 recovery design). Pure: it reads nothing and runs nothing.
  *
- * Two questions stay apart. **Operation**: did the CLI succeed? A failed CLI is
- * a failure whatever is live afterwards. **Effective state**: which rules are
- * active? That comes from the releases read before (P0), after (P1) and after
- * propagation (P2), never from the CLI. `rules:verify` cannot see the CLI, so it
- * never calls this; the person running the release fills in the evidence.
+ * Questions that stay apart, because an answer to one is not an answer to another:
+ *
+ * - **operation**: did the CLI succeed? A failed CLI is a failure whatever is live.
+ * - **content**: are the approved rules active? From the readings before (P0),
+ *   after (P1) and after propagation (P2), never from the CLI.
+ * - **attribution**: did this run activate that release? Matching content inside
+ *   the run's time window does not show it: somebody else can deploy the same
+ *   rules in the same minute.
+ * - **propagation** and **functional**: has it settled, and does it work?
+ *
+ * Trust boundary: this checks that the evidence is complete and agrees with
+ * itself. It cannot tell whether the evidence is true. The person running the
+ * release collects it, during a freeze on other deploys. `rules:verify` cannot
+ * see the CLI, so it never calls this.
  */
 
-import type { FailureCode } from './contract'
 import type { ContentSha256 } from './content'
+import { parseUtc } from './utcTime'
 
 /** Firebase documents up to ten minutes for new rules to reach every listener */
 export const PROPAGATION_MS = 10 * 60_000
+const PROPAGATION_NS = BigInt(PROPAGATION_MS) * 1_000_000n
 
 export interface ReleaseReading {
   rulesetId: string
+  /** Google's clock. All other times here are the operator's. */
   updateTime: string
   content: ContentSha256
-  /** When it was read, by the clock of the person reading */
   readAt: string
+}
+
+/**
+ * A record of the activation itself: the answer the run's own release update got,
+ * or the audit log entry for it. A record of *creating* a ruleset is not one;
+ * creating it does not make it active.
+ */
+export interface ActivationRecord {
+  rulesetId: string
+  /** The release's updateTime as this record states it, not the time of the log line */
+  updateTime: string
+  /** Who the record names. `unverified` when it does not say, or it was not checked. */
+  actor: 'this-run' | 'other' | 'unverified'
 }
 
 export interface DeployEvidence {
   /** As observed. `unknown`: killed, or nobody saw how it ended */
   cli: 'succeeded' | 'failed' | 'unknown'
-  /** When the CLI ran */
   startedAt: string
-  endedAt: string
-  /** The ruleset this run created, when its output or the API shows one */
+  /** null: nobody knows when it stopped. Then nothing can be placed after it. */
+  endedAt: string | null
+  /**
+   * The operator's clock was checked against network time for this run. There is
+   * no tolerance for a clock that is off: a margin would be a guess, and would
+   * let readings pass that contradict each other.
+   */
+  clockSynchronized: boolean
+  /** The ruleset this run created, when its output or the API shows one. null also covers a reused one. */
   createdRulesetId: string | null
+  activation: ActivationRecord | null
   approved: ContentSha256
   /** For a return to R-new: the emergency rules that must not remain */
   emergency: readonly ContentSha256[]
@@ -39,18 +69,45 @@ export interface DeployEvidence {
   after: ReleaseReading | null
   settled: ReleaseReading | null
   functional: 'passed' | 'failed' | 'not-run'
+  /** When the functional check ran; null when it did not */
+  functionalAt: string | null
 }
 
+/** B, C, D and F say "failed": here, the CLI was not seen to succeed */
 export type DeployCase = 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'G' | 'H' | 'I' | 'J'
 
+export type OutcomeReason =
+  | 'READING_MISSING'
+  | 'TIME_INVALID'
+  | 'CLOCK_UNVERIFIED'
+  | 'CHRONOLOGY_IMPOSSIBLE'
+  | 'READINGS_CONTRADICT'
+  | 'RELEASE_CHANGED'
+  | 'RELEASE_NOT_FROM_RUN'
+  | 'ACTIVATION_CONTRADICTS'
+  | 'ACTIVATION_UNPROVEN'
+  | 'CONTENT_NOT_APPROVED'
+  | 'FUNCTIONAL_FAILED'
+  | 'PROPAGATION_INCOMPLETE'
+  | 'FUNCTIONAL_MISSING'
+  | 'FUNCTIONAL_TOO_EARLY'
+  | 'ALREADY_ACTIVE'
+
 export interface DeployOutcome {
-  case: DeployCase
+  /** null: the evidence does not support any case, see `reason` */
+  case: DeployCase | null
+  /** What decided the result; null for an ordinary A or B */
+  reason: OutcomeReason | null
   /** The CLI's own result, unchanged by anything found afterwards */
   operation: DeployEvidence['cli']
+  content: 'match' | 'mismatch' | 'unknown'
+  /** `not-applicable`: the release did not move, so there is no activation to attribute */
+  attribution: 'verified' | 'unknown' | 'inconsistent' | 'not-applicable'
   /**
-   * - `approved`: the approved rules are active, settled and checked
-   * - `pending`: they are active; propagation or the functional check is open
-   * - `other`: known, and not the approved rules
+   * Which rules are active, whoever activated them:
+   * - `approved`: the approved ones, settled and checked
+   * - `pending`: the approved ones; propagation or the functional check is open
+   * - `other`: known, and not the approved ones
    * - `unknown`: cannot be stated
    */
   effective: 'approved' | 'pending' | 'other' | 'unknown'
@@ -58,75 +115,146 @@ export interface DeployOutcome {
   chk05: 'PASS' | 'PASS_WITH_INCIDENT' | 'PENDING' | 'FAIL' | 'UNKNOWN'
   /**
    * Never a permission to deploy. `next-gate`: this check no longer blocks;
-   * `owner-decision`: only after the owner accepts the incident; `stop`.
+   * `owner-decision`: the owner accepts what `reason` says, or asks for the
+   * missing evidence; `stop`.
    */
   next: 'next-gate' | 'complete-checks' | 'owner-decision' | 'stop'
 }
 
-const sameRelease = (a: ReleaseReading, b: ReleaseReading) =>
-  a.rulesetId === b.rulesetId && a.updateTime === b.updateTime && a.content === b.content
+const sameTime = (a: string, b: string) => parseUtc(a) !== null && parseUtc(a) === parseUtc(b)
+const sameRelease = (a: ReleaseReading, b: ReleaseReading) => a.rulesetId === b.rulesetId && sameTime(a.updateTime, b.updateTime)
 
 /** Why P1 and P2 do not show a settled release, or null when they do */
-export function propagationProblem(after: ReleaseReading, settled: ReleaseReading | null): FailureCode | 'PROPAGATION_INCOMPLETE' | null {
+export function propagationProblem(after: ReleaseReading, settled: ReleaseReading | null): OutcomeReason | null {
   if (!settled) return 'PROPAGATION_INCOMPLETE'
-  if (!sameRelease(after, settled)) return 'RELEASE_CHANGED'
-  // Written so that an unreadable time (NaN) counts as not waited
-  return Date.parse(settled.readAt) - Date.parse(after.readAt) >= PROPAGATION_MS ? null : 'PROPAGATION_INCOMPLETE'
-}
-
-/** The release moved, and not by this run */
-function movedByOthers(e: DeployEvidence, after: ReleaseReading): boolean {
-  if (e.createdRulesetId !== null && after.rulesetId !== e.createdRulesetId) return true
-  const moved = Date.parse(after.updateTime)
-  return !(moved >= Date.parse(e.startedAt) && moved <= Date.parse(e.endedAt))
+  const [first, second] = [parseUtc(after.readAt), parseUtc(settled.readAt)]
+  if (first === null || second === null) return 'TIME_INVALID'
+  if (!sameRelease(after, settled) || after.content !== settled.content) return 'RELEASE_CHANGED'
+  return second - first >= PROPAGATION_NS ? null : 'PROPAGATION_INCOMPLETE'
 }
 
 /**
- * First match wins:
- * G unreadable, H changed while waiting, J moved by somebody else — with any of
- * these, matching content does not show what this run did — then the content.
+ * Why the evidence cannot be used at all, or null. Readings that did not happen
+ * in the only possible order say nothing about this deploy, however good their
+ * content looks.
  */
-function classify(e: DeployEvidence): DeployCase {
-  const { before, after, settled } = e
-  if (!before || !after) return 'G'
-  if (settled && !sameRelease(after, settled)) return 'H'
+function evidenceProblem(e: DeployEvidence, before: ReleaseReading, after: ReleaseReading): OutcomeReason | null {
+  const readings = [before, after, ...(e.settled ? [e.settled] : [])]
 
-  const moved = !sameRelease(before, after)
-  if (moved && movedByOthers(e, after)) return 'J'
+  // The operator's own sequence: P0, start, end, P1, P2
+  const sequence = [before.readAt, e.startedAt, e.endedAt, ...readings.slice(1).map(r => r.readAt)].map(parseUtc)
+  const updates = readings.map(r => parseUtc(r.updateTime))
+  const extra = [
+    ...(e.functionalAt === null ? [] : [parseUtc(e.functionalAt)]),
+    ...(e.activation ? [parseUtc(e.activation.updateTime)] : []),
+  ]
+  const known = (times: (bigint | null)[]): times is bigint[] => times.every(t => t !== null)
+  if (!known(sequence) || !known(updates) || !known(extra)) return 'TIME_INVALID'
+  if (!e.clockSynchronized) return 'CLOCK_UNVERIFIED'
 
-  if (after.content === e.approved) {
-    if (e.cli === 'succeeded') return 'A'
-    return moved ? 'B' : 'D'
+  // A ruleset never changes, and a release has one ruleset at one time
+  for (const a of readings) {
+    for (const b of readings) {
+      if (a.rulesetId === b.rulesetId && a.content !== b.content) return 'READINGS_CONTRADICT'
+      if (sameTime(a.updateTime, b.updateTime) && a.rulesetId !== b.rulesetId) return 'READINGS_CONTRADICT'
+    }
   }
-  if (e.emergency.includes(after.content)) return 'I'
-  if (moved) return 'E'
-  if (e.createdRulesetId !== null) return 'F'
-  return e.cli === 'succeeded' ? 'E' : 'C'
+
+  if (sequence.some((time, i) => i > 0 && time < sequence[i - 1]!)) return 'CHRONOLOGY_IMPOSSIBLE'
+  const readAt = readings.map(r => parseUtc(r.readAt)!)
+  for (const [i, updated] of updates.entries()) {
+    // Nobody reads a release before it was made …
+    if (updated > readAt[i]!) return 'CHRONOLOGY_IMPOSSIBLE'
+    // … and one that moved after the last reading did so after that reading
+    if (i > 0 && !sameRelease(readings[i - 1]!, readings[i]!) && updated <= readAt[i - 1]!) return 'CHRONOLOGY_IMPOSSIBLE'
+  }
+  return null
 }
 
-export function classifyDeploy(e: DeployEvidence): DeployOutcome {
-  const kind = classify(e)
-  const base = { case: kind, operation: e.cli, incident: true }
+type Attribution = Pick<DeployOutcome, 'attribution' | 'reason'>
 
-  switch (kind) {
-    case 'G':
-    case 'H':
-      return { ...base, effective: 'unknown', chk05: kind === 'G' ? 'UNKNOWN' : 'FAIL', next: 'stop' }
-    case 'J':
-      return { ...base, effective: e.after!.content === e.approved ? 'pending' : 'other', chk05: 'FAIL', next: 'stop' }
-    case 'A':
-    case 'B':
-    case 'D': {
-      const incident = kind !== 'A'
-      if (e.functional === 'failed') return { ...base, effective: 'pending', chk05: 'FAIL', next: 'stop' }
-      if (e.functional !== 'passed' || propagationProblem(e.after!, e.settled) !== null) {
-        return { ...base, incident, effective: 'pending', chk05: 'PENDING', next: 'complete-checks' }
-      }
-      return incident
-        ? { ...base, effective: 'approved', chk05: 'PASS_WITH_INCIDENT', next: 'owner-decision' }
-        : { ...base, incident, effective: 'approved', chk05: 'PASS', next: 'next-gate' }
-    }
-    default:
-      return { ...base, effective: 'other', chk05: 'FAIL', next: 'stop' }
+/**
+ * Whether this run activated the release in P1. Verified takes one thing: a
+ * record of the activation that names this run and this exact release. The
+ * ruleset id and the time window can only rule the run out.
+ */
+function attribute(e: DeployEvidence, moved: boolean, after: ReleaseReading): Attribution {
+  const { activation, createdRulesetId } = e
+  if (!moved) {
+    // A run that succeeded with a new ruleset, or has a record of activating it, moved the release
+    const contradicts = activation !== null || (createdRulesetId !== null && e.cli === 'succeeded')
+    return contradicts
+      ? { attribution: 'inconsistent', reason: 'ACTIVATION_CONTRADICTS' }
+      : { attribution: 'not-applicable', reason: null }
   }
+
+  const updated = parseUtc(after.updateTime)!
+  const inWindow = updated >= parseUtc(e.startedAt)! && updated <= parseUtc(e.endedAt)!
+  const ruledOut = !inWindow || (createdRulesetId !== null && createdRulesetId !== after.rulesetId)
+  const describesP1 = activation !== null && activation.rulesetId === after.rulesetId && sameTime(activation.updateTime, after.updateTime)
+
+  if (activation?.actor === 'this-run' && (ruledOut || !describesP1)) return { attribution: 'inconsistent', reason: 'ACTIVATION_CONTRADICTS' }
+  if (ruledOut || (activation?.actor === 'other' && describesP1)) return { attribution: 'inconsistent', reason: 'RELEASE_NOT_FROM_RUN' }
+  if (activation?.actor === 'this-run') return { attribution: 'verified', reason: null }
+  return { attribution: 'unknown', reason: 'ACTIVATION_UNPROVEN' }
+}
+
+/** What is still open once the approved rules are known to be active */
+function openCheck(e: DeployEvidence, after: ReleaseReading): OutcomeReason | null {
+  if (e.functional === 'failed') return 'FUNCTIONAL_FAILED'
+  const propagation = propagationProblem(after, e.settled)
+  if (propagation !== null) return propagation
+  if (e.functional !== 'passed' || e.functionalAt === null) return 'FUNCTIONAL_MISSING'
+  // A check made before the rules had settled may have met the old ones
+  return parseUtc(e.functionalAt)! - parseUtc(after.readAt)! >= PROPAGATION_NS ? null : 'FUNCTIONAL_TOO_EARLY'
+}
+
+/**
+ * First match wins: a reading is missing (G), the evidence is unusable, the
+ * release changed while waiting (H), it is not this run's (J), the content is
+ * wrong (I, E, F, C), the activation is contradictory or unproven, and only then
+ * A, B or D.
+ */
+export function classifyDeploy(e: DeployEvidence): DeployOutcome {
+  const { before, after, settled } = e
+  const stop = { operation: e.cli, incident: true, next: 'stop' } as const
+  const unknown = { ...stop, content: 'unknown', attribution: 'unknown', effective: 'unknown' } as const
+
+  if (!before || !after) return { ...unknown, case: 'G', reason: 'READING_MISSING', chk05: 'UNKNOWN' }
+  const unusable = evidenceProblem(e, before, after)
+  if (unusable) return { ...unknown, case: null, reason: unusable, chk05: 'UNKNOWN' }
+  if (settled && !sameRelease(after, settled)) return { ...unknown, case: 'H', reason: 'RELEASE_CHANGED', chk05: 'FAIL' }
+
+  const moved = !sameRelease(before, after)
+  const { attribution, reason } = attribute(e, moved, after)
+  const matches = after.content === e.approved
+  const content = matches ? 'match' : 'mismatch'
+
+  if (reason === 'RELEASE_NOT_FROM_RUN') {
+    return { ...stop, case: 'J', reason, content, attribution, effective: matches ? 'pending' : 'other', chk05: 'FAIL' }
+  }
+  if (!matches) {
+    const kind = e.emergency.includes(after.content) ? 'I'
+      : moved || e.cli === 'succeeded' ? 'E'
+        : e.createdRulesetId !== null ? 'F' : 'C'
+    return { ...stop, case: kind, reason: 'CONTENT_NOT_APPROVED', content, attribution, effective: 'other', chk05: 'FAIL' }
+  }
+  if (reason === 'ACTIVATION_CONTRADICTS') {
+    return { ...stop, case: null, reason, content, attribution, effective: 'pending', chk05: 'UNKNOWN' }
+  }
+
+  const open = openCheck(e, after)
+  const effective = open ? 'pending' : 'approved'
+  const found = { operation: e.cli, content, attribution, effective } as const
+  const kind = attribution === 'unknown' ? null : e.cli === 'succeeded' ? 'A' : moved ? 'B' : 'D'
+  const incident = kind !== 'A'
+
+  if (open === 'FUNCTIONAL_FAILED') return { ...found, case: kind, reason: open, incident: true, chk05: 'FAIL', next: 'stop' }
+  // The rules are right and nobody has shown that this run activated them
+  if (kind === null) return { ...found, case: null, reason, incident, chk05: 'UNKNOWN', next: open ? 'complete-checks' : 'owner-decision' }
+  if (open) return { ...found, case: kind, reason: open, incident, chk05: 'PENDING', next: 'complete-checks' }
+  const settledReason = moved ? null : 'ALREADY_ACTIVE'
+  return incident
+    ? { ...found, case: kind, reason: settledReason, incident, chk05: 'PASS_WITH_INCIDENT', next: 'owner-decision' }
+    : { ...found, case: kind, reason: settledReason, incident, chk05: 'PASS', next: 'next-gate' }
 }

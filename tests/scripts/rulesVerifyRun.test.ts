@@ -2,7 +2,7 @@
  * rules:verify and rules:bundle from arguments to exit code, with a fake Rules
  * API (Phase 12, F153). Nothing here can reach Google: `connect` is a fake.
  */
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -28,7 +28,8 @@ beforeAll(() => {
 })
 afterAll(() => repo.remove())
 beforeEach(() => {
-  bundles = mkdtempSync(join(tmpdir(), 'rules-run-'))
+  // Real path: /tmp is a link on macOS, and a bundle names its real directory
+  bundles = realpathSync(mkdtempSync(join(tmpdir(), 'rules-run-')))
 })
 afterEach(() => {
   vi.useRealTimers()
@@ -137,6 +138,15 @@ describe('nothing is contacted before the checks that do not need it', () => {
     untouched(asked, true)
   })
 
+  it.each(['CREDENTIAL_EMPTY', 'CREDENTIAL_AMBIGUOUS', 'CREDENTIAL_UNREADABLE', 'CREDENTIAL_MISSING'] as const)('K08, K14: %s stops before the API', async (code) => {
+    const s = setup()
+    s.loadCredential.mockImplementation(() => {
+      throw new RulesVerifyError(code)
+    })
+    await expectFailure(s, code, 2)
+    untouched(s, true)
+  })
+
   it('N3: a credential without a project', async () => {
     const s = setup()
     s.loadCredential.mockImplementation(() => {
@@ -187,7 +197,7 @@ describe('N13, N21: the API fails', () => {
   it.each([
     ['null', null], ['text', '<html>CANARY</html>'], ['a list', { releases: [release()] }],
     ['no ruleset name', release({ rulesetName: undefined })], ['no update time', release({ updateTime: undefined })],
-    ['an update time that is not one', release({ updateTime: 'CANARY' })], ['an impossible time', release({ updateTime: '2026-99-99T00:00:00Z' })],
+    ['an update time that is not one', release({ updateTime: 'CANARY' })], ['an impossible time', release({ updateTime: '2026-99-99T00:00:00Z' })], ['30 February', release({ updateTime: '2026-02-30T00:00:00Z' })],
     ['a ruleset name that is a path', release({ rulesetName: `${RULESET}/../x` })],
   ])('a release that is %s, exit 5', async (_, body) => {
     await expectFailure(setup({ release: [body] }), 'API_RESPONSE_INVALID', 5)
@@ -256,25 +266,42 @@ describe('the active release is not the approved one', () => {
 })
 
 describe('rules:bundle', () => {
-  it('leaves a bundle and prints a template, without a credential or a connection', () => {
+  it('T01, T02, T04, T05: leaves a bundle and says what and where it is, without a credential or a connection', () => {
     const s = setup()
     expect(runBundle(argvOf(approval), s.deps)).toBe(0)
     const [name, ...rest] = readdirSync(bundles)
     expect(rest).toEqual([])
     const dir = join(bundles, name!)
     expect(readFileSync(join(dir, 'firestore.rules'), 'utf8')).toBe(TEXT['R-new'])
-    expect(s.output()).toContain('Nothing was deployed')
-    expect(s.output()).toContain(`--only firestore:rules --project ${PROJECT} --config '`)
-    expect(s.output()).not.toContain('--force')
+    const hash = contentSha256(Buffer.from(TEXT['R-new']))
+    for (const line of [
+      `project          : ${PROJECT}`, 'database         : (default)', 'variant          : R-new (firestore.rules)',
+      `commit           : ${approval.commit}`, `tree             : ${approval.tree}`, `git blob id      : ${approval.blob}`,
+      `source sha-256   : ${hash}`, `bundle sha-256   : ${hash}`,
+      `bundle directory : ${JSON.stringify(dir)}`, `bundle config    : ${JSON.stringify(join(dir, 'firebase.json'))}`,
+    ]) expect(s.output().split('\n')).toContain(line)
+    // CR-575-04: no command, pinned or not, and no word of a deploy having worked
+    expect(s.output()).not.toMatch(/firebase deploy|firebase-tools|npx|--only|--force|✅|success/i)
+    expect(s.output()).toContain('nothing was deployed')
+    expect(s.output()).toContain('separate owner authorization')
     expect(s.loadCredential).not.toHaveBeenCalled()
     expect(s.connect).not.toHaveBeenCalled()
   })
 
-  it('N23: no template and no directory when the source is not the approved one', () => {
+  it('T07: a path is printed as quoted data, on one line', () => {
+    const parent = join(bundles, 'it\'s "here" $(id)\nrm -rf x')
+    mkdirSync(parent)
+    const s = setup({}, { bundleParent: parent })
+    expect(runBundle(argvOf(approval), s.deps)).toBe(0)
+    expect(s.output()).toContain(`bundle config    : ${JSON.stringify(join(parent, readdirSync(parent)[0]!, 'firebase.json'))}`)
+    expect(s.output()).not.toMatch(/^rm/m)
+  })
+
+  it('N23: no path and no directory when the source is not the approved one', () => {
     const s = setup()
     expect(runBundle(argvOf({ ...approval, tree: 'd'.repeat(40) }), s.deps)).toBe(3)
     expect(s.output()).toContain('TREE_MISMATCH')
-    expect(s.output()).not.toContain('firebase deploy')
+    expect(s.output()).not.toContain('bundle config')
     expect(existsSync(bundles) && readdirSync(bundles)).toEqual([])
   })
 })

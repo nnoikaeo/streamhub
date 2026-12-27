@@ -68,6 +68,8 @@ const FAILURES = {
   BUNDLE_CONTENT_MISMATCH: [EXIT.SOURCE, 'bundle', 'The rules in the bundle are not the approved source'],
   // ── credential ──
   CREDENTIAL_MISSING: [EXIT.ARGUMENTS, 'credential', 'No service account credential is configured'],
+  CREDENTIAL_EMPTY: [EXIT.ARGUMENTS, 'credential', 'A credential setting is present but blank; unset it or give it a value'],
+  CREDENTIAL_AMBIGUOUS: [EXIT.ARGUMENTS, 'credential', 'More than one credential is configured in the same place; keep one'],
   CREDENTIAL_UNREADABLE: [EXIT.ARGUMENTS, 'credential', 'The service account credential could not be read'],
   CREDENTIAL_PROJECT_MISSING: [EXIT.ARGUMENTS, 'credential', 'The credential does not name its project'],
   CREDENTIAL_PROJECT_MISMATCH: [EXIT.TARGET, 'credential', 'The credential belongs to another project'],
