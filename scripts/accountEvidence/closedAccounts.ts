@@ -49,8 +49,8 @@ export interface Round {
   blockedSince: Record<Reopening, string | null>
   /** What an open listener of an account that was turned off did once its token had expired */
   listener: { environment: Environment, result: 'ended' | 'still-open', at: string } | null
-  /** The rules that are active now */
-  rules: 'R-new' | 'ER-1' | 'ER-2' | 'unknown'
+  /** The rules that are active now. Which emergency variant makes no difference here, and only the rules tools name them */
+  rules: 'normal' | 'emergency' | 'unknown'
   /** The server API uses the Admin SDK, so it is contained by itself or not at all */
   api: 'closed' | 'open-proven' | 'unresolved' | 'unknown'
 }
@@ -188,8 +188,8 @@ export function assessRound(r: Round): Assessment {
     if (r.listener.environment === 'production') reasons.add('LISTENER_NOT_TESTED')
   }
 
-  if (r.rules === 'R-new') reasons.add('RULES_ALREADY_NORMAL')
-  else if (r.rules !== 'ER-1' && r.rules !== 'ER-2') reasons.add('RULES_UNKNOWN')
+  if (r.rules === 'normal') reasons.add('RULES_ALREADY_NORMAL')
+  else if (r.rules !== 'emergency') reasons.add('RULES_UNKNOWN')
   if (r.api !== 'closed' && r.api !== 'open-proven') reasons.add('API_NOT_CONTAINED')
 
   const own = [...reasons]

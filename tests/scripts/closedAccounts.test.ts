@@ -27,7 +27,7 @@ const round = (edit: (r: Round) => void = () => {}): Round => {
   const r: Round = {
     environment: 'production', assessedAt: at(70), accounts: [account('a'), account('b')], accountsComplete: true,
     blockedSince: Object.fromEntries(REOPENING.map(way => [way, at(-30)])) as Round['blockedSince'],
-    listener: { environment: 'non-production', result: 'ended', at: at(-5000) }, rules: 'ER-2', api: 'closed',
+    listener: { environment: 'non-production', result: 'ended', at: at(-5000) }, rules: 'emergency', api: 'closed',
   }
   edit(r)
   return r
@@ -35,8 +35,8 @@ const round = (edit: (r: Round) => void = () => {}): Round => {
 const first = (edit: (a: AccountReadings) => void) => assessRound(round((r) => { r.accounts = [account('a', edit), account('b')] }))
 
 describe('complete readings', () => {
-  it.each(['ER-1', 'ER-2'] as const)('under %s: the owner decides, nothing goes on by itself', (rules) => {
-    expect(assessRound(round((r) => { r.rules = rules }))).toMatchObject({ decision: 'owner-decision', verdict: 'PASS', reasons: [] })
+  it('under emergency rules: the owner decides, nothing goes on by itself', () => {
+    expect(assessRound(round())).toMatchObject({ decision: 'owner-decision', verdict: 'PASS', reasons: [] })
   })
   it('an open API counts only when it was proven safe', () => {
     expect(assessRound(round((r) => { r.api = 'open-proven' })).decision).toBe('owner-decision')
@@ -108,7 +108,7 @@ describe('the rest of the round', () => {
     ['a listener result nobody defined', (r) => { r.listener!.result = 'fine' as 'ended' }, 'UNKNOWN', 'LISTENER_NOT_TESTED'],
     ['a listener test said to be of production', (r) => { r.listener!.environment = 'production' }, 'UNKNOWN', 'LISTENER_NOT_TESTED'],
     ['a listener test from the future', (r) => { r.listener!.at = at(71) }, 'UNKNOWN', 'TIME_INVALID'],
-    ['the normal rules are already back', (r) => { r.rules = 'R-new' }, 'FAIL', 'RULES_ALREADY_NORMAL'],
+    ['the normal rules are already back', (r) => { r.rules = 'normal' }, 'FAIL', 'RULES_ALREADY_NORMAL'],
     ['nobody knows which rules are active', (r) => { r.rules = 'unknown' }, 'UNKNOWN', 'RULES_UNKNOWN'],
     // ER-1 and ER-2 do not reach the Admin SDK, so contained rules are half of it
     ['the API is not resolved', (r) => { r.api = 'unresolved' }, 'UNKNOWN', 'API_NOT_CONTAINED'],

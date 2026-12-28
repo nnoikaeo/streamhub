@@ -116,7 +116,7 @@ function round(accounts: AccountReadings[], assessedAt = new Date().toISOString(
   return {
     environment: 'emulator', assessedAt, accounts, accountsComplete: true,
     blockedSince: Object.fromEntries(REOPENING.map(way => [way, '2020-01-01T00:00:00Z'])) as Round['blockedSince'],
-    listener: { environment: 'emulator', result: 'ended', at: '2020-01-01T00:00:00Z' }, rules: 'ER-2', api: 'closed',
+    listener: { environment: 'emulator', result: 'ended', at: '2020-01-01T00:00:00Z' }, rules: 'emergency', api: 'closed',
   }
 }
 
