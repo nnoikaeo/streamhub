@@ -10,6 +10,9 @@
  *
  * What is missing or unclear is UNKNOWN, never PASS. A reading that contradicts
  * is FAIL. Readings from an emulator can never do more than show the logic works.
+ *
+ * How old a reading may be is not decided anywhere, so no age is refused here.
+ * The result says how old the oldest one is, and the owner has to look at it.
  */
 
 import { parseUtc } from '../rulesVerify/utcTime'
@@ -31,9 +34,15 @@ export interface AccountReadings {
   again: Closing | null
   /** `metadata.lastRefreshTime` of the Admin SDK: whole seconds, or null when Auth has none */
   lastRefresh: { value: string | null, readAt: string } | null
-  /** Every change of the account since Tn; null when the history was not read */
-  changes: { at: string, explained: boolean }[] | null
+  /** Every change of the account since Tn, and when that history was read; null when it was not */
+  history: { changes: Change[], readAt: string } | null
 }
+
+/**
+ * `opened`: `isActive` or Auth went on, for however short a time. Explaining it
+ * does not help: a token may have been issued, and turning it off again starts anew.
+ */
+export interface Change { at: string, what: 'opened' | 'other', explained: boolean }
 
 /** Every way an account could come back. Rules cover none of them */
 export const REOPENING = ['active-route', 'reactivate-route', 'new-invitation', 'console', 'admin-sdk'] as const
@@ -44,27 +53,30 @@ export interface Round {
   assessedAt: string
   accounts: AccountReadings[]
   /** Somebody showed that `accounts` is every account that is off */
-  accountsComplete: boolean
-  /** Since when each way back is blocked; null when nobody checked, or it is open */
-  blockedSince: Record<Reopening, string | null>
+  accountsComplete: { shown: boolean, readAt: string }
+  /** Since when each way back is blocked, and when that was last seen; null when nobody checked, or it is open */
+  blocked: Record<Reopening, { since: string, readAt: string } | null>
   /** What an open listener of an account that was turned off did once its token had expired */
   listener: { environment: Environment, result: 'ended' | 'still-open', at: string } | null
   /** The rules that are active now. Which emergency variant makes no difference here, and only the rules tools name them */
-  rules: 'normal' | 'emergency' | 'unknown'
+  rules: { state: 'normal' | 'emergency' | 'unknown', readAt: string }
   /** The server API uses the Admin SDK, so it is contained by itself or not at all */
-  api: 'closed' | 'open-proven' | 'unresolved' | 'unknown'
+  api: { state: 'closed' | 'open-proven' | 'unresolved' | 'unknown', readAt: string }
 }
 
 export type Verdict = 'PASS' | 'FAIL' | 'UNKNOWN'
 
 const FAILS = {
   ACCOUNT_OPEN: 'The account is on again, or was never off',
+  ACCOUNT_REOPENED: 'The account was on for a time after it was turned off; its evidence is void, explained or not',
   TOKEN_AFTER_CLOSING: 'The account was given a token after it was turned off',
   CHANGE_UNEXPLAINED: 'The account was changed and nobody knows why',
   LISTENER_STILL_OPEN: 'An open listener outlived its token',
   RULES_ALREADY_NORMAL: 'The normal rules are already active',
 } as const
 const UNKNOWNS = {
+  FORM_INVALID: 'The readings do not have the required form, so none of them was weighed',
+  NOT_REAL: 'Some of it comes from an emulator or a test project, or is made up; it says nothing about the real accounts',
   NEVER_READ_CLOSED: 'No reading shows when the account was off',
   NOT_READ_AGAIN: 'The account was not read again after the wait',
   FLAG_NOT_BOOLEAN: 'A flag is missing or is not a boolean',
@@ -72,6 +84,8 @@ const UNKNOWNS = {
   REFRESH_UNCLEAR: 'The last token is of the same second as the closing',
   READ_TOO_EARLY: 'A reading was made before the wait was over',
   HISTORY_NOT_READ: 'The changes of the account were not read',
+  HISTORY_ENDS_EARLY: 'The changes were read before the flags or the last token, so one in between is not seen',
+  CHANGED_AFTER_READING: 'The account changed after its flags or its last token were read',
   TIME_INVALID: 'A time is not valid, or lies after the assessment',
   ACCOUNTS_NOT_COMPLETE: 'It is not shown that these are all accounts that are off',
   ACCOUNTS_REPEATED: 'An account is listed twice',
@@ -140,10 +154,21 @@ export function assessAccount(a: AccountReadings, assessedAt: string): { account
     reasons.add('REFRESH_NOT_READ')
   }
 
-  if (!a.changes) reasons.add('HISTORY_NOT_READ')
-  for (const change of a.changes ?? []) {
-    time(change.at)
-    if (!change.explained) reasons.add('CHANGE_UNEXPLAINED')
+  if (a.history) {
+    afterWait(a.history.readAt)
+    const until = parseUtc(a.history.readAt)
+    const readings = [a.again, a.lastRefresh].flatMap(x => x ? [parseUtc(x.readAt)] : []).filter(t => t !== null)
+    if (until !== null && readings.some(t => t > until)) reasons.add('HISTORY_ENDS_EARLY')
+    for (const change of a.history.changes) {
+      const t = time(change.at)
+      if (t !== null && until !== null && t > until) reasons.add('TIME_INVALID')
+      // At the same moment: which came first is not known
+      if (t !== null && readings.some(r => t >= r)) reasons.add('CHANGED_AFTER_READING')
+      if (change.what === 'opened') reasons.add('ACCOUNT_REOPENED')
+      if (!change.explained) reasons.add('CHANGE_UNEXPLAINED')
+    }
+  } else {
+    reasons.add('HISTORY_NOT_READ')
   }
   const found = [...reasons]
   return { account: a.account, verdict: verdictOf(found), reasons: found }
@@ -151,30 +176,72 @@ export function assessAccount(a: AccountReadings, assessedAt: string): { account
 
 export interface Assessment {
   /**
-   * `hold`: keep the emergency rules. `synthetic-only`: the logic is satisfied by
-   * readings that prove nothing about a real project. `owner-decision`: complete;
+   * `hold`: keep the emergency rules. `synthetic-only`: the same, and nothing is
+   * missing except that the readings are of a real project. `owner-decision`: complete;
    * bringing the rules back still needs its own approval.
    */
   decision: 'hold' | 'synthetic-only' | 'owner-decision'
   verdict: Verdict
   reasons: Reason[]
   accounts: ReturnType<typeof assessAccount>[]
+  /** Seconds since the oldest reading that has to hold now. Not judged: no limit was decided. The listener test is no such reading */
+  oldestReading: number | null
 }
 
+const isOf = (...values: unknown[]) => (v: unknown) => values.includes(v)
+const isText = (v: unknown) => typeof v === 'string'
+const isFlag = isOf(true, false)
+const any = () => true
+type Form = (value: unknown) => boolean
+const listOf = (form: Form): Form => v => Array.isArray(v) && Array.from(v).every(form)
+const orNull = (form: Form): Form => v => v === null || form(v)
+/** Exactly these fields. The flags are the exception below: a missing one is weighed, not refused */
+const fields = (shape: Record<string, Form>): Form => v => typeof v === 'object' && v !== null && !Array.isArray(v)
+  && Object.keys(v).every(k => Object.hasOwn(shape, k)) && Object.entries(shape).every(([k, form]) => form((v as Record<string, unknown>)[k]))
+
+const CLOSING = fields({ isActive: any, authDisabled: any, readAt: isText })
+/** The types say all this, but readings come from a file or a person, and `'no'` counts as true */
+const ROUND = fields({
+  environment: isOf('emulator', 'non-production', 'production'),
+  assessedAt: isText,
+  accounts: listOf(fields({
+    // One spelling per label, or the same account could be there twice
+    account: v => typeof v === 'string' && /^[a-z0-9][a-z0-9-]{0,39}$/.test(v),
+    closed: orNull(CLOSING),
+    again: orNull(CLOSING),
+    lastRefresh: orNull(fields({ value: orNull(isText), readAt: isText })),
+    history: orNull(fields({ readAt: isText, changes: listOf(fields({ at: isText, what: isOf('opened', 'other'), explained: isFlag })) })),
+  })),
+  accountsComplete: fields({ shown: isFlag, readAt: isText }),
+  blocked: fields(Object.fromEntries(REOPENING.map(way => [way, orNull(fields({ since: isText, readAt: isText }))]))),
+  listener: orNull(fields({ environment: isOf('emulator', 'non-production', 'production'), result: isOf('ended', 'still-open'), at: isText })),
+  rules: fields({ state: isOf('normal', 'emergency', 'unknown'), readAt: isText }),
+  api: fields({ state: isOf('closed', 'open-proven', 'unresolved', 'unknown'), readAt: isText }),
+})
+
 export function assessRound(r: Round): Assessment {
+  if (!ROUND(r)) return { decision: 'hold', verdict: 'UNKNOWN', reasons: ['FORM_INVALID'], accounts: [], oldestReading: null }
   const accounts = r.accounts.map(a => assessAccount(a, r.assessedAt))
   const reasons = new Set<Reason>()
   const now = parseUtc(r.assessedAt)
   if (now === null) reasons.add('TIME_INVALID')
-  if (!r.accountsComplete) reasons.add('ACCOUNTS_NOT_COMPLETE')
+  if (!r.accountsComplete.shown) reasons.add('ACCOUNTS_NOT_COMPLETE')
   if (new Set(r.accounts.map(a => a.account)).size !== r.accounts.length) reasons.add('ACCOUNTS_REPEATED')
 
   // Blocked from before the first account was off, or it could have been on in between
   const closings = r.accounts.map(a => a.closed && parseUtc(a.closed.readAt)).filter(t => t !== null)
   for (const way of REOPENING) {
-    const since = r.blockedSince[way]
-    const t = since === null ? null : parseUtc(since)
+    const since = r.blocked[way]?.since
+    const t = since === undefined ? null : parseUtc(since)
     if (t === null || now === null || t > now || closings.some(c => t > c)) reasons.add('WAY_BACK_OPEN')
+  }
+
+  // One check, after the wait of the last account: what was seen before it may have changed since
+  const seen = [r.accountsComplete, r.rules, r.api, ...REOPENING.flatMap(way => r.blocked[way] ?? [])]
+  for (const { readAt } of seen) {
+    const t = parseUtc(readAt)
+    if (t === null || now === null || t > now) reasons.add('TIME_INVALID')
+    else if (closings.some(c => t < c + WAIT)) reasons.add('READ_TOO_EARLY')
   }
 
   if (!r.listener) {
@@ -183,19 +250,27 @@ export function assessRound(r: Round): Assessment {
     const at = parseUtc(r.listener.at)
     if (at === null || now === null || at > now) reasons.add('TIME_INVALID')
     if (r.listener.result === 'still-open') reasons.add('LISTENER_STILL_OPEN')
-    else if (r.listener.result !== 'ended') reasons.add('LISTENER_NOT_TESTED')
     // Nobody tests this in production, and a result that says so is of something else
     if (r.listener.environment === 'production') reasons.add('LISTENER_NOT_TESTED')
   }
 
-  if (r.rules === 'normal') reasons.add('RULES_ALREADY_NORMAL')
-  else if (r.rules !== 'emergency') reasons.add('RULES_UNKNOWN')
-  if (r.api !== 'closed' && r.api !== 'open-proven') reasons.add('API_NOT_CONTAINED')
+  if (r.rules.state === 'normal') reasons.add('RULES_ALREADY_NORMAL')
+  else if (r.rules.state !== 'emergency') reasons.add('RULES_UNKNOWN')
+  if (r.api.state !== 'closed' && r.api.state !== 'open-proven') reasons.add('API_NOT_CONTAINED')
 
-  const own = [...reasons]
-  const verdicts = [verdictOf(own), ...accounts.map(a => a.verdict)]
-  const verdict = verdicts.includes('FAIL') ? 'FAIL' : verdicts.includes('UNKNOWN') ? 'UNKNOWN' : 'PASS'
+  const verdicts = [verdictOf([...reasons]), ...accounts.map(a => a.verdict)]
+  const worst = verdicts.includes('FAIL') ? 'FAIL' : verdicts.includes('UNKNOWN') ? 'UNKNOWN' : 'PASS'
   // The listener is never of production, so the rest of the readings has to be
   const real = r.environment === 'production' && r.listener?.environment === 'non-production'
-  return { decision: verdict !== 'PASS' ? 'hold' : real ? 'owner-decision' : 'synthetic-only', verdict, reasons: own, accounts }
+  if (!real) reasons.add('NOT_REAL')
+
+  const times = [...seen, ...r.accounts.flatMap(a => [a.again, a.lastRefresh, a.history].filter(x => x !== null))].map(x => parseUtc(x.readAt)).filter(t => t !== null)
+  const oldest = times.reduce((a, b) => b < a ? b : a, now ?? 0n)
+  return {
+    decision: worst !== 'PASS' ? 'hold' : real ? 'owner-decision' : 'synthetic-only',
+    verdict: worst === 'PASS' && !real ? 'UNKNOWN' : worst,
+    reasons: [...reasons],
+    accounts,
+    oldestReading: now === null ? null : Number((now - oldest) / SECOND),
+  }
 }

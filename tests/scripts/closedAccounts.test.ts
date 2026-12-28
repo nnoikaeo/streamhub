@@ -18,16 +18,16 @@ const account = (name: string, edit: (a: AccountReadings) => void = () => {}): A
     closed: { isActive: false, authDisabled: true, readAt: at(TN) },
     again: { isActive: false, authDisabled: true, readAt: at(66) },
     lastRefresh: { value: http(-10), readAt: at(66) },
-    changes: [],
+    history: { changes: [], readAt: at(66) },
   }
   edit(a)
   return a
 }
 const round = (edit: (r: Round) => void = () => {}): Round => {
   const r: Round = {
-    environment: 'production', assessedAt: at(70), accounts: [account('a'), account('b')], accountsComplete: true,
-    blockedSince: Object.fromEntries(REOPENING.map(way => [way, at(-30)])) as Round['blockedSince'],
-    listener: { environment: 'non-production', result: 'ended', at: at(-5000) }, rules: 'emergency', api: 'closed',
+    environment: 'production', assessedAt: at(70), accounts: [account('a'), account('b')], accountsComplete: { shown: true, readAt: at(67) },
+    blocked: Object.fromEntries(REOPENING.map(way => [way, { since: at(-30), readAt: at(67) }])) as Round['blocked'],
+    listener: { environment: 'non-production', result: 'ended', at: at(-5000) }, rules: { state: 'emergency', readAt: at(67) }, api: { state: 'closed', readAt: at(67) },
   }
   edit(r)
   return r
@@ -39,13 +39,13 @@ describe('complete readings', () => {
     expect(assessRound(round())).toMatchObject({ decision: 'owner-decision', verdict: 'PASS', reasons: [] })
   })
   it('an open API counts only when it was proven safe', () => {
-    expect(assessRound(round((r) => { r.api = 'open-proven' })).decision).toBe('owner-decision')
+    expect(assessRound(round((r) => { r.api.state = 'open-proven' })).decision).toBe('owner-decision')
   })
   it('no account is off, and that was shown', () => {
     expect(assessRound(round((r) => { r.accounts = [] })).decision).toBe('owner-decision')
   })
-  it('a change somebody can explain is no obstacle', () => {
-    expect(first((a) => { a.changes = [{ at: at(5), explained: true }] }).decision).toBe('owner-decision')
+  it('a change that opened nothing and that somebody can explain is no obstacle', () => {
+    expect(first((a) => { a.history!.changes = [{ at: at(5), what: 'other', explained: true }] }).decision).toBe('owner-decision')
   })
 })
 
@@ -55,7 +55,11 @@ describe('made-up or emulator readings never reach the owner as evidence', () =>
     ['the listener test alone from the emulator', (r) => { r.listener!.environment = 'emulator' }],
     ['the accounts alone from the emulator', (r) => { r.environment = 'emulator' }],
     ['the accounts from a test project', (r) => { r.environment = 'non-production' }],
-  ])('%s', (_name, edit) => expect(assessRound(round(edit))).toMatchObject({ verdict: 'PASS', decision: 'synthetic-only' }))
+  ])('%s', (_name, edit) => expect(assessRound(round(edit))).toMatchObject({ verdict: 'UNKNOWN', decision: 'synthetic-only', reasons: ['NOT_REAL'] }))
+
+  it('and what is wrong with them is still said', () => {
+    expect(assessRound(round((r) => { r.environment = 'emulator'; r.rules.state = 'normal' }))).toMatchObject({ verdict: 'FAIL', decision: 'hold', reasons: ['RULES_ALREADY_NORMAL', 'NOT_REAL'] })
+  })
 })
 
 describe('one account that is not proven holds everybody back', () => {
@@ -77,8 +81,17 @@ describe('one account that is not proven holds everybody back', () => {
     ['the token time was not read', (a) => { a.lastRefresh = null }, 'UNKNOWN', 'REFRESH_NOT_READ'],
     ['the token time is no time', (a) => { a.lastRefresh!.value = 'yesterday' }, 'UNKNOWN', 'TIME_INVALID'],
     ['the token time has another form than the SDK gives it', (a) => { a.lastRefresh!.value = at(-10) }, 'UNKNOWN', 'TIME_INVALID'],
-    ['its history was not read', (a) => { a.changes = null }, 'UNKNOWN', 'HISTORY_NOT_READ'],
-    ['somebody changed it and nobody knows why', (a) => { a.changes = [{ at: at(5), explained: false }] }, 'FAIL', 'CHANGE_UNEXPLAINED'],
+    ['its history was not read', (a) => { a.history = null }, 'UNKNOWN', 'HISTORY_NOT_READ'],
+    ['somebody changed it and nobody knows why', (a) => { a.history!.changes = [{ at: at(5), what: 'other', explained: false }] }, 'FAIL', 'CHANGE_UNEXPLAINED'],
+    // Turning it off again does not bring the evidence back
+    ['it was on for a while, for a known reason', (a) => { a.history!.changes = [{ at: at(5), what: 'opened', explained: true }] }, 'FAIL', 'ACCOUNT_REOPENED'],
+    ['its history was read before the wait was over', (a) => { a.history!.readAt = at(64) }, 'UNKNOWN', 'READ_TOO_EARLY'],
+    ['its history ends before the flags were read', (a) => { a.again!.readAt = at(67) }, 'UNKNOWN', 'HISTORY_ENDS_EARLY'],
+    ['its history ends before the token time was read', (a) => { a.lastRefresh!.readAt = at(67) }, 'UNKNOWN', 'HISTORY_ENDS_EARLY'],
+    ['it changed after its flags were read', (a) => { a.lastRefresh!.readAt = at(69); a.history = { changes: [{ at: at(68), what: 'other', explained: true }], readAt: at(69) } }, 'UNKNOWN', 'CHANGED_AFTER_READING'],
+    ['it changed after its token time was read', (a) => { a.again!.readAt = at(69); a.history = { changes: [{ at: at(68), what: 'other', explained: true }], readAt: at(69) } }, 'UNKNOWN', 'CHANGED_AFTER_READING'],
+    ['it changed at the very moment it was read', (a) => { a.history!.changes = [{ at: at(66), what: 'other', explained: true }] }, 'UNKNOWN', 'CHANGED_AFTER_READING'],
+    ['a change is later than the history that shows it', (a) => { a.history!.changes = [{ at: at(68), what: 'other', explained: true }] }, 'UNKNOWN', 'TIME_INVALID'],
     ['a reading is from the future', (a) => { a.again!.readAt = at(71) }, 'UNKNOWN', 'TIME_INVALID'],
   ])('%s', (name, edit, verdict, reason) => {
     const result = first((a) => {
@@ -91,28 +104,27 @@ describe('one account that is not proven holds everybody back', () => {
   })
 
   it('65 minutes to the millisecond is enough, and the second before Tn is before Tn', () => {
-    expect(first((a) => { a.again!.readAt = at(65); a.lastRefresh = { value: http(TN, -1000), readAt: at(65) } }).decision).toBe('owner-decision')
+    expect(first((a) => { a.again!.readAt = at(65); a.lastRefresh = { value: http(TN, -1000), readAt: at(65) }; a.history!.readAt = at(65) }).decision).toBe('owner-decision')
   })
 
   it('a contradiction outweighs what is missing', () => {
-    expect(first((a) => { a.changes = null; a.lastRefresh!.value = http(1) })).toMatchObject({ verdict: 'FAIL', decision: 'hold' })
+    expect(first((a) => { a.history = null; a.lastRefresh!.value = http(1) })).toMatchObject({ verdict: 'FAIL', decision: 'hold' })
   })
 })
 
 describe('the rest of the round', () => {
   it.each<[string, (r: Round) => void, 'FAIL' | 'UNKNOWN', Reason]>([
-    ['the list of accounts may not be complete', (r) => { r.accountsComplete = false }, 'UNKNOWN', 'ACCOUNTS_NOT_COMPLETE'],
+    ['the list of accounts may not be complete', (r) => { r.accountsComplete.shown = false }, 'UNKNOWN', 'ACCOUNTS_NOT_COMPLETE'],
     ['an account is there twice', (r) => { r.accounts.push(account('a')) }, 'UNKNOWN', 'ACCOUNTS_REPEATED'],
     ['no listener test', (r) => { r.listener = null }, 'UNKNOWN', 'LISTENER_NOT_TESTED'],
     ['a listener stayed open', (r) => { r.listener!.result = 'still-open' }, 'FAIL', 'LISTENER_STILL_OPEN'],
-    ['a listener result nobody defined', (r) => { r.listener!.result = 'fine' as 'ended' }, 'UNKNOWN', 'LISTENER_NOT_TESTED'],
     ['a listener test said to be of production', (r) => { r.listener!.environment = 'production' }, 'UNKNOWN', 'LISTENER_NOT_TESTED'],
     ['a listener test from the future', (r) => { r.listener!.at = at(71) }, 'UNKNOWN', 'TIME_INVALID'],
-    ['the normal rules are already back', (r) => { r.rules = 'normal' }, 'FAIL', 'RULES_ALREADY_NORMAL'],
-    ['nobody knows which rules are active', (r) => { r.rules = 'unknown' }, 'UNKNOWN', 'RULES_UNKNOWN'],
+    ['the normal rules are already back', (r) => { r.rules.state = 'normal' }, 'FAIL', 'RULES_ALREADY_NORMAL'],
+    ['nobody knows which rules are active', (r) => { r.rules.state = 'unknown' }, 'UNKNOWN', 'RULES_UNKNOWN'],
     // ER-1 and ER-2 do not reach the Admin SDK, so contained rules are half of it
-    ['the API is not resolved', (r) => { r.api = 'unresolved' }, 'UNKNOWN', 'API_NOT_CONTAINED'],
-    ['the API was not looked at', (r) => { r.api = 'unknown' }, 'UNKNOWN', 'API_NOT_CONTAINED'],
+    ['the API is not resolved', (r) => { r.api.state = 'unresolved' }, 'UNKNOWN', 'API_NOT_CONTAINED'],
+    ['the API was not looked at', (r) => { r.api.state = 'unknown' }, 'UNKNOWN', 'API_NOT_CONTAINED'],
     ['the time of the assessment is no time', (r) => { r.assessedAt = 'now' }, 'UNKNOWN', 'TIME_INVALID'],
   ])('%s', (_name, edit, verdict, reason) => {
     expect(assessRound(round(edit))).toMatchObject({ verdict, decision: 'hold', reasons: expect.arrayContaining([reason]) as unknown })
@@ -120,16 +132,63 @@ describe('the rest of the round', () => {
 
   it.each(REOPENING)('%s: not checked, blocked too late, or blocked in the future', (way) => {
     for (const since of [null, at(1), at(71), 'before']) {
-      expect(assessRound(round((r) => { r.blockedSince[way] = since }))).toMatchObject({ verdict: 'UNKNOWN', decision: 'hold', reasons: ['WAY_BACK_OPEN'] })
+      expect(assessRound(round((r) => { r.blocked[way] = since === null ? null : { since, readAt: at(67) } }))).toMatchObject({ verdict: 'UNKNOWN', decision: 'hold', reasons: ['WAY_BACK_OPEN'] })
     }
     // Also when there is no closing to compare it with
-    expect(assessRound(round((r) => { r.accounts = []; r.blockedSince[way] = at(71) })).reasons).toEqual(['WAY_BACK_OPEN'])
+    expect(assessRound(round((r) => { r.accounts = []; r.blocked[way]!.since = at(71) })).reasons).toEqual(['WAY_BACK_OPEN'])
   })
+})
+
+describe('one check, made after the wait', () => {
+  const parts: [string, (r: Round, readAt: string) => void][] = [
+    ['that the list is complete', (r, t) => { r.accountsComplete.readAt = t }],
+    ['the rules', (r, t) => { r.rules.readAt = t }],
+    ['the API', (r, t) => { r.api.readAt = t }],
+    ...REOPENING.map((way): [string, (r: Round, readAt: string) => void] => [`that ${way} is blocked`, (r, t) => { r.blocked[way]!.readAt = t }]),
+  ]
+  it.each(parts)('%s: seen before the wait was over, or in the future', (_name, set) => {
+    expect(assessRound(round(r => set(r, at(65)))).decision).toBe('owner-decision')
+    expect(assessRound(round(r => set(r, at(65, -1))))).toMatchObject({ verdict: 'UNKNOWN', decision: 'hold', reasons: ['READ_TOO_EARLY'] })
+    expect(assessRound(round(r => set(r, at(71))))).toMatchObject({ verdict: 'UNKNOWN', decision: 'hold', reasons: ['TIME_INVALID'] })
+  })
+
+  it('the wait of the account that was turned off last counts', () => {
+    const late = account('b', (a) => { a.closed!.readAt = at(10); a.again!.readAt = at(80); a.lastRefresh!.readAt = at(80); a.history!.readAt = at(80) })
+    expect(assessRound(round((r) => { r.assessedAt = at(90); r.accounts = [account('a'), late] })).reasons).toEqual(['READ_TOO_EARLY'])
+  })
+
+  // Nobody decided how old is too old. A year is not refused, so it has to be seen
+  it('says how old the oldest reading is, and refuses none for it', () => {
+    expect(assessRound(round()).oldestReading).toBe(4 * 60)
+    expect(assessRound(round((r) => { r.assessedAt = '2027-12-29T01:07:00.000Z' }))).toMatchObject({ decision: 'owner-decision', oldestReading: 365 * 86400 + 60 })
+    expect(assessRound(round((r) => { r.assessedAt = 'now' })).oldestReading).toBeNull()
+  })
+})
+
+describe('the form is checked, because readings are typed by people', () => {
+  it.each<[string, (r: Round) => void]>([
+    ['"false" as text for complete', r => Object.assign(r.accountsComplete, { shown: 'false' })],
+    ['"no" as text for explained', r => Object.assign(r.accounts[0]!, { history: { readAt: at(66), changes: [{ at: at(5), what: 'other', explained: 'no' }] } })],
+    ['a kind of change nobody defined', r => Object.assign(r.accounts[0]!, { history: { readAt: at(66), changes: [{ at: at(5), what: 'closed', explained: true }] } })],
+    ['a change that does not say what it was', r => Object.assign(r.accounts[0]!, { history: { readAt: at(66), changes: [{ at: at(5), explained: true }] } })],
+    ['a history that is not a list', r => Object.assign(r.accounts[0]!, { history: { readAt: at(66), changes: new Set([{ at: at(5), what: 'opened', explained: true }]) } })],
+    ['a list with a hole', r => Object.assign(r.accounts, { length: 3 })],
+    ['a label with a space, which could be the same account', r => Object.assign(r.accounts[0]!, { account: 'b ' })],
+    ['an e-mail address as a label', r => Object.assign(r.accounts[0]!, { account: 'a@example.com' })],
+    ['no label', r => Object.assign(r.accounts[0]!, { account: undefined })],
+    ['a way back that is left out', r => Reflect.deleteProperty(r.blocked, 'console')],
+    ['a field nobody defined', r => Object.assign(r, { note: 'x' })],
+    ['a listener result nobody defined', r => Object.assign(r.listener!, { result: 'fine' })],
+    ['an environment nobody defined', r => Object.assign(r, { environment: 'prod' })],
+  ])('%s', (_name, edit) => {
+    expect(assessRound(round(edit))).toEqual({ decision: 'hold', verdict: 'UNKNOWN', reasons: ['FORM_INVALID'], accounts: [], oldestReading: null })
+  })
+  it('nothing at all', () => expect(assessRound(null as never).reasons).toEqual(['FORM_INVALID']))
 })
 
 describe('what it says', () => {
   it('every reason has a text, and a result holds labels and codes only', () => {
-    const result = assessRound(round((r) => { r.accounts = [account('a', (a) => { a.closed = null; a.lastRefresh = null })]; r.listener = null; r.rules = 'unknown' }))
+    const result = assessRound(round((r) => { r.accounts = [account('a', (a) => { a.closed = null; a.lastRefresh = null })]; r.listener = null; r.rules.state = 'unknown' }))
     for (const reason of [...result.reasons, ...result.accounts[0]!.reasons]) expect(describeReason(reason)).toMatch(/\w/)
     expect(Object.keys(result.accounts[0]!)).toEqual(['account', 'verdict', 'reasons'])
   })

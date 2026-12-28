@@ -106,7 +106,7 @@ describe('what the Admin SDK reports about an account', () => {
     expect((await refresh(p.refreshToken)).status).toBe(200)
     await auth.updateUser(p.uid, { disabled: true })
     const again = await read(p.uid)
-    const result = assessRound(round([{ account: 'a', closed, again: again.flags, lastRefresh: again.lastRefresh, changes: [] }]))
+    const result = assessRound(round([{ account: 'a', closed, again: again.flags, lastRefresh: again.lastRefresh, history: { changes: [], readAt: again.flags.readAt } }]))
     expect(result).toMatchObject({ decision: 'hold', verdict: 'FAIL' })
     expect(result.accounts[0]!.reasons).toContain('TOKEN_AFTER_CLOSING')
   })
@@ -114,9 +114,9 @@ describe('what the Admin SDK reports about an account', () => {
 
 function round(accounts: AccountReadings[], assessedAt = new Date().toISOString()): Round {
   return {
-    environment: 'emulator', assessedAt, accounts, accountsComplete: true,
-    blockedSince: Object.fromEntries(REOPENING.map(way => [way, '2020-01-01T00:00:00Z'])) as Round['blockedSince'],
-    listener: { environment: 'emulator', result: 'ended', at: '2020-01-01T00:00:00Z' }, rules: 'emergency', api: 'closed',
+    environment: 'emulator', assessedAt, accounts, accountsComplete: { shown: true, readAt: assessedAt },
+    blocked: Object.fromEntries(REOPENING.map(way => [way, { since: '2020-01-01T00:00:00Z', readAt: assessedAt }])) as Round['blocked'],
+    listener: { environment: 'emulator', result: 'ended', at: '2020-01-01T00:00:00Z' }, rules: { state: 'emergency', readAt: assessedAt }, api: { state: 'closed', readAt: assessedAt },
   }
 }
 
@@ -127,12 +127,12 @@ describe('the readings, weighed', () => {
     await turnOff(p.uid)
     const closed = (await read(p.uid)).flags
     const again = await read(p.uid)
-    const now = assessRound(round([{ account: 'a', closed, again: again.flags, lastRefresh: again.lastRefresh, changes: [] }]))
+    const now = assessRound(round([{ account: 'a', closed, again: again.flags, lastRefresh: again.lastRefresh, history: { changes: [], readAt: again.flags.readAt } }]))
     expect(now).toMatchObject({ decision: 'hold', verdict: 'UNKNOWN' })
     expect(now.accounts[0]!.reasons).toEqual(['READ_TOO_EARLY'])
 
     const later = new Date(Date.parse(closed.readAt) + 66 * 60_000).toISOString()
-    const dated = assessRound(round([{ account: 'a', closed, again: { ...again.flags, readAt: later }, lastRefresh: { ...again.lastRefresh, readAt: later }, changes: [] }], later))
-    expect(dated).toMatchObject({ verdict: 'PASS', decision: 'synthetic-only' })
+    const dated = assessRound(round([{ account: 'a', closed, again: { ...again.flags, readAt: later }, lastRefresh: { ...again.lastRefresh, readAt: later }, history: { changes: [], readAt: later } }], later))
+    expect(dated).toMatchObject({ verdict: 'UNKNOWN', decision: 'synthetic-only', reasons: ['NOT_REAL'] })
   })
 })

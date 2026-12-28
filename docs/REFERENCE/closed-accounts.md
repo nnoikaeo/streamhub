@@ -15,18 +15,22 @@ So the normal rules return only when **every** account that is off is proven to 
 | Closing | `isActive` is `false` and Auth is disabled, both read at one time: Tn |
 | Again | The same two flags, read at least 65 minutes after Tn |
 | Last token | `lastRefreshTime`, read at least 65 minutes after Tn, and earlier than Tn |
-| History | Every change since Tn, each explained |
-| Ways back | The status route, reactivation, a new invitation, the Console and the Admin SDK, each blocked since before Tn |
+| History | Every change since Tn, read after the wait and not before the flags and the last token. Each explained, and **none that turned the account on**: an explanation does not help there, because a token may have been issued |
+| Ways back | The status route, reactivation, a new invitation, the Console and the Admin SDK, each blocked since before Tn and seen so after the wait |
 | Listener | A test outside production: an open listener ends once its token has expired |
-| Rules and API | ER-1 or ER-2 is active, and the server API is closed or proven safe. Rules do not cover the Admin SDK |
+| Rules and API | ER-1 or ER-2 is active, and the server API is closed or proven safe. Rules do not cover the Admin SDK. Both are read after the wait, and so is the proof that no account that is off is missing from the list |
 
 What is missing or unclear is `UNKNOWN`, never `PASS`. What contradicts is `FAIL`. One account that is not proven holds everybody back. 65 minutes is one hour for the token and five of margin, a minimum and not proof in itself.
 
 | Decision | When |
 |---|---|
 | `hold` | Anything is `UNKNOWN` or `FAIL`. The emergency rules stay |
-| `synthetic-only` | Complete, but some of the readings are from an emulator or a test project |
+| `synthetic-only` | Nothing is missing except that some of it comes from an emulator or a test project. The verdict is `UNKNOWN` |
 | `owner-decision` | Complete, with readings of the real accounts and a listener test on a real test project. Bringing the rules back still needs its own approval |
+
+No limit was decided for how old a reading may be, so none is refused for its age. The result has the age of the oldest one in seconds (`oldestReading`), and whoever decides has to look at it: a reading of last week says nothing about today.
+
+The form is checked before anything is weighed. Text in place of `true` or `false`, a kind of change nobody defined or an unknown field is `UNKNOWN` for the whole round.
 
 `lastRefreshTime` has whole seconds. A last token in the same second as Tn is `UNKNOWN`. So is a missing time, because "never" and "not read" look the same.
 
