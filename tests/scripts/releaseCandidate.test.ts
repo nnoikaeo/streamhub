@@ -239,7 +239,8 @@ describe('artifact', () => {
     const one = r.output('one', 'x\n')
     const base = identify(one).sha256
     expect(identify(r.output('two', 'x\n')).sha256).toBe(base)
-    expect(identify(r.output('three', 'x \n')).sha256).not.toBe(base)
+    // Same size, other content
+    expect(identify(r.output('three', 'y\n')).sha256).not.toBe(base)
     writeFileSync(join(one, 'server/empty'), '')
     const withEmpty = identify(one).sha256
     expect(withEmpty).not.toBe(base)
