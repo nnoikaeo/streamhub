@@ -23,6 +23,28 @@ Run it in a clean checkout of the approved commit. The three files stay **outsid
 
 There is no exit code 0, so `&&` never goes on to a next step.
 
+## What a good result means
+
+Exit 10 means **the deployment is verified**: one approved run activated the approved rules, or found them already active (`classifier.reason` is `ALREADY_ACTIVE`), the readings before, after and after propagation agree, and the functional check passed. If the CLI itself failed after the activation, `classifier.chk05` says `PASS_WITH_INCIDENT`. Nothing goes on by itself: every exit 10 waits for the owner, and so does what follows an exit 11 or 12.
+
+`limits` lists what the result does not say.
+
+| Code | When | Meaning |
+|---|---|---|
+| `LOG_FORMAT_UNPROVEN` | Always | The form of the CLI log is not proven against a real deploy |
+| `FILES_NOT_SIGNED` | Always | Whoever writes all three files can make them agree |
+| `CONTAINMENT_NOT_ASSESSED` | `purpose: emergency`, so `ER-1` and `ER-2` | **The deployment was checked; whether the incident is contained was not** |
+
+For an emergency this command has not looked at:
+
+- the server API. It uses the Admin SDK, which no rules file covers, so **ER-2 does not close it**. Whether it is closed, or open and safe, is a separate check;
+- sessions, tokens and accounts;
+- pages that are already open, and reports that are shared by link.
+
+Full and partial containment both need more evidence than these three files hold. This command cannot tell them apart and never says that either was reached. That decision is the owner's, with that other evidence.
+
+A stop before classification prints `decision` and `problem` only. Once the approval has been accepted as an emergency one, it also prints `limits`. If the approval was refused or not read yet, the purpose is unknown and is not guessed.
+
 ## The three files
 
 **Approval**, written by the owner. Strict JSON; every field is required and unknown ones are refused.

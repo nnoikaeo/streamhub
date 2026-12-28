@@ -41,7 +41,7 @@ There are two differences between ER-1 and `R-new` for a well-formed account: an
 
 What people see: under ER-2 users and moderators get no dashboards and no lists. Several pages show an empty list instead of an error, because the client service answers a refused read with an empty one.
 
-ER-2 is one file for every approval that names it. The tools cannot see whether the server API is closed at that moment, so an exit code of `rules:verify` or `rules:evidence` says nothing about the API.
+ER-2 is one file for every approval that names it. The tools cannot see whether the server API is closed at that moment, so an exit code of `rules:verify` or `rules:evidence` says nothing about the API. For an emergency variant, `rules:evidence` says so itself with `CONTAINMENT_NOT_ASSESSED` in its `limits` ([what a good result means](rules-evidence.md#what-a-good-result-means)).
 
 ## Choosing the right file
 

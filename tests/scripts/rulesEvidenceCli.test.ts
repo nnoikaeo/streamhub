@@ -15,6 +15,7 @@ const ROOT = resolve(import.meta.dirname, '../..')
 const PRELOAD = resolve(import.meta.dirname, 'fixtures/loopbackOnly.mjs')
 const ENTRY = 'scripts/assess-rules-deploy.mjs'
 const SECRET = 'SENTINEL-ya29.secret'
+const LIMITS = ['LOG_FORMAT_UNPROVEN', 'FILES_NOT_SIGNED']
 let repo: RulesRepo
 let runs = 0
 
@@ -64,7 +65,7 @@ describe('rules:evidence', () => {
       commit: repo.approval().commit, approvedSha256: sha(TEXT[variant]), createdRulesetId: ID.created,
       activation: release, before: expect.objectContaining({ rulesetId: ID.old }), after: release, settled: release,
       classifier: { case: 'A', reason: null, operation: 'succeeded', content: 'match', attribution: 'verified', effective: 'approved', incident: false, chk05: 'PASS', next: 'next-gate' },
-      limits: ['LOG_FORMAT_UNPROVEN', 'FILES_NOT_SIGNED'],
+      limits: variant === 'R-new' ? LIMITS : [...LIMITS, 'CONTAINMENT_NOT_ASSESSED'],
       inputSha256: { approval: expect.stringMatching(/^[0-9a-f]{64}$/), record: expect.stringMatching(/^[0-9a-f]{64}$/), transcript: expect.stringMatching(/^[0-9a-f]{64}$/) },
     })
     // Nothing is written next to the inputs, and no copy of the log stays behind
@@ -148,6 +149,70 @@ describe('rules:evidence', () => {
       expect(at({})).toBe('WORKTREE_DIRTY')
     } finally {
       writeFileSync(join(repo.root, 'firestore.rules'), TEXT['R-new'])
+    }
+  })
+})
+
+describe('ER-EV-1: an emergency result says that containment was not assessed', () => {
+  const EMERGENCY = [...LIMITS, 'CONTAINMENT_NOT_ASSESSED']
+  const open = { settled: null, functional: { result: 'not-run', checkedAt: null } }
+  /** name, exit, decision, problem, the files, whether it was classified */
+  const paths: [string, number, string, string | null, (v: Variant) => Files, boolean][] = [
+    ['verified', 10, 'owner-decision', null, () => ({}), true],
+    ['CLI failed after the activation', 10, 'owner-decision', null, v => ({ record: JSON.stringify(recordFile(TEXT[v], { exitCode: 1 })), log: logFile({ end: 'error' }) }), true],
+    ['checks open', 11, 'complete-checks', null, v => ({ record: JSON.stringify(recordFile(TEXT[v], open)) }), true],
+    ['stopped by the classifier', 12, 'stop', 'CLASSIFIED_STOP', v => ({ record: JSON.stringify(recordFile(TEXT[v], { clockSynchronized: false })) }), true],
+    ['record missing a field', 12, 'stop', 'RECORD_INVALID', v => ({ record: JSON.stringify(recordFile(TEXT[v], { freeze: undefined })) }), false],
+    ['another run', 12, 'stop', 'RUN_NOT_APPROVED', v => ({ record: JSON.stringify(recordFile(TEXT[v], { run: 'run-b' })) }), false],
+    ['another blob', 12, 'stop', 'BLOB_MISMATCH', v => ({ approval: JSON.stringify(approvalFile(repo.approval(v), { blob: 'a'.repeat(40) })) }), false],
+    ['log cut', 12, 'stop', 'TRANSCRIPT_INCOMPLETE', () => ({ log: logFile({ end: 'cut' }) }), false],
+    ['log without the update answer', 12, 'stop', 'ACTIVATION_UNKNOWN', () => ({ log: logFile({ update: false }) }), false],
+  ]
+
+  it.each(paths)('%s: the limit is added once for ER-1 and ER-2, and nothing else differs from R-new', (_, exit, decision, problem, files, classified) => {
+    const normal = cli(files('R-new'))
+    expect([normal.exit, normal.json.decision, normal.json.problem]).toEqual([exit, decision, problem])
+    // As before this limit existed: a stop before classification has two fields
+    if (classified) expect(normal.json.limits).toEqual(LIMITS)
+    else expect(normal.json).toEqual({ decision, problem })
+    for (const variant of ['ER-1', 'ER-2'] as const) {
+      const r = cli(files(variant), { variant })
+      expect(r.json.limits).toEqual(EMERGENCY)
+      expect([r.exit, r.err]).toEqual([normal.exit, normal.err])
+      expect(Object.keys(r.json)).toEqual(classified ? Object.keys(normal.json) : ['decision', 'problem', 'limits'])
+      expect(r.json).toMatchObject({ decision, problem })
+      expect(r.json.classifier).toEqual(normal.json.classifier)
+    }
+  })
+
+  it.each([
+    ['ER-2 called normal', 'ER-2', { purpose: 'normal' }, 'PURPOSE_MISMATCH'],
+    ['ER-1 called normal', 'ER-1', { purpose: 'normal' }, 'PURPOSE_MISMATCH'],
+    ['R-new called an emergency', 'R-new', { purpose: 'emergency' }, 'PURPOSE_MISMATCH'],
+    ['a purpose that does not exist', 'ER-2', { purpose: 'Emergency' }, 'APPROVAL_INVALID'],
+    ['no purpose', 'ER-2', { purpose: undefined }, 'APPROVAL_INVALID'],
+    ['a variant that does not exist', 'ER-2', { variant: 'ER-3' }, 'APPROVAL_INVALID'],
+    ['an extra field', 'ER-2', { containment: 'full' }, 'APPROVAL_INVALID'],
+  ] as const)('%s: refused with the code alone, no purpose is guessed', (_, variant, over, problem) => {
+    const r = cli({ approval: JSON.stringify(approvalFile(repo.approval(variant), over)) }, { variant })
+    expect([r.exit, r.json]).toEqual([12, { decision: 'stop', problem }])
+  })
+
+  it('a stop before the approval is read has the code alone, also for an emergency', () => {
+    const variant = 'ER-2'
+    expect(cli({ log: '' }, { variant }).json).toEqual({ decision: 'stop', problem: 'FILE_UNREADABLE' })
+    expect(cli({}, { variant, env: { CI: 'true' } }).json).toEqual({ decision: 'stop', problem: 'CI_REFUSED' })
+    const usage = cli({}, { variant, argv: [] })
+    expect([usage.exit, usage.json]).toEqual([2, { decision: 'stop', problem: 'ARGUMENTS_INVALID' }])
+  })
+
+  it('no secret in an emergency result, and no word of a containment that succeeded', () => {
+    const files: Files[] = [{}, { log: `${SECRET}\n` }, { log: logFile({ message: SECRET }) }, { record: JSON.stringify(recordFile(TEXT['ER-2'], { [SECRET]: SECRET })) }]
+    for (const f of files) {
+      const r = cli(f, { variant: 'ER-2', env: { GOOGLE_APPLICATION_CREDENTIALS: `/nowhere/${SECRET}` } })
+      expect(r.json.limits).toEqual(EMERGENCY)
+      expect(r.all).not.toContain('SENTINEL')
+      expect(r.all.replace('CONTAINMENT_NOT_ASSESSED', '')).not.toMatch(/contain(?:ed|ment)|\bT2\b/i)
     }
   })
 })

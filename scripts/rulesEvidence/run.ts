@@ -2,7 +2,8 @@
  * `rules:evidence` from its arguments to its output (A2-W2).
  *
  * Prints one JSON object made of the fields named in `report`: ids, hashes,
- * times and codes. After a stop before classification it is the code alone.
+ * times and codes. After a stop before classification it is the code alone, and
+ * for an approval already read as an emergency one also its limits.
  */
 
 import { closeSync, constants, fstatSync, openSync, readFileSync, realpathSync } from 'node:fs'
@@ -12,7 +13,7 @@ import { contentSha256 } from '../rulesVerify/content'
 import { failureCode, RulesVerifyError } from '../rulesVerify/contract'
 import { readApprovedSource } from '../rulesVerify/gitSource'
 import { assertAuthorized, assess, messageOf, type Assessment } from './assess'
-import { describeProblem, EvidenceError, EXIT, EXIT_OF, type ProblemCode } from './contract'
+import { describeProblem, EvidenceError, EXIT, EXIT_OF, limitsOf, type ProblemCode } from './contract'
 import { parseRunApproval, parseRunRecord, type RunApproval } from './inputs'
 import { readTranscript } from './transcript'
 
@@ -84,8 +85,7 @@ function report(approval: RunApproval, a: Assessment, files: Record<'approval' |
       case: o.case, reason: o.reason, operation: o.operation, content: o.content, attribution: o.attribution,
       effective: o.effective, incident: o.incident, chk05: o.chk05, next: o.next,
     },
-    /** What this result cannot say, whatever the decision */
-    limits: ['LOG_FORMAT_UNPROVEN', 'FILES_NOT_SIGNED'],
+    limits: limitsOf(approval.purpose),
     inputSha256: files,
   }
 }
@@ -93,11 +93,14 @@ function report(approval: RunApproval, a: Assessment, files: Record<'approval' |
 export interface Output { exit: number, out: string, err: string }
 
 export function runEvidence(argv: readonly string[], root: string, env: NodeJS.ProcessEnv): Output {
+  // Set only when the whole approval was accepted. Until then nobody knows the purpose, and none is assumed
+  let purpose: RunApproval['purpose'] | null = null
   try {
     const names = parseArguments(argv)
     if (env.CI || env.GITHUB_ACTIONS) throw new EvidenceError('CI_REFUSED')
     const [approvalFile, recordFile, transcriptFile] = FLAGS.map(flag => readInput(root, flag, names[flag])) as [ReturnType<typeof readInput>, ReturnType<typeof readInput>, ReturnType<typeof readInput>]
     const approval = parseRunApproval(approvalFile.text)
+    purpose = approval.purpose
     const record = parseRunRecord(recordFile.text, approval.source.project)
     // Before the log is read: a run nobody approved is not worth opening it for
     assertAuthorized(approval, record)
@@ -107,14 +110,15 @@ export function runEvidence(argv: readonly string[], root: string, env: NodeJS.P
     const body = report(approval, result, { approval: approvalFile.sha256, record: recordFile.sha256, transcript: transcriptFile.sha256 })
     return { exit: EXIT_OF[result.decision], out: JSON.stringify(body, null, 2), err: result.problem ? describeProblem(result.problem) : '' }
   } catch (error) {
-    return stopped(error)
+    return stopped(error, purpose)
   }
 }
 
-export function stopped(error: unknown): Output {
+export function stopped(error: unknown, purpose: RunApproval['purpose'] | null = null): Output {
   // The git checks have their own codes, as safe to print as these
   const code: ProblemCode | ReturnType<typeof failureCode> = error instanceof EvidenceError ? error.code : error instanceof RulesVerifyError ? failureCode(error) : 'UNEXPECTED'
   const err = error instanceof EvidenceError || error instanceof RulesVerifyError ? error.message : describeProblem('UNEXPECTED')
   const usage = code === 'ARGUMENTS_INVALID'
-  return { exit: usage ? EXIT.ARGUMENTS : EXIT.STOP, out: JSON.stringify({ decision: 'stop', problem: code }, null, 2), err: usage ? `${err}\n\n${USAGE}` : err }
+  const body = { decision: 'stop', problem: code, ...(purpose === 'emergency' ? { limits: limitsOf(purpose) } : {}) }
+  return { exit: usage ? EXIT.ARGUMENTS : EXIT.STOP, out: JSON.stringify(body, null, 2), err: usage ? `${err}\n\n${USAGE}` : err }
 }
