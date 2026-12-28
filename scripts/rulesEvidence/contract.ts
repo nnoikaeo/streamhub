@@ -27,6 +27,17 @@ export const EXIT_OF: Record<Decision, number> = {
   'stop': EXIT.STOP,
 }
 
+/**
+ * What a result cannot say, whatever its decision. An emergency deploy has one
+ * more: that the approved rules are active is not that the incident is contained.
+ * The server API uses the Admin SDK, which rules do not cover, and nothing here
+ * has looked at it.
+ */
+export function limitsOf(purpose: 'normal' | 'emergency'): string[] {
+  const limits = ['LOG_FORMAT_UNPROVEN', 'FILES_NOT_SIGNED']
+  return purpose === 'emergency' ? [...limits, 'CONTAINMENT_NOT_ASSESSED'] : limits
+}
+
 const PROBLEMS = {
   // ── arguments and files ──
   ARGUMENTS_INVALID: 'Exactly --approval, --record and --transcript are needed, each once, each with a file',

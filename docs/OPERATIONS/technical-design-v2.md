@@ -962,6 +962,7 @@ SDK ฟังการเปลี่ยนแปลงจาก tab อื่�
 - ทั้งสองชุดต้องไม่ให้สิทธิ์ใดที่ `firestore.rules` ไม่ให้ ตรวจด้วยโปรแกรมทุกคำขอใน test บน emulator
 - `firestore.rules`, `firebase.json` และ workflow ไม่เปลี่ยน ไม่มีคำสั่งหรือ workflow ใดเลือกสองไฟล์นี้เอง
 - Rules ไม่มีผลกับ Admin SDK การปิด API เป็นมาตรการแยก
+- ER-EV-1: ผลของ `rules:evidence` สำหรับ ER-1 และ ER-2 มี `CONTAINMENT_NOT_ASSESSED` ใน `limits` เพราะคำสั่งนี้ตรวจเฉพาะ deployment ไม่ได้ตรวจว่าควบคุมเหตุได้แล้ว decision, exit code และผลของ R-new ไม่เปลี่ยน และยังไม่มีเครื่องมือที่ประเมิน containment ([rules-evidence.md](../REFERENCE/rules-evidence.md#what-a-good-result-means))
 - ข้อกำหนดรายข้อ ข้อจำกัด และวิธีทดสอบอยู่ใน [emergency-rules.md](../REFERENCE/emergency-rules.md)
 
 ### มติที่ใช้แทนข้อเสนอเดิม

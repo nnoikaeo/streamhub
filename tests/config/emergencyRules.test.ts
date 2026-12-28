@@ -7,7 +7,7 @@
  */
 
 import { execFileSync } from 'node:child_process'
-import { readdirSync, readFileSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { RulesApi } from '../../scripts/rulesVerify/activeRelease'
@@ -18,6 +18,7 @@ import { readApprovedSource } from '../../scripts/rulesVerify/gitSource'
 import { runVerify } from '../../scripts/rulesVerify/run'
 import { assess, messageOf } from '../../scripts/rulesEvidence/assess'
 import { parseRunApproval, parseRunRecord } from '../../scripts/rulesEvidence/inputs'
+import { runEvidence } from '../../scripts/rulesEvidence/run'
 import { readTranscript } from '../../scripts/rulesEvidence/transcript'
 import { approvalFile, ID, logFile, MOVED, P0, reading, recordFile } from '../scripts/fixtures/rulesEvidence'
 import { argvOf, PROJECT, RulesRepo } from '../scripts/fixtures/rulesRepo'
@@ -130,6 +131,20 @@ describe('the rules tools with the real files', () => {
     const hash = contentSha256(FILES[approved])
     return assess(approval, record, readTranscript(logFile(), { project: PROJECT, approved: hash, message: messageOf(approval) }), hash)
   }
+
+  it.each([...variants.map(v => [v, v] as const), ...pairs])('%s approved, %s active: rules:evidence says containment was not assessed, for an emergency only', (approved, active) => {
+    const dir = mkdtempSync(join(repo.base, 'evidence-'))
+    const approval = approvalFile(repo.approval(approved), { emergency: EMERGENCY.filter(v => v !== approved).map(v => contentSha256(FILES[v])) })
+    const files = { approval: JSON.stringify(approval), record: JSON.stringify(recordFile(text(active))), transcript: logFile() }
+    const argv = Object.entries(files).flatMap(([name, content]) => {
+      writeFileSync(join(dir, name), content)
+      return [`--${name}`, join(dir, name)]
+    })
+    const r = runEvidence(argv, repo.root, {})
+    const limits = ['LOG_FORMAT_UNPROVEN', 'FILES_NOT_SIGNED', ...(approved === 'R-new' ? [] : ['CONTAINMENT_NOT_ASSESSED'])]
+    expect(JSON.parse(r.out)).toMatchObject({ variant: approved, approvedSha256: contentSha256(FILES[approved]), decision: approved === active ? 'owner-decision' : 'stop', limits })
+    expect(r.exit).toBe(approved === active ? 10 : 12)
+  })
 
   it.each(variants)('%s: read from its approved blob, bundled as firestore.rules, verified when active, and left to the owner', async (variant) => {
     const approval = repo.approval(variant)
