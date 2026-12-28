@@ -1,0 +1,117 @@
+rules_version = '2';
+
+// ER-1: active accounts only. EMERGENCY RULES, not the rules in normal use.
+//
+// Nothing deploys this file by default: firebase.json names firestore.rules,
+// and only `npm run rules:bundle -- --variant ER-1 ...` picks this one, for a
+// deploy the owner approved for that one time.
+//
+// The powers of firestore.rules, for accounts whose own profile says
+// `isActive: true` (the boolean). A missing field, null or any other type is
+// not active. Never wider than firestore.rules, and narrower in three ways:
+//   - every read and write needs an active profile, except the next one
+//   - one's own users doc: get only, for any signed-in account, because
+//     sign-in reads it; a list of users, even of oneself, is for staff
+//   - an invitation is not readable by an account without an active profile
+//
+// Rules do not apply to the Admin SDK. The server API keeps every right it
+// has while this file is active, and has to be closed by other means.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function me() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    // The one condition every rule below starts from
+    function isActive() {
+      return isSignedIn() && me().get('isActive', false) == true;
+    }
+
+    function isActiveAdmin() {
+      return isActive() && me().role == 'admin';
+    }
+
+    function isActiveModerator() {
+      return isActive() && me().role == 'moderator';
+    }
+
+    // The folder tree as in firestore.rules: the folder, its parent, its grandparent
+    function isAssignedFolder(folderId) {
+      let f = get(/databases/$(database)/documents/folders/$(folderId)).data;
+      return 'assignedModerators' in f && f.assignedModerators.hasAny([request.auth.uid]);
+    }
+
+    function isManagedFolder(folderId) {
+      let f = get(/databases/$(database)/documents/folders/$(folderId)).data;
+      return isAssignedFolder(folderId) ||
+        (f.parentId != null && isAssignedFolder(f.parentId)) ||
+        (f.parentId != null &&
+          get(/databases/$(database)/documents/folders/$(f.parentId)).data.parentId != null &&
+          isAssignedFolder(
+            get(/databases/$(database)/documents/folders/$(f.parentId)).data.parentId
+          ));
+    }
+
+    match /users/{uid} {
+      allow get: if (isSignedIn() && request.auth.uid == uid) || isActiveAdmin() || isActiveModerator();
+      allow list: if isActiveAdmin() || isActiveModerator();
+      allow create: if false;
+      allow update: if isActiveAdmin() &&
+        !request.resource.data.diff(resource.data).affectedKeys().hasAny(['isActive']);
+      allow delete: if false;
+    }
+
+    match /folders/{folderId} {
+      allow read: if isActive();
+      allow create: if isActiveAdmin() ||
+        (isActiveModerator() && request.resource.data.parentId != null);
+      allow update: if isActiveAdmin() ||
+        (isActiveModerator() && isManagedFolder(folderId));
+      allow delete: if false;
+    }
+
+    match /dashboards/{dashboardId} {
+      allow read: if isActive();
+      allow create: if isActiveAdmin() || isActiveModerator();
+      allow update: if isActiveAdmin() ||
+        (isActiveModerator() && isManagedFolder(resource.data.folderId));
+      allow delete: if false;
+    }
+
+    match /companies/{companyId} {
+      allow read: if isActive();
+      allow write: if isActiveAdmin();
+    }
+
+    match /regions/{regionId} {
+      allow read: if isActive();
+      allow write: if isActiveAdmin();
+    }
+
+    match /groups/{groupId} {
+      allow read: if isActive();
+      allow write: if isActiveAdmin();
+    }
+
+    match /tags/{tagId} {
+      allow read: if isActive();
+      allow write: if isActiveAdmin();
+    }
+
+    match /invitations/{inviteId} {
+      allow read: if isActiveAdmin() ||
+        (isActive() && resource.data.email == request.auth.token.email);
+      allow write: if false;
+    }
+
+    match /audit-log/{logId} {
+      allow read: if isActiveAdmin();
+      allow write: if false;
+    }
+  }
+}

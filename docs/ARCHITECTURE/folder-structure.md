@@ -188,9 +188,12 @@ streamhub/
 │       ├── dashboardAccess.ts       # checkDashboardAccess + typed decisions (view/source/manage/permissions/delete)
 │       └── errors.ts                # getErrorStatus / getErrorMessage / getErrorCode / toError
 │
+├── 📁 rules/emergency/              # ER-1, ER-2: emergency Firestore rules, never deployed by default (REFERENCE/emergency-rules.md)
+│
 ├── 📁 tests/                        # Vitest suite (see tests/tsconfig.json)
 │   ├── 📁 composables/
 │   ├── 📁 config/                   # nuxt.config / routeRules / build-output guards
+│   ├── 📁 rules/                    # Firestore rules on the emulator (npm run test:rules)
 │   ├── 📁 scripts/
 │   ├── 📁 server/
 │   ├── 📁 utils/

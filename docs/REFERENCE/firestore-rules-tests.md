@@ -18,7 +18,8 @@ These tests pin what the emulator actually lets through.
 emulator cannot reach a real project. [harness.ts](../../tests/rules/harness.ts) also refuses a
 `FIRESTORE_EMULATOR_HOST` that is not loopback and a `GCLOUD_PROJECT` that is not `demo-*`. Before every
 test it wipes the emulator and writes the fixture set ([fixtures.ts](../../tests/rules/fixtures.ts))
-with the rules switched off.
+with the rules switched off. The rules are `firestore.rules` unless a test names an emergency variant
+([emergency-rules.md](emergency-rules.md)).
 
 [harness.ts](../../tests/rules/harness.ts) gets its target from
 [emulatorTarget.ts](../../tests/rules/emulatorTarget.ts). That guard refuses a missing variable, a host
@@ -115,5 +116,6 @@ For PR-A2 (2026-12-26) the `dashboards` delete rule was reopened locally as `if 
 two admin matrix cells, the two admin runs over every document, and the batch that mixes a tag delete with a dashboard
 delete. The file was then restored.
 
-Counts: 524 emulator cases (450 matrix cells, 52 scenarios and 22 hard-delete cases) in `npm run test:rules`, plus 32
-guard unit tests in `npm test`.
+Counts for `firestore.rules`: 524 emulator cases (450 matrix cells, 52 scenarios and 22 hard-delete cases) in
+`npm run test:rules`, plus 32 guard unit tests in `npm test`. The emergency rules have their own cases in the same command:
+[emergency-rules.md § Tests](emergency-rules.md#tests).

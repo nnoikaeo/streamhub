@@ -169,6 +169,7 @@ Retired code and one-off scripts live in [archive/](archive/README.md) — not b
 |-----|----------|
 | [docs/REFERENCE/environment-variables.md](docs/REFERENCE/environment-variables.md) | All env vars and where they're set |
 | [docs/REFERENCE/firestore-rules-tests.md](docs/REFERENCE/firestore-rules-tests.md) | Rules on the emulator: principals, R0 baseline matrix, known-risk codes KR-1…7 |
+| [docs/REFERENCE/emergency-rules.md](docs/REFERENCE/emergency-rules.md) | ER-1 / ER-2, the emergency rules files: requirements, what rules cannot do. Not in use; never point `firebase.json`, a script or a workflow at them |
 | [docs/REFERENCE/google-sheets-embeds.md](docs/REFERENCE/google-sheets-embeds.md) | Sheets embeds as measured: modes, what edits on which browser, the CSP/sandbox values that must stay, console noise, how to test |
 | [firestore.rules](firestore.rules) | Security rules (admin / moderator / user) |
 | [.github/workflows/deploy.yml](.github/workflows/deploy.yml) | Production CI/CD pipeline |
