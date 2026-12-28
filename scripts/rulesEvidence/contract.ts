@@ -62,6 +62,8 @@ const PROBLEMS = {
   ACTIVATION_MISMATCH: 'The update request, its answer and the created ruleset do not name the same thing',
   /** The answer describes a release that was there before the request, and P0 did not see it */
   ACTIVATION_NOT_FROM_REQUEST: 'The release in the update answer is older than the request',
+  /** No answer can hold a time that had not come yet: the clocks differ, or the files are not of one run */
+  ACTIVATION_AFTER_ANSWER: 'The release in the update answer is newer than the logged answer itself',
   // ── after classification ──
   ATTRIBUTION_UNPROVEN: 'The active release is not shown to come from this run',
   CLASSIFIED_STOP: 'The classifier stops; see its case and reason',

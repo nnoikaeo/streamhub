@@ -40,7 +40,11 @@ export interface Transcript {
   lastAt: bigint
   /** `skipped`: the CLI said it reuses a ruleset. `none`: no create request, or one that was refused. */
   creation: { state: 'created', rulesetId: string } | { state: 'skipped' | 'none' | 'unknown' }
-  activation: { state: 'updated', rulesetId: string, updateTime: string, requestedAt: bigint } | { state: 'none' | 'unknown' }
+  /**
+   * `requestedAt` and `answeredAt` are the times of the log lines of the update
+   * request and of the body of its own answer, each cut down to a millisecond.
+   */
+  activation: { state: 'updated', rulesetId: string, updateTime: string, requestedAt: bigint, answeredAt: bigint } | { state: 'none' | 'unknown' }
 }
 
 const fail = (code: ProblemCode): never => {
@@ -65,11 +69,13 @@ interface Entry { level: string, at: bigint | null, text: string }
 /**
  * One entry per logged message. A line without a level continues the message
  * above it and is dropped. The CLI's logger ends many info lines with a space.
+ * Its times come from `toISOString()`, always with three decimals. Any other
+ * precision is not this logger, and the limits in assess.ts would not hold.
  */
 function entries(log: string): Entry[] {
   const found: Entry[] = []
   for (const line of log.split('\n')) {
-    const match = /^\[(debug|info|warn|error)\] ?(?:\[(\d{4}-\d\d-\d\dT[\d:.]+Z)\] ?)?(.*)$/.exec(line)
+    const match = /^\[(debug|info|warn|error)\] ?(?:\[(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z)\] ?)?(.*)$/.exec(line)
     if (!match) continue
     const at = match[2] === undefined ? null : parseUtc(match[2])
     // Only an empty debug message comes without a time
@@ -236,5 +242,5 @@ function readActivation(all: Entry[], update: Exchange, context: TranscriptConte
     && announced.length === 1 && announced[0] === `cloud.firestore with ruleset ${answer.rulesetName as string}`
     && confirmed.length === 1 && confirmed[0] === releaseName
   if (!agree) return fail('ACTIVATION_MISMATCH')
-  return { state: 'updated', rulesetId, updateTime: answer.updateTime, requestedAt: request.at }
+  return { state: 'updated', rulesetId, updateTime: answer.updateTime, requestedAt: request.at, answeredAt: body.at }
 }

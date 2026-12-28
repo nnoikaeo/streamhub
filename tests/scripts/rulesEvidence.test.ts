@@ -118,6 +118,96 @@ describe('complete evidence', () => {
   })
 })
 
+/** The files of a run whose release moved at this time, readings included */
+const movedAt = (updateTime: string, log: LogOptions = {}, variant: Variant = 'R-new'): Case => {
+  const id = log.id ?? (log.creation === 'skipped' ? ID.reused : ID.created)
+  const { after, settled } = recordFile(TEXT[variant], {}, id, updateTime)
+  return { variant, log: { ...log, updateTime }, record: { after, settled } }
+}
+
+describe('CR-577-01: the updateTime lies between the request and its answer', () => {
+  // The answer is logged at 10:01:01.280Z. Both are inside the run, and P1 and P2 agree with them.
+  it.each([
+    ['a later second of the run', '2030-01-01T10:01:09Z'],
+    ['1.2 seconds after the answer', '2030-01-01T10:01:02.500000001Z'],
+  ])('%s: refused before anything is attributed', (_, time) => {
+    expect(logLines({ updateTime: time }).find(l => l.includes(`<<< [apiv2][body] ${PATCH}`))).toMatch(/^\[debug\] \[2030-01-01T10:01:01\.280Z\]/)
+    expect(refusal(movedAt(time))).toBe('ACTIVATION_AFTER_ANSWER')
+  })
+
+  const [early, late] = ['ACTIVATION_NOT_FROM_REQUEST', 'ACTIVATION_AFTER_ANSWER']
+  const paths: [string, LogOptions, Variant][] = [['R-new', {}, 'R-new'], ['ER-1', {}, 'ER-1'], ['ER-2', {}, 'ER-2'], ['R-new, reused ruleset', { creation: 'skipped' }, 'R-new']]
+  // A logged millisecond stands for all of it: from the request's first nanosecond to the last one of the answer's
+  describe.each(paths)('%s', (_, log, variant) => {
+    it.each([
+      ['a nanosecond before the request', '2030-01-01T10:01:01.249999999Z', early],
+      ['the request, to the millisecond', '2030-01-01T10:01:01.250Z', 'ACCEPTED'],
+      ['inside', '2030-01-01T10:01:01.270000001Z', 'ACCEPTED'],
+      ['the answer, to the millisecond', '2030-01-01T10:01:01.280Z', 'ACCEPTED'],
+      ['the last nanosecond of the answer', '2030-01-01T10:01:01.280999999Z', 'ACCEPTED'],
+      ['the next millisecond', '2030-01-01T10:01:01.281Z', late],
+      ['before the last line of the log', '2030-01-01T10:01:01.285Z', late],
+      ['before the recorded end', '2030-01-01T10:01:09.999999999Z', late],
+    ])('%s', (_, time, expected) => {
+      const c = movedAt(time, log, variant)
+      expect(refusal(c)).toBe(expected)
+      if (expected === 'ACCEPTED') expect(run(c)).toMatchObject({ decision: 'owner-decision', outcome: { attribution: 'verified' }, evidence: { activation: { updateTime: time, actor: 'this-run' } } })
+    })
+  })
+
+  it.each([
+    // The answer at 10:01:01.999Z, so its millisecond ends with the second
+    ['last nanosecond of the second', '2030-01-01T10:01:01.719Z', '2030-01-01T10:01:01.999999999Z', 'ACCEPTED'],
+    ['start of the next second', '2030-01-01T10:01:01.719Z', '2030-01-01T10:01:02Z', late],
+    // The request at 10:01:01.985Z, the answer at 10:01:02.015Z
+    ['before a request in the second before', '2030-01-01T10:01:01.735Z', '2030-01-01T10:01:01.984999999Z', early],
+    ['the request in the second before', '2030-01-01T10:01:01.735Z', '2030-01-01T10:01:01.985Z', 'ACCEPTED'],
+    ['the answer in the second after', '2030-01-01T10:01:01.735Z', '2030-01-01T10:01:02.015999999Z', 'ACCEPTED'],
+    ['after an answer in the second after', '2030-01-01T10:01:01.735Z', '2030-01-01T10:01:02.016Z', late],
+  ])('across a second: %s', (_, start, time, expected) => {
+    expect(refusal(movedAt(time, { start }))).toBe(expected)
+  })
+
+  it('the checks still open, or a CLI that failed, do not let it through', () => {
+    const outside = movedAt('2030-01-01T10:01:01.281Z')
+    expect(refusal({ ...outside, record: { ...outside.record, settled: null, functional: { result: 'not-run', checkedAt: null } } })).toBe(late)
+    const failed = movedAt('2030-01-01T10:01:01.281Z', { end: 'error' })
+    expect(refusal({ ...failed, record: { ...failed.record, exitCode: 1 } })).toBe(late)
+    const cut = movedAt('2030-01-01T10:01:01.281Z', { end: 'cut' })
+    expect(refusal({ ...cut, record: { ...cut.record, exitCode: null } })).toBe(late)
+  })
+
+  it('a clock nobody checked: nothing is attributed, inside the limits or not', () => {
+    expect(run({ record: { clockSynchronized: false } })).toMatchObject({ decision: 'stop', outcome: { reason: 'CLOCK_UNVERIFIED', attribution: 'unknown' } })
+    const outside = movedAt('2030-01-01T10:01:09Z')
+    expect(refusal({ ...outside, record: { ...outside.record, clockSynchronized: false } })).toBe(late)
+  })
+
+  it('the limit is the answer to this request, not that of another one', () => {
+    // The same updateTime, with this answer 10 ms earlier than the log goes on
+    const moved = changed(/\[2030-01-01T10:01:01\.280Z\] <<< \[apiv2\]\[body\] PATCH/, '[2030-01-01T10:01:01.270Z] <<< [apiv2][body] PATCH', { updateTime: '2030-01-01T10:01:01.271Z' })
+    expect(refusal({ ...movedAt('2030-01-01T10:01:01.271Z'), log: moved })).toBe(late)
+    // An answer that is not there gives no limit, and is not replaced by the end of the log
+    expect(refusal({ ...movedAt('2030-01-01T10:01:09Z'), log: without(`<<< [apiv2][body] ${PATCH}`) })).toBe('ACTIVATION_UNKNOWN')
+  })
+
+  it('nothing moved: the release of P0 needs no place between the two', () => {
+    const at = (updated: string, time: string) => reading(ID.reused, updated, TEXT['R-new'], time)
+    const noop = (updated: string) => ({ log: { creation: 'skipped', updateTime: updated } as const, record: { before: at(updated, P0.readAt), after: at(updated, '2030-01-01T10:02:00Z'), settled: at(updated, '2030-01-01T10:12:00Z') } })
+    const same = run(noop(P0.updateTime))
+    expect(same).toMatchObject({ decision: 'owner-decision', outcome: { reason: 'ALREADY_ACTIVE', attribution: 'not-applicable' } })
+    expect(same.evidence.activation).toBeNull()
+    // P0 cannot have read a release from later in the run, whatever the answer says
+    expect(run(noop('2030-01-01T10:01:09Z'))).toMatchObject({ decision: 'stop', outcome: { reason: 'CHRONOLOGY_IMPOSSIBLE' } })
+    // One nanosecond off P0, and it is not the same release
+    expect(refusal({ ...noop(P0.updateTime), log: { creation: 'skipped', updateTime: '2029-12-01T00:00:00.123456788Z' } })).toBe(early)
+  })
+
+  it.each([['no decimals', '01Z'], ['two', '01.28Z'], ['six', '01.280000Z']])('a log time with %s is not of this logger', (_, seconds) => {
+    expect(refusal({ log: changed(/01\.280Z\] <<< \[apiv2\]\[body\] PATCH/, `${seconds}] <<< [apiv2][body] PATCH`) })).toBe('TRANSCRIPT_MALFORMED')
+  })
+})
+
 describe('the CLI failed, or nobody saw how it ended', () => {
   it.each([
     ['failed after the activation', { exitCode: 1 }, { end: 'error' }],
@@ -332,7 +422,7 @@ describe('the freeze and the readings', () => {
   it.each([
     ['P0 missing', { before: null }, 'READING_MISSING'],
     ['P1 missing', { after: null }, 'READING_MISSING'],
-    ['P1 has another updateTime, by one nanosecond', after(ID.created, '2030-01-01T10:01:02.500000002Z'), 'ACTIVATION_CONTRADICTS'],
+    ['P1 has another updateTime, by one nanosecond', after(ID.created, '2030-01-01T10:01:01.270500002Z'), 'ACTIVATION_CONTRADICTS'],
     ['P1 has another ruleset with the approved content', after('other', MOVED), 'ACTIVATION_CONTRADICTS'],
     ['P1 has other content', after(ID.created, MOVED, 'other\n'), 'CONTENT_NOT_APPROVED'],
     ['emergency rules still active', after(ID.created, MOVED, TEXT['ER-2']), 'CONTENT_NOT_APPROVED'],

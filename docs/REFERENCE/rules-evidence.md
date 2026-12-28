@@ -61,9 +61,10 @@ firebase deploy --only firestore:rules --project <PROJECT> --config <BUNDLE>/fir
 ## What counts as evidence
 
 - **Creating a ruleset is not activating it.** The create request and the release update are read apart. The created id comes only from a create request, its `200` answer and the CLI's own line, all naming the same id.
-- **The activation is this run's** only when there was one update request, for this project's `cloud.firestore`, one `200` answer with the same ruleset and an `updateTime` not older than the request, and the reading afterwards shows exactly that release. Matching rules or a matching time window is not enough.
+- **The activation is this run's** only when there was one update request, for this project's `cloud.firestore`, one `200` answer with the same ruleset and an `updateTime` between the two (below), and the reading afterwards shows exactly that release. Matching rules or a matching time window is not enough.
+- **`updateTime` between the request and its answer.** The log cuts its times down to a millisecond, so the limits are: not before the logged millisecond of the update request, and before the millisecond *after* the one of that request's own answer. Outside them the result is `stop`, with `ACTIVATION_NOT_FROM_REQUEST` or `ACTIVATION_AFTER_ANSWER`. The end of the log or of the run is never used instead.
 - **Reused ruleset:** the CLI says it skips the upload. The created id is then `null`, with proof.
-- **Nothing to do:** the update answer is the release that was read before the run. There is no activation to attribute, and the result can still be complete.
+- **Nothing to do:** the update answer is the release that was read before the run, with the same ruleset and `updateTime`. The limits above do not apply. There is no activation to attribute, and the result can still be complete.
 - **Absent is not "none".** When the log ends early, a missing request proves nothing and the result is `stop`.
 - A retry, a second request or answer, the CLI's fallback to creating a release, or any write that a rules-only deploy does not need is a `stop`.
 
@@ -72,5 +73,6 @@ The case itself comes from `classifyDeploy` in [deployOutcome.ts](../../scripts/
 ## What it cannot show
 
 - The files are not signed. Somebody who writes all three can make them agree. Compare `inputSha256` with the hashes the owner and the operator kept.
+- `updateTime` is Google's clock and the log has the operator's. There is no tolerance: when the two differ by more than the request took, a correct deploy also stops. A smaller difference cannot be seen. Do not edit a time to make it fit; the owner gets the stop as it is.
 - The readings are typed in from `rules:verify`, and the freeze is a statement.
 - A database other than `(default)`, another CLI version, sign-in with a user or token, and a run in which the CLI retried a request are not supported. All of them stop.

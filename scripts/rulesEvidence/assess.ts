@@ -30,6 +30,8 @@ export interface Assessment {
 const fail = (code: ProblemCode): never => {
   throw new EvidenceError(code)
 }
+/** What a log time leaves out: the CLI cuts its clock down to a whole millisecond */
+const LOG_STEP_NS = 1_000_000n
 const at = (value: string): bigint => parseUtc(value) ?? fail('RECORD_INVALID')
 
 /** The --message the CLI has to be given, so that its log names the run */
@@ -85,8 +87,12 @@ export function assess(approval: RunApproval, record: RunRecord, transcript: Tra
     const unchanged = before !== null && before.rulesetId === update.rulesetId && at(before.updateTime) === at(update.updateTime)
     // The answer is the release P0 saw: accepted, and nothing moved
     if (!unchanged) {
-      // The log cuts its times to milliseconds, downwards, so the request is never after its own effect
-      if (at(update.updateTime) < update.requestedAt) fail('ACTIVATION_NOT_FROM_REQUEST')
+      // The release moved after the request was logged and before its answer was. A logged time stands
+      // for its whole millisecond, so the answer's ends where the next one starts. Google's clock is
+      // compared with the operator's here: a difference between them stops, and is never corrected.
+      const moved = at(update.updateTime)
+      if (moved < update.requestedAt) fail('ACTIVATION_NOT_FROM_REQUEST')
+      if (moved >= update.answeredAt + LOG_STEP_NS) fail('ACTIVATION_AFTER_ANSWER')
       activation = { rulesetId: update.rulesetId, updateTime: update.updateTime, actor: 'this-run' }
     }
   }

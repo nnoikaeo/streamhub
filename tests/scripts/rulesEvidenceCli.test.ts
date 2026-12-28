@@ -78,6 +78,12 @@ describe('rules:evidence', () => {
     expect([stop.exit, stop.json.problem]).toEqual([12, 'CLASSIFIED_STOP'])
   })
 
+  it.each(['2030-01-01T10:01:09Z', '2030-01-01T10:01:02.500000001Z'])('CR-577-01: an updateTime after the logged answer, %s, exits 12 with the code alone', (time) => {
+    const r = cli({ log: logFile({ updateTime: time }), record: JSON.stringify(recordFile(TEXT['R-new'], {}, ID.created, time)) })
+    expect(r.json).toEqual({ decision: 'stop', problem: 'ACTIVATION_AFTER_ANSWER' })
+    expect(r.exit).toBe(12)
+  })
+
   it('a secret anywhere in the log or in a refused file is never printed', () => {
     const lines = logLines()
     const noisy = [...lines.slice(0, 7), `${lines[5]!.slice(0, 35)}${SECRET}`, SECRET, `[info] ${SECRET}`, `[warn] ${SECRET}`, ...lines.slice(7)]

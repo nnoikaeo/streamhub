@@ -16,8 +16,8 @@ export const named = (id: string) => `projects/${PROJECT}/rulesets/${id}`
 export const CONFIG = '/tmp/rules-bundle-x/firebase.json'
 export const MESSAGE = 'REL-1-0001.run-a.1'
 
-/** The moment the release moved, in the middle of the run, with nanoseconds */
-export const MOVED = '2030-01-01T10:01:02.500000001Z'
+/** The moment the release moved, with nanoseconds: between the update request (.250Z) and its answer (.280Z) */
+export const MOVED = '2030-01-01T10:01:01.270500001Z'
 
 export const approvalFile = (source: Approval, over: Record<string, unknown> = {}) => ({
   id: 'REL-1-0001', purpose: source.variant === 'R-new' ? 'normal' : 'emergency',
@@ -58,6 +58,8 @@ export interface LogOptions {
   source?: string
   message?: string
   project?: string
+  /** Time zero of the log. The update request is at +250 ms, the body of its answer at +280 ms. */
+  start?: string
 }
 
 export function logLines(o: LogOptions = {}): string[] {
@@ -65,7 +67,7 @@ export function logLines(o: LogOptions = {}): string[] {
   const id = o.id ?? (o.creation === 'skipped' ? ID.reused : ID.created)
   const ruleset = `projects/${project}/rulesets/${id}`
   const release = `projects/${project}/releases/cloud.firestore`
-  const at = (ms: number) => new Date(Date.parse('2030-01-01T10:01:01.000Z') + ms).toISOString()
+  const at = (ms: number) => new Date(Date.parse(o.start ?? '2030-01-01T10:01:01.000Z') + ms).toISOString()
   let clock = 0
   const debug = (text: string, ms = 10) => `[debug] [${at(clock += ms)}] ${text}`
   const http = (method: string, url: string, body: string | null, status: number, answer: string) => [
@@ -102,7 +104,8 @@ export function logLines(o: LogOptions = {}): string[] {
     ...(o.update === false
       ? []
       : [
-          debug(`[rules] releasing cloud.firestore with ruleset ${ruleset}`),
+          // At the same time whether or not a ruleset was created before it
+          debug(`[rules] releasing cloud.firestore with ruleset ${ruleset}`, 240 - clock),
           ...http('PATCH', `${RULES}/${release}`, JSON.stringify({ release: { name: release, rulesetName: ruleset } }), 200, JSON.stringify({
             name: release, rulesetName: ruleset, createTime: '2029-01-01T00:00:00Z', ...(o.updateTime === null ? {} : { updateTime: o.updateTime ?? MOVED }),
           })),
