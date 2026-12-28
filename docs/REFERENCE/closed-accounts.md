@@ -1,0 +1,44 @@
+# Closed Accounts Before the Normal Rules Return (E4-T)
+
+After an incident the emergency rules ([ER-1, ER-2](emergency-rules.md)) are replaced by `firestore.rules` again. Those rules check the signature and age of an ID token, not whether the session was revoked. An account that was turned off can therefore still read with a token it already holds, until that token expires.
+
+So the normal rules return only when **every** account that is off is proven to have no usable token left. This page describes how the proof is weighed and what can be tested without a real project.
+
+> **Status: offline only.** No account of any real project was read. A pass in these tests is a pass of the logic, not of an account. Nothing here is started by the app, a workflow or a script.
+
+## What is weighed
+
+[closedAccounts.ts](../../scripts/accountEvidence/closedAccounts.ts) takes readings that somebody already made. It has no network code.
+
+| Reading | Needed |
+|---|---|
+| Closing | `isActive` is `false` and Auth is disabled, both read at one time: Tn |
+| Again | The same two flags, read at least 65 minutes after Tn |
+| Last token | `lastRefreshTime`, read at least 65 minutes after Tn, and earlier than Tn |
+| History | Every change since Tn, each explained |
+| Ways back | The status route, reactivation, a new invitation, the Console and the Admin SDK, each blocked since before Tn |
+| Listener | A test outside production: an open listener ends once its token has expired |
+| Rules and API | ER-1 or ER-2 is active, and the server API is closed or proven safe. Rules do not cover the Admin SDK |
+
+What is missing or unclear is `UNKNOWN`, never `PASS`. What contradicts is `FAIL`. One account that is not proven holds everybody back. 65 minutes is one hour for the token and five of margin, a minimum and not proof in itself.
+
+| Decision | When |
+|---|---|
+| `hold` | Anything is `UNKNOWN` or `FAIL`. The emergency rules stay |
+| `synthetic-only` | Complete, but some of the readings are from an emulator or a test project |
+| `owner-decision` | Complete, with readings of the real accounts and a listener test on a real test project. Bringing the rules back still needs its own approval |
+
+`lastRefreshTime` has whole seconds. A last token in the same second as Tn is `UNKNOWN`. So is a missing time, because "never" and "not read" look the same.
+
+## Test plan
+
+| What | Where | Proves |
+|---|---|---|
+| The logic, each reading missing, wrong, early or late | [closedAccounts.test.ts](../../tests/scripts/closedAccounts.test.ts), in `npm test` | The logic, with made-up readings |
+| The same readings from the Admin SDK: a token moves the time, a closed account gets none, an old token still reads under `firestore.rules` | [closedAccounts.emulator.test.ts](../../tests/emulator/closedAccounts.emulator.test.ts), in `npm run test:emulator` | What the emulator does |
+| Closed accounts and open listeners under ER-1 and ER-2, and the Admin SDK that ignores both | [emergencySessions.rules.test.ts](../../tests/rules/emergencySessions.rules.test.ts), in `npm run test:rules` | The rules files, on the emulator |
+| What `lastRefreshTime` does on real Auth, how exact it is, how soon it moves | Open: needs a real test project and its own approval | – |
+| Whether and when a listener ends after its token expired | Open: the same, and more than an hour per run | – |
+| Reading every closed account of the real project | Open: needs a reading tool, a credential and its own approval | – |
+
+Until the last three are done, the answer for the real project is `UNKNOWN`.

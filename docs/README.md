@@ -118,6 +118,7 @@ the snippets predate the current types.
 | Doc | Contents |
 |---|---|
 | [environment-variables.md](REFERENCE/environment-variables.md) | Every env var and where it is set |
+| [closed-accounts.md](REFERENCE/closed-accounts.md) | E4-T: what proves that closed accounts have no usable token before the normal rules return. Offline logic and test plan |
 | [firestore-rules-tests.md](REFERENCE/firestore-rules-tests.md) | `firestore.rules` on the emulator: principals, the R0 baseline matrix, known-risk codes, how CI runs it |
 | [emergency-rules.md](REFERENCE/emergency-rules.md) | The two emergency rules files (ER-1, ER-2): requirements, what rules cannot do, tests. Not in use, never deployed by default |
 | [rules-evidence.md](REFERENCE/rules-evidence.md) | `rules:evidence`: what proves that a rules deploy activated a release, its three input files, exit codes, limits |
