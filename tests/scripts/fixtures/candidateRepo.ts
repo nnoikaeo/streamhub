@@ -25,7 +25,7 @@ export class CandidateRepo {
     'app/page.vue': 'new page\n', 'app/session.ts': 'session\n', 'tests/page.test.ts': 'new test\n', 'tests/session.test.ts': 'session test\n',
   })
 
-  release = this.step('server change', { 'server/api/x.get.ts': 'x\n', 'tests/x.test.ts': 'x test\n' })
+  release = this.step('server change', { 'server/api/x.get.ts': 'x\n', 'tests/x.test.ts': 'x test\n', 'tests/server/old.test.ts': OWN_TEST })
   readonly policy: Policy = { anchor: this.anchor, clientChange: this.clientChange, checks: ['checks', 'rules'] }
 
   get root() { return this.repo.root }

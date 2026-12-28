@@ -85,6 +85,8 @@ describe('the allowlist', () => {
     ['changes the client', { 'app/page.vue': 'x\n' }, 'PATH_NOT_ALLOWED'],
     ['changes a test of the release', { 'tests/server.test.ts': 'x\n' }, 'PATH_NOT_ALLOWED'],
     ['deletes a test of the release', { 'tests/server.test.ts': null }, 'PATH_NOT_ALLOWED'],
+    ['changes a test next to its own', { 'tests/server/old.test.ts': `${OWN_TEST}// more\n` }, 'PATH_NOT_ALLOWED'],
+    ['deletes a test next to its own', { 'tests/server/old.test.ts': null }, 'PATH_NOT_ALLOWED'],
     ['adds a test helper', { 'tests/setup2.ts': 'x\n' }, 'PATH_NOT_ALLOWED'],
     ['brings no test', { 'tests/server/closed.test.ts': null }, 'TEST_MISSING'],
     ['skips a test', { 'tests/server/more.test.ts': 'it.skip(\'x\', () => {})\n' }, 'TEST_DISABLED'],
@@ -101,7 +103,7 @@ describe('the allowlist', () => {
   ])('RC-3 that %s', (_name, files, problem) => {
     const base: Record<string, string | null> = { [CLOSING_FILE]: CLOSING, 'tests/server/closed.test.ts': OWN_TEST, ...files }
     // A file that was never there cannot be deleted: leave it out instead
-    const added = Object.fromEntries(Object.entries(base).filter(([p, c]) => c !== null || p === 'tests/server.test.ts'))
+    const added = Object.fromEntries(Object.entries(base).filter(([p, c]) => c !== null || ['tests/server.test.ts', 'tests/server/old.test.ts'].includes(p)))
     stops(check(r.statement('RC-3', r.candidate(added))), problem)
   })
 
@@ -276,7 +278,10 @@ describe('artifact', () => {
   // The hash would be right, and the question whether the server is closed would go to the wrong files
   it('a part of the output, or a directory around it, is not the output', () => {
     const directory = r.output('parts', CLOSING)
-    for (const path of [join(directory, 'server'), join(directory, 'public'), r.repo.base]) {
+    const [noServer, noPublic] = [r.output('no-server', CLOSING), r.output('no-public', CLOSING)]
+    rmSync(join(noServer, 'server/index.mjs'))
+    rmSync(join(noPublic, 'public'), { recursive: true })
+    for (const path of [noServer, noPublic, join(directory, 'server'), join(directory, 'public'), r.repo.base]) {
       expect(JSON.parse(runArtifact(['--artifact', path]).out)).toMatchObject({ problem: 'ARTIFACT_NOT_OUTPUT' })
     }
   })
