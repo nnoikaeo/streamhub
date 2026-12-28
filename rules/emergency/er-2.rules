@@ -1,0 +1,68 @@
+rules_version = '2';
+
+// ER-2: lockdown. EMERGENCY RULES, not the rules in normal use.
+//
+// Nothing deploys this file by default: firebase.json names firestore.rules,
+// and only `npm run rules:bundle -- --variant ER-2 ...` picks this one, for a
+// deploy the owner approved for that one time.
+//
+// No client writes anything. An admin whose own profile says `isActive: true`
+// (the boolean) reads users, companies, regions, folders, groups and
+// dashboards. Any signed-in account gets its own users doc, because sign-in
+// reads it. Everything else is refused: tags, invitations, audit-log and every
+// collection not named here. Users see no dashboards while this is active.
+//
+// Rules do not apply to the Admin SDK. The server API keeps every right it
+// has while this file is active, and has to be closed by other means.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isActiveAdmin() {
+      let me = get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+      return request.auth != null && me.role == 'admin' && me.get('isActive', false) == true;
+    }
+
+    match /users/{uid} {
+      allow get: if (request.auth != null && request.auth.uid == uid) || isActiveAdmin();
+      allow list: if isActiveAdmin();
+      allow write: if false;
+    }
+
+    match /companies/{companyId} {
+      allow read: if isActiveAdmin();
+      allow write: if false;
+    }
+
+    match /regions/{regionId} {
+      allow read: if isActiveAdmin();
+      allow write: if false;
+    }
+
+    match /folders/{folderId} {
+      allow read: if isActiveAdmin();
+      allow write: if false;
+    }
+
+    match /groups/{groupId} {
+      allow read: if isActiveAdmin();
+      allow write: if false;
+    }
+
+    match /dashboards/{dashboardId} {
+      allow read: if isActiveAdmin();
+      allow write: if false;
+    }
+
+    match /tags/{tagId} {
+      allow read, write: if false;
+    }
+
+    match /invitations/{inviteId} {
+      allow read, write: if false;
+    }
+
+    match /audit-log/{logId} {
+      allow read, write: if false;
+    }
+  }
+}

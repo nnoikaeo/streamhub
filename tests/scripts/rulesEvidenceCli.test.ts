@@ -21,7 +21,7 @@ let runs = 0
 beforeAll(() => {
   repo = new RulesRepo({
     'firestore.rules': TEXT['R-new'],
-    // Stand-ins. The real emergency rules do not exist yet.
+    // Stand-ins. The real files go through the tools in tests/config/emergencyRules.test.ts
     'rules/emergency/er-1.rules': TEXT['ER-1'],
     'rules/emergency/er-2.rules': TEXT['ER-2'],
     '.gitignore': 'node_modules\n*.log\n',
