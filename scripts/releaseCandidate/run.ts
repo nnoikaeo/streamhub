@@ -72,14 +72,14 @@ function checkEvidence(s: Statement, policy: Policy): OpenCode[] {
   return open
 }
 
-/** Frozen, then committed, then built, checked and reviewed; nothing after now */
+/** The release committed, then frozen, then the candidate committed, then built, checked and reviewed; nothing after now */
 function checkOrder(s: Statement, facts: SourceFacts, now: string): void {
   const at = (value: string) => parseUtc(value)!
   const committed = at(facts.committedAt)
   const later = [...(s.artifact ? [s.artifact.builtAt] : []), ...s.evidence.map(e => e.at)].map(at)
   // Git keeps whole seconds
   const frozen = at(s.release.frozenAt) / 1_000_000_000n * 1_000_000_000n
-  if (frozen > committed || committed > at(now) || later.some(t => t < committed || t > at(now))) throw new CandidateError('ORDER_INVALID')
+  if (frozen < at(facts.releasedAt) || frozen > committed || committed > at(now) || later.some(t => t < committed || t > at(now))) throw new CandidateError('ORDER_INVALID')
 }
 
 export interface Options { policy?: Policy, now?: string, git?: GitRunner }

@@ -43,7 +43,7 @@ function complete(kind: 'RC-1' | 'RC-3', edit: Edit = () => {}) {
 describe('a candidate that is what it should be', () => {
   it.each(['RC-1', 'RC-3'] as const)('%s, with everything there: the owner decides', (kind) => {
     const { s, directory } = complete(kind)
-    expect(check(s, { artifact: directory })).toMatchObject({ exit: EXIT.OWNER_DECISION, decision: 'owner-decision', problem: null, open: [], limits: ['FILES_NOT_SIGNED', 'CHECK_RESULTS_ONLY_STATED', 'ARTIFACT_ORIGIN_ONLY_STATED', 'NOT_DEPLOYED'] })
+    expect(check(s, { artifact: directory })).toMatchObject({ exit: EXIT.OWNER_DECISION, decision: 'owner-decision', problem: null, open: [], limits: ['FILES_NOT_SIGNED', 'CHECK_RESULTS_ONLY_STATED', 'ARTIFACT_ORIGIN_ONLY_STATED', 'MAIN_ONLY_STATED', 'CONTENT_NOT_JUDGED', 'NOT_DEPLOYED'] })
   })
 
   it('may take several commits, as long as none is a merge', () => {
@@ -87,9 +87,16 @@ describe('the allowlist', () => {
     ['deletes a test of the release', { 'tests/server.test.ts': null }, 'PATH_NOT_ALLOWED'],
     ['adds a test helper', { 'tests/setup2.ts': 'x\n' }, 'PATH_NOT_ALLOWED'],
     ['brings no test', { 'tests/server/closed.test.ts': null }, 'TEST_MISSING'],
-    ['skips a test', { 'tests/more.test.ts': 'it.skip(\'x\', () => {})\n' }, 'TEST_DISABLED'],
-    ['singles one out', { 'tests/more.test.ts': 'describe.sequential.only(\'x\', () => {})\n' }, 'TEST_DISABLED'],
-    ['skips on a condition', { 'tests/more.test.ts': 'it.skipIf(true)(\'x\', () => {})\n' }, 'TEST_DISABLED'],
+    ['skips a test', { 'tests/server/more.test.ts': 'it.skip(\'x\', () => {})\n' }, 'TEST_DISABLED'],
+    ['singles one out', { 'tests/server/more.test.ts': 'describe.sequential.only(\'x\', () => {})\n' }, 'TEST_DISABLED'],
+    ['skips on a condition', { 'tests/server/more.test.ts': 'it.skipIf(true)(\'x\', () => {})\n' }, 'TEST_DISABLED'],
+    ['skips with an option', { 'tests/server/more.test.ts': 'it(\'x\', { skip: true }, () => {})\n' }, 'TEST_DISABLED'],
+    ['skips by another spelling', { 'tests/server/more.test.ts': 'it[\'skip\'](\'x\', () => {})\n' }, 'TEST_DISABLED'],
+    ['skips from inside', { 'tests/server/more.test.ts': 'it(\'x\', (ctx) => { ctx.skip() })\n' }, 'TEST_DISABLED'],
+    ['brings a test file without a test', { 'tests/server/closed.test.ts': '// later\n' }, 'TEST_MISSING'],
+    ['adds a test of the rules', { 'tests/rules/more.test.ts': OWN_TEST }, 'PATH_NOT_ALLOWED'],
+    ['adds a test of the configuration', { 'tests/config/more.test.ts': OWN_TEST }, 'PATH_NOT_ALLOWED'],
+    ['adds a test for the emulator', { 'tests/emulator/more.test.ts': OWN_TEST }, 'PATH_NOT_ALLOWED'],
     ['leaves the middleware out', { [CLOSING_FILE]: null }, 'CLOSING_FILE_MISSING'],
   ])('RC-3 that %s', (_name, files, problem) => {
     const base: Record<string, string | null> = { [CLOSING_FILE]: CLOSING, 'tests/server/closed.test.ts': OWN_TEST, ...files }
@@ -98,10 +105,11 @@ describe('the allowlist', () => {
     stops(check(r.statement('RC-3', r.candidate(added))), problem)
   })
 
-  it('RC-3 on a release that already has a middleware in front of the closing one', () => {
+  // Nitro sorts with localeCompare, where `_` comes before a digit; by code unit it comes after
+  it.each(['00.a.ts', '_x.ts'])('RC-3 on a release that already has a middleware in front of the closing one: %s', (name) => {
     const before = r.release
     r.repo.git('checkout', '-q', '--detach', before)
-    r.release = r.step('early', { 'server/middleware/00.a.ts': 'early\n' })
+    r.release = r.step('early', { [`server/middleware/${name}`]: 'early\n' })
     try {
       stops(check(rc3()), 'CLOSING_FILE_NOT_FIRST')
     } finally {
@@ -164,6 +172,24 @@ describe('the allowlist', () => {
     r.repo.git('checkout', '-q', '-f', '--detach', r.release)
     stops(check(s), 'FILE_NOT_REGULAR')
   })
+
+  // `ignore = all` in .gitmodules makes git leave a submodule out of a comparison, also when the file is not committed
+  it.each(['committed', 'untracked'])('an added submodule that a %s .gitmodules hides', (how) => {
+    const hide = '[submodule "x"]\n\tpath = x\n\turl = ./x\n\tignore = all\n'
+    r.closed(how === 'committed' ? { '.gitmodules': hide } : {})
+    r.repo.git('update-index', '--add', '--cacheinfo', `160000,${r.release},x`)
+    r.repo.git('commit', '-q', '--no-verify', '-m', 'submodule')
+    const s = r.statement('RC-3', r.head())
+    s.changes = s.changes.filter(c => c.path !== 'x')
+    r.repo.git('checkout', '-q', '-f', '--detach', r.release)
+    const file = join(r.root, '.gitmodules')
+    writeFileSync(file, hide)
+    try {
+      stops(check(s), 'FILE_NOT_REGULAR')
+    } finally {
+      rmSync(file)
+    }
+  })
 })
 
 describe('the statement against the source', () => {
@@ -205,6 +231,18 @@ describe('the statement against the source', () => {
     expect(JSON.parse(result.out)).toMatchObject({ problem: 'HISTORY_INCOMPLETE' })
   })
 
+  it('a grafts file can make up ancestry', () => {
+    const s = rc3((x) => { x.main = x.source.commit })
+    const grafts = join(r.root, '.git/info/grafts')
+    mkdirSync(join(r.root, '.git/info'), { recursive: true })
+    writeFileSync(grafts, `${s.release.commit} ${s.main}\n`)
+    try {
+      stops(check(s), 'HISTORY_INCOMPLETE')
+    } finally {
+      rmSync(grafts)
+    }
+  })
+
   it('no repository, or a git that fails, is a stop', () => {
     const result = runCheck(['--statement', r.file('s.json', JSON.stringify(rc3())), '--expected-project', PROJECT], r.repo.base, { policy: r.policy, now: NOW })
     expect(JSON.parse(result.out)).toMatchObject({ decision: 'stop', problem: 'GIT_UNAVAILABLE' })
@@ -232,6 +270,22 @@ describe('artifact', () => {
       const directory = r.output(`wrong-${kind}`, server)
       stops(check(s, { artifact: directory }), 'ARTIFACT_WRONG_STATE')
       stops(check({ ...s, artifact: null }, { artifact: directory }), 'ARTIFACT_WRONG_STATE')
+    }
+  })
+
+  // The hash would be right, and the question whether the server is closed would go to the wrong files
+  it('a part of the output, or a directory around it, is not the output', () => {
+    const directory = r.output('parts', CLOSING)
+    for (const path of [join(directory, 'server'), join(directory, 'public'), r.repo.base]) {
+      expect(JSON.parse(runArtifact(['--artifact', path]).out)).toMatchObject({ problem: 'ARTIFACT_NOT_OUTPUT' })
+    }
+  })
+
+  it('the answer of the closing middleware counts in every kind of server script', () => {
+    for (const name of ['a.js', 'a.cjs']) {
+      const directory = r.output(`kind-${name}`, 'open\n')
+      writeFileSync(join(directory, 'server/chunks', name), CLOSING)
+      expect(identify(directory).closed).toBe(true)
     }
   })
 
@@ -276,6 +330,7 @@ describe('checks, review and order', () => {
     ['before the candidate existed', (s) => { s.evidence[0]!.at = '2020-01-02T00:00:00Z' }, 'ORDER_INVALID'],
     ['in the future', (s) => { s.evidence[0]!.at = '2090-01-03T00:00:00Z' }, 'ORDER_INVALID'],
     ['a build before the candidate existed', (s) => { s.artifact!.builtAt = '2020-01-02T00:00:00Z' }, 'ORDER_INVALID'],
+    ['a release frozen before its commit', (s) => { s.release.frozenAt = '2020-01-01T00:00:00Z' }, 'ORDER_INVALID'],
     ['a release frozen after the candidate', (s) => { s.release.frozenAt = LATER }, 'ORDER_INVALID'],
   ])('%s', (_name, edit, problem) => {
     const { s, directory } = complete('RC-3', edit)

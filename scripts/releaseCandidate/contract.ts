@@ -48,7 +48,7 @@ const PROBLEMS = {
   CHANGE_LISTED_TWICE: 'The statement lists a path twice',
   // ── git ──
   GIT_UNAVAILABLE: 'A git command failed, so nothing can be said about the source',
-  HISTORY_INCOMPLETE: 'The clone is shallow; ancestry cannot be shown',
+  HISTORY_INCOMPLETE: 'The clone is shallow or has a grafts file; ancestry cannot be shown',
   COMMIT_UNKNOWN: 'A named commit is not in this clone',
   TREE_MISMATCH: 'A commit does not have the stated tree',
   MAIN_NOT_IN_RELEASE: 'main is not an ancestor of the release',
@@ -62,13 +62,14 @@ const PROBLEMS = {
   CLOSING_FILE_MISSING: 'RC-3 does not add the closing middleware',
   CLOSING_FILE_NOT_FIRST: 'Another middleware runs before the closing one',
   CLOSING_FILE_PRESENT: 'RC-1 contains the closing middleware',
-  TEST_MISSING: 'RC-3 adds no test of its own',
+  TEST_MISSING: 'RC-3 adds no test of its own, or a test file without a test',
   TEST_DISABLED: 'An added test skips or singles out tests',
   CLIENT_NOT_ANCHOR: 'The client is not exactly the one RC-1 goes back to',
   TEST_NOT_RESTORED: 'A test of the client change is still there, or not as it was before',
   TEST_CHANGED_SINCE: 'A test of the client change was changed again later; what to go back to needs a decision',
   // ── artifact and evidence ──
   ARTIFACT_UNREADABLE: 'The artifact is not a directory of regular files and links that stay inside it',
+  ARTIFACT_NOT_OUTPUT: 'The directory is not a whole build output: server/index.mjs or public/ is not there',
   ARTIFACT_MISMATCH: 'The artifact is not the one in the statement',
   ARTIFACT_OTHER_SOURCE: 'The artifact is stated to come from another commit, tree or lockfile',
   ARTIFACT_NODE: 'The artifact was built with another major version of Node than .nvmrc names',
@@ -96,7 +97,7 @@ export const describeProblem = (code: ProblemCode): string => PROBLEMS[code]
 export type OpenCode = 'ARTIFACT_NOT_STATED' | 'ARTIFACT_NOT_READ' | 'CHECK_MISSING' | 'REVIEW_MISSING'
 
 /** What no result says */
-export const LIMITS = ['FILES_NOT_SIGNED', 'CHECK_RESULTS_ONLY_STATED', 'ARTIFACT_ORIGIN_ONLY_STATED', 'NOT_DEPLOYED'] as const
+export const LIMITS = ['FILES_NOT_SIGNED', 'CHECK_RESULTS_ONLY_STATED', 'ARTIFACT_ORIGIN_ONLY_STATED', 'MAIN_ONLY_STATED', 'CONTENT_NOT_JUDGED', 'NOT_DEPLOYED'] as const
 
 export interface Change {
   path: string

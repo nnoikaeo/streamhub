@@ -23,13 +23,14 @@ const sha256 = (bytes: Buffer | string) => createHash('sha256').update(bytes).di
 export function identify(directory: string): ArtifactIdentity {
   try {
     return read(realpathSync(directory))
-  } catch {
-    throw new CandidateError('ARTIFACT_UNREADABLE')
+  } catch (error) {
+    throw error instanceof CandidateError ? error : new CandidateError('ARTIFACT_UNREADABLE')
   }
 }
 
 function read(root: string): ArtifactIdentity {
   const lines: string[] = []
+  const pathOf = (l: string) => l.slice(l.indexOf(' ', 65) + 1)
   let closed = false
   const walk = (directory: string) => {
     for (const name of readdirSync(directory)) {
@@ -46,7 +47,7 @@ function read(root: string): ArtifactIdentity {
         lines.push(`${sha256(`link ${readlinkSync(path)}`)} link ${shown}`)
       } else if (stat.isFile()) {
         const bytes = readFileSync(path)
-        if (/^server\/(?!node_modules\/).*\.mjs$/.test(shown) && bytes.includes(CLOSING_MARK)) closed = true
+        if (/^server\/(?!node_modules\/).*\.[cm]?js$/.test(shown) && bytes.includes(CLOSING_MARK)) closed = true
         lines.push(`${sha256(bytes)} ${bytes.length} ${shown}`)
       } else {
         throw new Error('type')
@@ -55,8 +56,8 @@ function read(root: string): ArtifactIdentity {
   }
   if (!lstatSync(root).isDirectory()) throw new Error('directory')
   walk(root)
-  if (!lines.length) throw new Error('empty')
-  const pathOf = (l: string) => l.slice(l.indexOf(' ', 65) + 1)
+  // Hashing one part of the output, or what is around it, would ask the wrong files whether the server is closed
+  if (!lines.some(l => /^[0-9a-f]{64} \d+ server\/index\.mjs$/.test(l)) || !lines.some(l => pathOf(l).startsWith('public/'))) throw new CandidateError('ARTIFACT_NOT_OUTPUT')
   lines.sort((a, b) => Buffer.compare(Buffer.from(pathOf(a)), Buffer.from(pathOf(b))))
   return { files: lines.length, sha256: sha256(`${lines.join('\n')}\n`), lines, closed }
 }

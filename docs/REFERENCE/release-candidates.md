@@ -5,7 +5,7 @@
 | Candidate | What it is | What may differ from the release |
 |---|---|---|
 | RC-1 | The client as it was before PR-1c, on the server of the release | `app/` is exactly the tree of the commit before PR-1c. The tests PR-1c added or changed are as they were before it |
-| RC-3 | The release with its server API closed | `server/middleware/00.closed.ts` is added, with at least one new test file. Nothing is changed or deleted |
+| RC-3 | The release with its server API closed | `server/middleware/00.closed.ts` is added, with at least one new test file directly in `tests/server/`. Nothing is changed or deleted |
 
 Any other file, even one, is a refusal. Listing it in the statement does not allow it.
 
@@ -18,7 +18,7 @@ npm run candidate:check -- --statement <FILE> --expected-project <ID> [--artifac
 npm run candidate:artifact -- --artifact <DIR> [--list]
 ```
 
-`check` reads git objects, the statement and the build output. It does not look at the working tree, and it needs a full clone. `artifact` prints the identity of a build output for the statement. Neither uses the network or a credential, and neither builds, pushes or deploys.
+`check` reads git objects, the statement and the build output. It does not look at the working tree, and it needs a full clone without a grafts file. `--artifact` is the whole `.output`: a directory without `server/index.mjs` or `public/` is refused. `artifact` prints the identity of a build output for the statement. Neither uses the network or a credential, and neither builds, pushes or deploys.
 
 | Exit | Decision | Meaning |
 |---|---|---|
@@ -45,9 +45,9 @@ Strict JSON. Every field is required, and an unknown or repeated one is refused.
 | `artifact` | `commit`, `tree`, `lockfile` (blob of `package-lock.json`), `node`, `builtAt`, `files`, `sha256`; or `null` |
 | `evidence` | A list of `kind` (`check` or `review`), `name`, `commit`, `result` (`passed` or `failed`), `at`. Needed: the checks `checks` and `rules`, and one review, all on the candidate's own commit |
 
-The order has to be: release frozen, candidate committed, then built, checked and reviewed.
+The order has to be: release committed, release frozen, candidate committed, then built, checked and reviewed.
 
-RC-3 is also refused when another middleware runs before the closing one, or when an added test skips or singles out tests. A server bundle that is open for RC-3, or closed for RC-1, is refused whatever the statement says.
+RC-3 is also refused when another middleware runs before the closing one, or when an added test file has no test, skips tests or singles them out. A server bundle that is open for RC-3, or closed for RC-1, is refused whatever the statement says.
 
 ## What a good result does not say
 
@@ -58,10 +58,12 @@ RC-3 is also refused when another middleware runs before the closing one, or whe
 | `FILES_NOT_SIGNED` | Whoever writes the statement can make it agree |
 | `CHECK_RESULTS_ONLY_STATED` | The results of CI and the review are copied by a person, not read from GitHub |
 | `ARTIFACT_ORIGIN_ONLY_STATED` | That a directory was built from the stated commit is a claim |
+| `MAIN_ONLY_STATED` | Nobody asked GitHub whether the stated `main` is `main` now |
+| `CONTENT_NOT_JUDGED` | The closing file and the tests are found by name and text. Whether the middleware closes everything, and whether the tests show it, is for the review and the CI of the candidate |
 | `NOT_DEPLOYED` | Nothing was tried on Hosting, Functions or any project |
 | `LATER_CLIENT_CHANGES_DROPPED` | RC-1 only: the client also changed after PR-1c, and going back drops that as well |
 
-The identity is that of `.output` as built. The deploy workflow then rewrites `package.json` in `.output/server`, installs packages again without a lockfile, and Google builds the function from that. **What runs in production is therefore not the artifact this identity names.**
+The identity is that of `.output` as built: names, sizes, content and link targets, not file modes. The deploy workflow then rewrites `package.json` in `.output/server`, installs packages again without a lockfile, and Google builds the function from that. **What runs in production is therefore not the artifact this identity names.**
 
 ## Tests
 

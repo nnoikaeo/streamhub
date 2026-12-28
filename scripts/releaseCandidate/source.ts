@@ -7,7 +7,9 @@
  * forbidden file therefore does not allow it.
  */
 
+import { lstatSync } from 'node:fs'
 import { realGit, type GitRunner } from '../rulesVerify/gitSource'
+import { getErrorCode } from '../../shared/utils/errors'
 import { CandidateError, CLOSING_FILE, type Change, type Policy, type Statement } from './contract'
 
 const line = (output: Buffer) => output.toString('utf8').replace(/\n$/, '')
@@ -33,9 +35,13 @@ export function entryAt(git: GitRunner, commit: string, path: string): Entry | n
   return { mode: match[1]!, type: match[2]!, id: match[3]! }
 }
 
-/** Every difference between two commits, renames as a deletion and an addition */
+/**
+ * Every difference between two commits, renames as a deletion and an addition.
+ * Without `--ignore-submodules=none` a .gitmodules file, committed or not, can
+ * leave a submodule out of the answer.
+ */
 function difference(git: GitRunner, from: string, to: string, ...paths: string[]): Change[] {
-  const parts = git(['diff-tree', '-r', '-z', '--raw', '--full-index', '--no-renames', '--no-ext-diff', from, to, '--', ...paths]).toString('utf8').split('\0')
+  const parts = git(['diff-tree', '-r', '-z', '--raw', '--full-index', '--no-renames', '--no-ext-diff', '--ignore-submodules=none', from, to, '--', ...paths]).toString('utf8').split('\0')
   const changes: Change[] = []
   for (let i = 0; i + 1 < parts.length; i += 2) {
     const match = /^:(\d{6}) (\d{6}) [0-9a-f]{40} ([0-9a-f]{40}) ([AMDT])$/.exec(parts[i]!)
@@ -53,6 +59,8 @@ const isAncestor = (git: GitRunner, older: string, newer: string) => line(git(['
 
 function assertCommits(git: GitRunner, s: Statement): void {
   if (line(git(['rev-parse', '--is-shallow-repository'])) !== 'false') throw new CandidateError('HISTORY_INCOMPLETE')
+  // A grafts file changes the parents git reports. `git replace` is already off in the runner
+  if (isThere(line(git(['rev-parse', '--path-format=absolute', '--git-path', 'info/grafts'])))) throw new CandidateError('HISTORY_INCOMPLETE')
   for (const id of [s.main, s.release.commit, s.source.commit]) assertCommit(git, id)
   for (const { commit, tree } of [s.release, s.source]) {
     if (line(git(['rev-parse', '--verify', `${commit}^{tree}`])) !== tree) throw new CandidateError('TREE_MISMATCH')
@@ -62,6 +70,16 @@ function assertCommits(git: GitRunner, s: Statement): void {
   const parents = line(git(['rev-list', '--parents', `${s.release.commit}..${s.source.commit}`])).split('\n')
   // Each commit on the way has one parent, and the way starts at the release
   if (!isAncestor(git, s.release.commit, s.source.commit) || parents.some(p => p.split(' ').length !== 2)) throw new CandidateError('RELEASE_NOT_BASE')
+}
+
+function isThere(path: string): boolean {
+  try {
+    lstatSync(path)
+    return true
+  } catch (error) {
+    if (getErrorCode(error) === 'ENOENT') return false
+    throw new CandidateError('GIT_UNAVAILABLE')
+  }
 }
 
 function assertCommit(git: GitRunner, id: string): void {
@@ -85,17 +103,30 @@ function assertStated(actual: Change[], stated: Change[]): void {
   if (left.size) throw new CandidateError('CHANGE_NOT_MADE')
 }
 
-const DISABLED = /\b(?:describe|it|test|suite)\s*(?:\.\s*\w+\s*)*\.\s*(?:skip|only|todo|skipIf|runIf|fails)\b/
+/** A new file next to the other server tests. The tests of rules, configuration and emulator stay those of the release */
+const OWN_TEST = /^tests\/server\/[\w-]+\.test\.ts$/
+/**
+ * The spellings Vitest has for leaving tests out. A text check: it finds the
+ * careless one, not one that hides, and says nothing about what a test proves.
+ */
+const DISABLED = [
+  /(?:\.\s*|\[\s*['"`])(?:skip|only|todo|skipIf|runIf|fails)\b/,
+  /\b(?:skip|only|todo|fails)['"`]?\s*:/,
+  /\b(?:xit|xtest|xdescribe|fit|fdescribe)\s*\(/,
+]
+const HAS_TEST = /^\s*(?:it|test)\b\s*[.(]/m
 
 function assertClosing(git: GitRunner, commit: string, actual: Change[]): void {
   if (!actual.some(c => c.path === CLOSING_FILE && c.change === 'added')) throw new CandidateError('CLOSING_FILE_MISSING')
   const tests = actual.filter(c => c.path !== CLOSING_FILE)
-  if (tests.some(c => c.change !== 'added' || !/^tests\/.+\.test\.ts$/.test(c.path))) throw new CandidateError('PATH_NOT_ALLOWED')
+  if (tests.some(c => c.change !== 'added' || !OWN_TEST.test(c.path))) throw new CandidateError('PATH_NOT_ALLOWED')
   if (!tests.length) throw new CandidateError('TEST_MISSING')
-  if (tests.some(c => DISABLED.test(git(['cat-file', 'blob', c.blob!]).toString('utf8')))) throw new CandidateError('TEST_DISABLED')
-  // Nitro runs middleware in the order of its file names
+  const texts = tests.map(c => git(['cat-file', 'blob', c.blob!]).toString('utf8'))
+  if (texts.some(t => DISABLED.some(d => d.test(t)))) throw new CandidateError('TEST_DISABLED')
+  if (!texts.every(t => HAS_TEST.test(t))) throw new CandidateError('TEST_MISSING')
+  // Nitro runs middleware in the order of its file names, sorted with localeCompare. First by code unit as well, so no locale matters
   const names = git(['ls-tree', '-r', '-z', '--name-only', '--full-tree', commit, '--', 'server/middleware/']).toString('utf8').split('\0').filter(Boolean)
-  if (names.sort()[0] !== CLOSING_FILE) throw new CandidateError('CLOSING_FILE_NOT_FIRST')
+  if (names.some(n => n !== CLOSING_FILE && (n < CLOSING_FILE || n.localeCompare(CLOSING_FILE) < 0))) throw new CandidateError('CLOSING_FILE_NOT_FIRST')
 }
 
 /** Returns whether going back drops more of the client than PR-1c */
@@ -114,6 +145,8 @@ function assertClientRestored(git: GitRunner, s: Statement, actual: Change[], po
 }
 
 export interface SourceFacts {
+  /** When the release was committed, from git */
+  releasedAt: string
   /** When the candidate was committed, from git */
   committedAt: string
   /** The blob of package-lock.json, the same in the release and the candidate */
@@ -132,10 +165,11 @@ export function checkSource(git: GitRunner, s: Statement, policy: Policy): Sourc
   if (s.candidate === 'RC-3') assertClosing(git, s.source.commit, actual)
   else dropsLaterClientChanges = assertClientRestored(git, s, actual, policy)
 
-  const seconds = Number(line(git(['show', '--no-patch', '--format=%ct', s.source.commit])))
+  const seconds = (id: string) => Number(line(git(['show', '--no-patch', '--format=%ct', id])))
+  const [released, committed] = [seconds(s.release.commit), seconds(s.source.commit)]
   const nvmrc = line(git(['cat-file', 'blob', `${s.source.commit}:.nvmrc`])).trim()
   const major = /^v?(\d+)/.exec(nvmrc)?.[1]
   const lockfile = entryAt(git, s.source.commit, 'package-lock.json')
-  if (!major || !lockfile || !Number.isSafeInteger(seconds)) throw new CandidateError('GIT_UNAVAILABLE')
-  return { committedAt: new Date(seconds * 1000).toISOString(), lockfile: lockfile.id, node: major, dropsLaterClientChanges }
+  if (!major || !lockfile || ![released, committed].every(Number.isSafeInteger)) throw new CandidateError('GIT_UNAVAILABLE')
+  return { releasedAt: new Date(released * 1000).toISOString(), committedAt: new Date(committed * 1000).toISOString(), lockfile: lockfile.id, node: major, dropsLaterClientChanges }
 }
