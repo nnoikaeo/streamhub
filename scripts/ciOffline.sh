@@ -30,8 +30,9 @@ for name in PATH HOME LANG TMPDIR RUNNER_TEMP CI GITHUB_ACTIONS JAVA_HOME; do
 done
 PROBE=$(cd "$(dirname "$0")" && pwd -P)/ciOfflineProbe.mjs
 
-# Process 1 of the namespace stays a shell: it takes in what the command leaves behind, and when it
-# ends, the kernel ends everything else in there
+# Process 1 of the namespace stays a shell of root: `unshare` takes it along when it is stopped, and the
+# kernel then ends everything else in there. So the command is not the last line: bash would replace
+# itself with it, and changing the user makes the kernel forget that it has to end with `unshare`
 # shellcheck disable=SC2016
 INSIDE='
   set -euo pipefail
@@ -42,7 +43,9 @@ INSIDE='
   shift
   ip link set lo up
   "${AS_USER[@]}" "${KEEP[@]}" node "$PROBE"
-  "${AS_USER[@]}" "${KEEP[@]}" "$@"
+  STATUS=0
+  "${AS_USER[@]}" "${KEEP[@]}" "$@" || STATUS=$?
+  exit "$STATUS"
 '
 sudo -n "$(command -v timeout)" --kill-after=5 "$LIMIT" \
   unshare --net --pid --mount-proc --fork --kill-child -- \

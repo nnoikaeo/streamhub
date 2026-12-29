@@ -36,7 +36,7 @@ beforeAll(() => {
   // Each notes its name and drops its own options, so what is left is what it would start
   program('sudo', '[ "$1" = -n ] && shift; [ "$1" = true ] && exit "${NO_SUDO:-0}"; echo "sudo ${1##*/}" >> "$HOME/log"; exec "$@"')
   program('timeout', 'echo "timeout $1 $2" >> "$HOME/log"; shift 2; exec "$@"')
-  program('unshare', 'while [ "$1" != -- ]; do O="$O $1"; shift; done; echo "unshare$O" >> "$HOME/log"; shift; exec "$@"')
+  program('unshare', 'while [ "$1" != -- ]; do O="$O $1"; shift; done; echo "unshare$O" >> "$HOME/log"; echo $$ > "$HOME/first"; shift; exec "$@"')
   program('ip', 'echo "ip $*" >> "$HOME/log"')
   program('setpriv', 'while [ "$1" != -- ]; do O="$O $1"; shift; done; echo "setpriv$O" >> "$HOME/log"; shift; exec "$@"')
   program('env', 'exec /usr/bin/env "$@"')
@@ -63,6 +63,14 @@ describe('ciOffline.sh', () => {
     expect(guard(['60', '/bin/sh', '-c', 'printf "%s|" "$@"; exit 7', 'x', 'a b', '$HOME', '', '--'])).toEqual({ status: 7, out: 'a b|$HOME||--|' })
     const names = guard(['60', '/usr/bin/env'], { SECRET: 'x', JAVA_HOME: '/java' }).out.trim().split('\n').map(l => l.split('=')[0]).sort()
     expect(names).toEqual(['CI', 'GITHUB_ACTIONS', 'HOME', 'JAVA_HOME', 'PATH'])
+  })
+  // Bash replaces itself with the last command of `-c`. Then the command is process 1 of the namespace,
+  // and what it started goes on after the time is up
+  it('the shell stays above the command', () => {
+    const { status, out } = guard(['60', '/bin/sh', '-c', 'echo $$'])
+    expect(status).toBe(0)
+    expect(out.trim()).toMatch(/^\d+$/)
+    expect(out).not.toBe(readFileSync(join(dir, 'first'), 'utf8'))
   })
   it('a probe that finds a way out stops it', () => {
     writeFileSync(join(dir, 'not-isolated'), '')
