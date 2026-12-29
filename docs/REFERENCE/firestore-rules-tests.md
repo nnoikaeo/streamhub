@@ -98,7 +98,7 @@ change code. A pull request that closes one flips those expectations, so its dif
 | --- | --- |
 | CH-1 | Client creates and updates of `dashboards` and `folders` move to server routes. R1 denies them for everyone. Until then an overwrite with an empty document still passes, and so does a delete plus re-create in one batch, which the rules judge as an overwrite |
 | CH-2 | Done by PR-A2: `users` delete from the client is closed. #540 itself is still open. The code is not reused |
-| CH-3 | Reading an invitation by one's own email. No client uses it, because the accept page calls the API |
+| CH-3 | Reading an invitation by one's own email. It needs a verified address in the token, `email_verified` as the boolean `true`. No client uses it, because the accept page calls the API, so the read can be closed altogether |
 
 The roadmap tracks the P0-1 work these codes feed into:
 [roadmap.md § Phase 12](../OPERATIONS/roadmap.md#phase-12-go-live-readiness--security--operations).

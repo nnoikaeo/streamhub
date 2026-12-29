@@ -58,7 +58,7 @@ const MUTANTS: Record<Emergency, Mutant[]> = {
     { name: 'dashboards: a moderator updates every dashboard', in: 'dashboards', from: ' && isManagedFolder(resource.data.folderId)', to: '' },
     { name: 'dashboards: the scope is read from the new folder', in: 'dashboards', from: 'isManagedFolder(resource.data.folderId)', to: 'isManagedFolder(request.resource.data.folderId)' },
     { name: 'dashboards: every active account creates', in: 'dashboards', from: 'allow create: if isActiveAdmin() || isActiveModerator();', to: 'allow create: if isActive();' },
-    { name: 'invitations: readable by email without a profile', in: 'invitations', from: '(isActive() && resource', to: '(isSignedIn() && resource' },
+    { name: 'invitations: readable by email without a profile', in: 'invitations', from: '(isActive() && request', to: '(isSignedIn() && request' },
     { name: 'invitations: readable by every active account', in: 'invitations', from: ' && resource.data.email == request.auth.token.email', to: '' },
     { name: 'invitations: write opens', in: 'invitations', from: 'allow write: if false;', to: WRITE_ADMIN },
     { name: 'audit-log: moderators read it', in: 'audit-log', from: 'allow read: if isActiveAdmin();', to: 'allow read: if isActiveAdmin() || isActiveModerator();' },

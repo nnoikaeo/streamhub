@@ -137,13 +137,14 @@ service cloud.firestore {
     // ── invitations ───────────────────────────────────────────────────────────
     // Active admins read every invitation (/admin/invitations lists them through the
     // client SDK); the invited person can read their own record
-    // and has no active profile yet.
+    // and has no active profile yet. An address counts only when the sign-in provider
+    // verified it: anybody can type somebody else's into a password sign-up.
     // No client writes, for anyone: create, bulk, cancel, resend, reactivate and
     // accept all go through /api/invitations/*, which checks for an active
     // admin, mails and audits. A client write would be a row the server never saw.
     match /invitations/{inviteId} {
       allow read: if isAdmin() ||
-        (isSignedIn() && resource.data.email == request.auth.token.email);
+        (isSignedIn() && request.auth.token.email_verified == true && resource.data.email == request.auth.token.email);
       allow write: if false;
     }
 
