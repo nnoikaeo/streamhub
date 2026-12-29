@@ -12,8 +12,8 @@
  *   inheritance and no folder restrictions, and lets an admin past a revoke
  *   (Design v2 § 3, C2). Kept so the gap is written down and visible; the
  *   client moves to the shared module in PR-3b, after the PR-0c audit.
- * - Firestore rules are not a column yet: under R0 every signed-in account
- *   reads every dashboard doc (tests/rules, KR-1). The rules column joins when
+ * - Firestore rules are not a column yet: every active account reads every
+ *   dashboard doc (tests/rules, KR-3). The rules column joins when
  *   R1 does (PR-4), and a direct client write stays denied even where the
  *   server allows it.
  *

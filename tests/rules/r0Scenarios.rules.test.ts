@@ -8,7 +8,8 @@
  * and the one read that survives on an account with no profile — its own
  * users doc, which sign-in and invitation acceptance depend on.
  *
- * Same baseline rule as the matrix: `KR-n` marks a known risk R1 closes.
+ * Same baseline rule as the matrix: `KR-n` marks a known risk that is still open.
+ * What an account without an active profile gets is in activeProfile.rules.test.ts.
  */
 
 import { describe, it, expect, beforeAll, beforeEach, afterAll } from 'vitest'
@@ -63,15 +64,14 @@ describe('users — own profile and the isActive guard', () => {
     await assertFails(db('user').doc('users/user').update({ role: 'admin' }))
   })
 
-  it('[KR-2] a disabled admin cannot update users (isActiveAdmin), but still reads every profile', async () => {
+  it('a disabled admin neither updates users nor reads the profiles of others', async () => {
     await assertFails(db('admin_disabled').doc('users/u_target').update({ firstName: 'x' }))
-    await assertSucceeds(db('admin_disabled').collection('users').get())
+    await assertFails(db('admin_disabled').collection('users').get())
   })
 })
 
 describe('users — profiles across companies [KR-5]', () => {
-  // The moderators are STTH; u_other_co is XCO. R1 does not change this — it
-  // closes only the disabled accounts (KR-2). A moderator reading other
+  // The moderators are STTH; u_other_co is XCO. A moderator reading other
   // companies' profiles ends with B (scoped user API + R2).
   it('the fixture really spans two companies', async () => {
     await env.withSecurityRulesDisabled(async (ctx) => {
@@ -84,8 +84,6 @@ describe('users — profiles across companies [KR-5]', () => {
   it.each<[PrincipalId, string]>([
     ['mod_in', 'KR-5'],
     ['mod_out', 'KR-5'],
-    ['mod_disabled', 'KR-2, KR-5'],
-    ['admin_disabled', 'KR-2'],
     ['admin', 'intended: admins manage every account'],
   ])('%s gets and lists a profile from another company [%s]', async (id) => {
     const got = await assertSucceeds(db(id).doc('users/u_other_co').get())
@@ -99,7 +97,7 @@ describe('users — profiles across companies [KR-5]', () => {
     expect(new Set(listed.docs.map(d => d.get('company')))).toEqual(new Set(['STTH', OTHER_COMPANY]))
   })
 
-  it.each<PrincipalId>(['user', 'user_disabled', 'no_profile', 'deleted', 'anon'])(
+  it.each<PrincipalId>(['user', 'user_disabled', 'mod_disabled', 'admin_disabled', 'no_profile', 'deleted', 'anon'])(
     '%s can neither get nor list a profile from another company',
     async (id) => {
       await assertFails(db(id).doc('users/u_other_co').get())
@@ -108,8 +106,12 @@ describe('users — profiles across companies [KR-5]', () => {
   )
 })
 
-describe('dashboards — embed URLs reach every reader [KR-1, KR-3]', () => {
-  it.each<PrincipalId>(['no_profile', 'deleted', 'user_disabled', 'user', 'mod_out'])(
+describe('dashboards — embed URLs reach every active account [KR-3]', () => {
+  it.each<PrincipalId>(['no_profile', 'deleted', 'user_disabled'])('%s cannot read the docs that hold them', async (id) => {
+    await assertFails(db(id).doc('dashboards/d_mod').get())
+  })
+
+  it.each<PrincipalId>(['user', 'mod_out'])(
     '%s reads lookerEmbedUrl and sheetEmbedUrl straight from the docs',
     async (id) => {
       const looker = await assertSucceeds(db(id).doc('dashboards/d_mod').get())

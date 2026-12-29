@@ -61,11 +61,17 @@ If those settings change, these tests stay green.
 
 ## R0 baseline
 
+> **Changed when KR-1 and KR-2 were closed:** every read and every role now needs an active profile. 88
+> matrix cells moved to deny: 60 reads of the six collections by the five principals without one, and 8 reads and 20
+> writes of the disabled admin and moderator. No cell of an active account moved, and none moved to allow. **The file in this repository says so; production does only after the
+> rules are deployed** ([deployment.md](../OPERATIONS/deployment.md)).
+>
+
 > **Changed by PR-A2:** `delete` on `users`, `dashboards` and `folders` is now denied to every principal. Before,
 > it was allowed to `admin` on all three, to `admin_disabled` on dashboards and folders, to `mod_in` on both, and to
 > `mod_disabled` on dashboards. Those 8 cells flipped to deny and lost their KR-2, CH-1 and CH-2 tags. The scenario
 > "`mod_out` creates a sub-folder in somebody else's folder and then deletes it" now ends in a refusal. No other
-> expectation moved: read, create and update are exactly R0.
+> expectation moved with that PR.
 
 [r0Matrix.rules.test.ts](../../tests/rules/r0Matrix.rules.test.ts) runs every collection × `get`,
 `list`, `create`, `update` and `delete` × every principal against the rules **as they are today**.
@@ -76,15 +82,15 @@ refused whole with nothing changed. The expected values live in [matrix.ts](../.
 
 **A passing baseline is not an endorsement.** Each cell that is wider than it should be carries a
 known-risk code in its test name, and each cell that P0-1 plans to change for another reason carries a
-change code. The R1 pull request flips those expectations, so its diff shows exactly which cells moved.
+change code. A pull request that closes one flips those expectations, so its diff shows exactly which cells moved.
 
 | Code | Known risk in R0 | Closed by |
 | --- | --- | --- |
-| KR-1 | Reads need only a signed-in account. No profile, a deleted profile or a disabled one still reads `folders`, `dashboards`, `companies`, `regions`, `groups` and `tags` | R1. `users/{self}` stays readable for any signed-in account, because sign-in and invitation acceptance depend on it |
-| KR-2 | `isAdmin()` / `isModerator()` / `isAdminOrMod()` read `role` only. A disabled admin or moderator keeps its writes and its privileged reads | R1 for Firestore. The server routes that checked role only (`/api/audit*`, `/api/health`) were closed by PR-1a |
-| KR-3 | Dashboard docs carry `lookerEmbedUrl` / `sheetEmbedUrl`, so every reader gets every embed URL | **The migration**: the fields leave the docs. R1 only stops accounts without an active profile from reading them |
+| KR-1 | *Closed in the file.* Reads needed only a signed-in account, so no profile, a deleted profile or a disabled one read `folders`, `dashboards`, `companies`, `regions`, `groups` and `tags` | `isActive()` in every read. `users/{self}` stays readable for any signed-in account, because sign-in and invitation acceptance depend on it |
+| KR-2 | *Closed in the file.* `isAdmin()` / `isModerator()` / `isAdminOrMod()` read `role` only, so a disabled admin or moderator kept its writes and its privileged reads | `isActive()` in both role helpers. The server routes that checked role only (`/api/audit*`, `/api/health`) were closed by PR-1a |
+| KR-3 | Dashboard docs carry `lookerEmbedUrl` / `sheetEmbedUrl`, so every active account gets every embed URL, whatever its company | **The migration**: the fields leave the docs |
 | KR-4 | A moderator creates a dashboard in any folder, and a sub-folder under any parent | R1, which denies client writes, together with the server write routes, which check scope |
-| KR-5 | Every moderator reads every user profile (emails) across companies. Pinned with a second, made-up company `XCO` | **B**: a scoped users API, then R2. R1 closes only the disabled-moderator part (KR-2) |
+| KR-5 | Every moderator reads every user profile (emails) across companies. Pinned with a second, made-up company `XCO` | **B**: a scoped users API, then R2 |
 | KR-6 | `isManagedFolder` stops at the grandparent, while the server's `managesFolder` walks the whole chain | R1 and the server routes: moderator writes leave the rules. Depth is D7 |
 | KR-7 | A moderator moves what it manages out of its scope, changes who moderates a folder, or makes a dashboard public | R1 and the server field whitelist: grants are admin-only (D4), and moderators cannot move folders or edit inheritance and restrictions (D5) |
 
@@ -96,6 +102,28 @@ change code. The R1 pull request flips those expectations, so its diff shows exa
 
 The roadmap tracks the P0-1 work these codes feed into:
 [roadmap.md § Phase 12](../OPERATIONS/roadmap.md#phase-12-go-live-readiness--security--operations).
+
+## Accounts without an active profile
+
+[activeProfile.rules.test.ts](../../tests/rules/activeProfile.rules.test.ts) asks every probe of the emergency tests under
+four files: `firestore.rules`, the same file with `isActive()` asking for a sign-in only (what it was before), ER-1 and
+ER-2. "Active" is the boolean `true` in the account's own `users` doc:
+
+| Profile | Rules | Client at sign-in | Server |
+| --- | --- | --- | --- |
+| `isActive: true` | Active | Let in | Active |
+| `isActive: false` | Not active | Refused | Refused |
+| No `isActive`, `null`, `"true"`, `1`, a map, a list | Not active | **Let in**, then sees empty lists or pages that do not load | Refused |
+| No profile | Not active | Asked for an invitation | Refused |
+| Active, with no role or a role that is not one of the three words | Active, without a role's powers | Let in | Active, without a role's powers |
+
+The third row is the one that people would notice. The client refuses only the value `false`. Most pages then show
+an empty list, because the service answers a refused read with one. Pages that load through `useAdminResource`, such as the
+admin overview, fail to load instead. The fix is a correct `isActive` in the profile, not a wider rule. Whether such profiles
+exist has to be known before the rules are deployed.
+
+What an account that is not active still gets: its own `users` doc, and an invitation to the address in its token (CH-3). The rule
+does not ask whether that address is verified. That was so before, ER-1 closes it, and the server routes do ask.
 
 ## Proving the tests can fail
 
@@ -116,6 +144,9 @@ For PR-A2 (2026-12-26) the `dashboards` delete rule was reopened locally as `if 
 two admin matrix cells, the two admin runs over every document, and the batch that mixes a tag delete with a dashboard
 delete. The file was then restored.
 
-Counts for `firestore.rules`: 524 emulator cases (450 matrix cells, 52 scenarios and 22 hard-delete cases) in
-`npm run test:rules`, plus 32 guard unit tests in `npm test`. The emergency rules have their own cases in the same command:
+For KR-1 (2026-12-29) the new expected values were run against the rules as they were before. 95 of 524 failed: the 88 matrix
+cells that moved to a refusal, 6 scenarios and 1 overwrite by a disabled admin.
+
+Counts for `firestore.rules`: 583 emulator cases (450 matrix cells, 52 scenarios, 22 hard-delete cases and 59 for the
+active profile) in `npm run test:rules`, plus 32 guard unit tests in `npm test`. The emergency rules have their own cases in the same command:
 [emergency-rules.md § Tests](emergency-rules.md#tests).

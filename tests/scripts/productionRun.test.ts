@@ -69,6 +69,9 @@ function world(over: Partial<ProductionDeps> = {}, tokeninfo?: object) {
   return { deps, log, lines }
 }
 
+/** For a run that goes on after it was stopped: it is refused before a client is built. Without this it asked the real Firestore */
+const NO_CLIENT = { FIRESTORE_EMULATOR_HOST: '127.0.0.1:8080' }
+
 describe('runProductionAudit — no identity (F19, M2)', () => {
   // Injected, not read from the repository: this holds whatever is pinned there (PR-0c.2a F46)
   it.each([false, true])('no pinned identity: AUDIT_IDENTITY_NOT_PINNED before stdin, file or network (preflight=%s)', async (preflight) => {
@@ -140,7 +143,7 @@ describe('runProductionAudit — order, with a synthetic identity', () => {
         yield `${TOKEN}\n`
       },
     }
-    const { deps, log } = world({ stdin: stuck, timeoutMs: 50 })
+    const { deps, log } = world({ env: NO_CLIENT, stdin: stuck, timeoutMs: 50 })
     const out = join(outDir, 'r.json')
     const run = runProductionAudit({ preflight: false, outPath: out }, deps)
     await new Promise(r => setTimeout(r, 150))
@@ -148,6 +151,7 @@ describe('runProductionAudit — order, with a synthetic identity', () => {
     expect(JSON.parse(readFileSync(out, 'utf8'))).toMatchObject({ status: 'failed', stage: 'STDIN', code: 'TIMEOUT' })
     release()
     expect(await run).toBe(1)
+    expect(log).toContain('iam')
     // The late finish of the main path changed nothing
     expect(log.filter(l => l.startsWith('exit'))).toEqual(['exit 1'])
     expect(JSON.parse(readFileSync(out, 'utf8')).code).toBe('TIMEOUT')
@@ -165,7 +169,7 @@ describe('runProductionAudit — order, with a synthetic identity', () => {
           yield `${TOKEN}\n`
         },
       }
-      const { deps, log } = world({ stdin: stuck, onSignal: (s, h) => {
+      const { deps, log } = world({ env: NO_CLIENT, stdin: stuck, onSignal: (s, h) => {
         handlers.set(s, h)
         return () => handlers.delete(s)
       } })
@@ -176,7 +180,8 @@ describe('runProductionAudit — order, with a synthetic identity', () => {
       expect(log).toContain(`exit ${code}`)
       expect(JSON.parse(readFileSync(out, 'utf8'))).toMatchObject({ status: 'failed', code: 'INTERRUPTED' })
       release()
-      await run
+      expect(await run).toBe(1)
+      expect(log).toContain('iam')
     }
   })
 })
