@@ -7,6 +7,8 @@ guard() { bash scripts/ciOffline.sh "$@"; }
 code() { local c=0; "$@" > "$OUT" 2>&1 || c=$?; echo "$c"; }
 OUT=$(mktemp)
 fail() { echo "❌ $1"; cat "$OUT"; exit 1; }
+# What still runs, with who started it: without this a failure on the runner says nothing
+left() { pgrep -f "$1" | xargs -r ps -o pid,ppid,pgid,stat,user,etimes,args -p; fail "$2"; }
 
 [ "$(code node scripts/ciOfflineProbe.mjs)" = 91 ] || fail 'the probe has to refuse a process with a network'
 grep -q INTERFACES "$OUT" || fail 'the probe has to say why'
@@ -29,9 +31,10 @@ if grep -qE '^(GUARD_CANARY|GITHUB_TOKEN|ACTIONS_)' "$OUT"; then fail 'only name
 START=$SECONDS
 STATUS=$(code guard 2 bash -c 'trap "" TERM INT; (trap "" TERM INT HUP; exec -a guard-leftover sleep 300) & sleep 300')
 [ "$STATUS" = 124 ] || [ "$STATUS" = 137 ] || fail "a command that takes too long ended with $STATUS"
+echo "stopped with $STATUS after $((SECONDS - START)) s"
 [ $((SECONDS - START)) -lt 40 ] || fail 'stopping took too long'
 sleep 1
-if pgrep -f guard-leftover > /dev/null; then fail 'a process was left running'; fi
+if pgrep -f guard-leftover > /dev/null; then left guard-leftover 'a process was left running'; fi
 
 # Cancelled from outside, as when the job is stopped
 bash scripts/ciOffline.sh 300 bash -c 'exec -a guard-cancelled sleep 300' > "$OUT" 2>&1 &
@@ -41,7 +44,7 @@ pgrep -f 'guard-cancelled 300' > /dev/null || fail 'the command to cancel did no
 kill -TERM "$RUN"
 wait "$RUN" && fail 'a cancelled run must not be a success'
 for _ in $(seq 75); do pgrep -f 'guard-cancelled 300' > /dev/null || break; sleep 0.2; done
-if pgrep -f 'guard-cancelled 300' > /dev/null; then fail 'a cancelled command went on'; fi
+if pgrep -f 'guard-cancelled 300' > /dev/null; then left 'guard-cancelled 300' 'a cancelled command went on'; fi
 
 rm -f "$OUT"
 echo '✅ ciOffline: self-test passed'
