@@ -103,10 +103,11 @@ describe('ciOffline.sh', () => {
     for (let i = 0; i < 500 && !log().includes('command'); i++) await new Promise(r => setTimeout(r, 10))
     expect(log()).toContain('command')
     child.kill(signal)
-    // The stand-ins replace each other, so there is one process and no child for pkill -P to find. End it here
+    // The stand-ins replace each other, so what is above the command is the shell itself. The command was its
+    // child and pkill ended it, except in a sandbox without process lists. End the shell if it is still there
     for (let i = 0; i < 500 && !log().some(l => l.startsWith('pkill')); i++) await new Promise(r => setTimeout(r, 10))
     const run = log().find(l => l.startsWith('pkill'))!.match(/^pkill -TERM -P (\d+)$/)![1]!
-    process.kill(Number(run))
+    try { process.kill(Number(run)) } catch (error) { expect(error).toMatchObject({ code: 'ESRCH' }) }
     expect(await ended).toBe(expected)
   })
 })
