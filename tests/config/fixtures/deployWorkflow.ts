@@ -71,7 +71,7 @@ export class Sandbox {
 
   constructor(readonly workflow = readFileSync(join(ROOT, WORKFLOW), 'utf8')) {
     for (const d of [this.repo, this.temp, this.bin]) mkdirSync(d)
-    for (const f of ['.firebaserc', 'firebase.json', 'scripts/generate-spa-index.mjs', 'scripts/deployGuard.mjs']) {
+    for (const f of ['.firebaserc', 'firebase.json', 'package.json', 'package-lock.json', '.nvmrc', 'scripts/generate-spa-index.mjs', 'scripts/deployGuard.mjs']) {
       // The text, never a link: a test that edits its copy must not reach the original
       if (existsSync(join(ROOT, f))) this.write(f, readFileSync(join(ROOT, f), 'utf8'))
     }

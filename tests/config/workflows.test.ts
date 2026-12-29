@@ -332,6 +332,56 @@ describe('.github/workflows/deploy.yml — steps', () => {
     })
   })
 
+  // RC-ART-01: `npm install` used to choose firebase-functions, and all that is below the listed packages, on the day of the deploy
+  describe('packages of the function', () => {
+    const PREPARE = 'Prepare Cloud Function packages'
+    const CHECK = 'Check the packages of the function'
+    const stub = (prepare = 'exit 0') => {
+      mkdirSync(join(dir, '.output/server/node_modules/old'), { recursive: true })
+      program('node', `echo "node $*" >> "$RUNNER_TEMP/calls"; case "$2" in prepare) ${prepare} ;; check) echo ${'a'.repeat(64)} ;; esac`)
+      program('npm', 'echo "npm $* in $PWD" >> "$RUNNER_TEMP/calls"; [ ! -e node_modules ] || exit 9')
+    }
+    const calls = () => readFileSync(join(dir, 'calls'), 'utf8').trim().split('\n')
+
+    it('are written from the lockfile, then installed from it into an empty folder', () => {
+      stub()
+      expect(run(PREPARE)).toMatchObject({ status: 0 })
+      expect(calls()).toEqual(['node scripts/functionsPackage.mjs prepare', expect.stringMatching(/^npm ci in .*\/\.output\/server$/)])
+    })
+    it('nothing is deleted or installed when they are refused', () => {
+      stub('exit 1')
+      expect(run(PREPARE).status).not.toBe(0)
+      expect(calls()).toHaveLength(1)
+      expect(existsSync(join(dir, '.output/server/node_modules/old'))).toBe(true)
+    })
+    it('without the build output nothing is deleted elsewhere', () => {
+      stub()
+      rmSync(join(dir, '.output'), { recursive: true })
+      mkdirSync(join(dir, 'node_modules'))
+      expect(run(PREPARE).status).not.toBe(0)
+      expect(existsSync(join(dir, 'node_modules'))).toBe(true)
+    })
+    it('are looked at again after the last step that writes there, before any credential, and named in the summary', () => {
+      stub()
+      expect(run(CHECK).status).toBe(0)
+      expect(readFileSync(join(dir, 'summary.md'), 'utf8')).toContain('a'.repeat(64))
+      expect(position(PREPARE)).toBeLessThan(position('Prepare functions.yaml (secrets + config)'))
+      expect(position('Prepare functions.yaml (secrets + config)')).toBeLessThan(position(CHECK))
+      expect(position(CHECK)).toBeLessThan(position('Check source, page and target'))
+      for (const name of [PREPARE, CHECK]) expect(step(name).body).not.toMatch(/secrets\./)
+    })
+    it('a refused check stops the run', () => {
+      program('node', 'exit 1')
+      expect(run(CHECK).status).not.toBe(0)
+    })
+    it('no workflow lets npm choose a version', () => {
+      for (const f of files) expect(uncommented(read(f)), f).not.toMatch(/npm (install|i|update)\b(?! --global "?firebase-tools@)/)
+    })
+    it('a pull request installs them the same way', () => {
+      expect(read('pr-checks.yml')).toMatch(/functionsPackage\.mjs prepare\n[\s\S]*npm ci\n[\s\S]*functionsPackage\.mjs check\n/)
+    })
+  })
+
   describe('run summary', () => {
     const summary = () => readFileSync(join(dir, 'summary.md'), 'utf8')
 

@@ -1429,6 +1429,14 @@ Release order บน production (ทุกขั้นต้องได้ appr
 
 เงื่อนไขก่อน Window: PITR และ scheduled backup เปิดแล้วอย่างน้อย 1 รอบ (คุณทำ) · rehearsal และ rollback drill บน emulator ผ่าน · ทุก PR ของ A อยู่บน main แล้ว
 
+### 7.4 Package ของ Cloud Function (RC-ART-01)
+
+สถานะ: พัฒนาบน Draft PR เท่านั้น (29 ธ.ค. 2569)
+
+- เดิม `npm install` ใน `.output/server` เลือก `firebase-functions` และ package ชั้นล่างในวัน deploy ตอนนี้ทุก package มาจาก `package-lock.json` ของ commit พร้อม SHA-512 และติดตั้งด้วย `npm ci`
+- ไม่เปลี่ยน trigger, สิทธิ์, secret หรือเป้าหมายของ `deploy.yml` และ PR checks ยังไม่มี secret
+- ไม่ได้ทำให้ build output เหมือนกันทุก byte และยังไม่ได้พิสูจน์บน Google จริง รายละเอียดและข้อจำกัดอยู่ใน [functions-package.md](../REFERENCE/functions-package.md)
+
 ## 8. Release และ Rollback Rehearsal
 
 Seed emulator ด้วยข้อมูลสังเคราะห์: แดชบอร์ดทั้งสองชนิดตามจำนวนจริง ณ วันซ้อม (เอาจาก status), ความลึกของโฟลเดอร์ตาม PR-0c, บัญชีทุก principal

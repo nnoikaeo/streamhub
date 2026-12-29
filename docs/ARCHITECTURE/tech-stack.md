@@ -134,9 +134,10 @@ The lock had drifted from `package.json`: 56 entries for `firebase-functions@7.2
 Nothing declared them, `npm ci` installed them on every CI run, and no code imported them.
 Pruned by regenerating with `npm install --package-lock-only`.
 
-The deployed function is unaffected either way: Nitro writes its own
-`.output/server/package.json` (which declares `firebase-functions` itself), and CI installs
-that separately. The repo lock never reaches Cloud Functions.
+`firebase-functions` is a dependency again, with an exact version, and this time something uses it:
+the deployed function gets every package from this lockfile
+([functions-package.md](../REFERENCE/functions-package.md)). A change of the lock is a change of the
+function.
 
 **Regenerate the lock with the npm that CI runs, not yours.** Node 22 ships npm 10, and npm 11
 resolves one entry differently: it drops `@nuxt/test-utils/node_modules/crossws`, which npm 10

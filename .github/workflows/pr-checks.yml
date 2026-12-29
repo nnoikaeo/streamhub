@@ -80,3 +80,15 @@ jobs:
           NUXT_PUBLIC_USE_FIRESTORE: 'true'
           NUXT_PUBLIC_USE_JSON_MOCK: 'false'
         run: npm run build
+
+      # What deploy.yml does with this build, up to where it would need a credential.
+      # Otherwise a lockfile that cannot serve the function shows up on main
+      - name: Install the packages of the function
+        run: |
+          set -euo pipefail
+          node scripts/functionsPackage.mjs prepare
+          cd .output/server
+          rm -rf ./node_modules
+          npm ci
+          cd ../..
+          node scripts/functionsPackage.mjs check
