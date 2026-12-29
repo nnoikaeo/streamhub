@@ -113,15 +113,17 @@ ER-2. "Active" is the boolean `true` in the account's own `users` doc:
 | --- | --- | --- | --- |
 | `isActive: true` | Active | Let in | Active |
 | `isActive: false` | Not active | Refused | Refused |
-| No `isActive`, `null`, `"true"`, `1`, a map, a list | Not active | **Let in**, then sees empty lists | Refused |
+| No `isActive`, `null`, `"true"`, `1`, a map, a list | Not active | **Let in**, then sees empty lists or pages that do not load | Refused |
 | No profile | Not active | Asked for an invitation | Refused |
 | Active, with no role or a role that is not one of the three words | Active, without a role's powers | Let in | Active, without a role's powers |
 
-The third row is the one that people would notice. The client refuses only the value `false`, and its service answers a
-refused read with an empty list. The fix is a correct `isActive` in the profile, not a wider rule. Whether such profiles
+The third row is the one that people would notice. The client refuses only the value `false`. Most pages then show
+an empty list, because the service answers a refused read with one. Pages that load through `useAdminResource`, such as the
+admin overview, fail to load instead. The fix is a correct `isActive` in the profile, not a wider rule. Whether such profiles
 exist has to be known before the rules are deployed.
 
-What an account that is not active still gets: its own `users` doc, and an invitation to its own verified address (CH-3).
+What an account that is not active still gets: its own `users` doc, and an invitation to the address in its token (CH-3). The rule
+does not ask whether that address is verified. That was so before, ER-1 closes it, and the server routes do ask.
 
 ## Proving the tests can fail
 

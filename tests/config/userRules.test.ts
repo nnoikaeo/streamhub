@@ -75,7 +75,7 @@ describe('firestore.rules — users', () => {
     expect(users.delete).toBe('if false')
   })
 
-  it('no users operation falls back to isAdmin(), which ignores isActive', () => {
+  it('no users operation falls back to isAdmin(): they name isActiveAdmin() or nobody', () => {
     for (const op of ['create', 'update', 'delete']) expect(users[op]).not.toMatch(/\bisAdmin\(\)/)
   })
 })

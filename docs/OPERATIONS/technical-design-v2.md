@@ -965,6 +965,15 @@ SDK ฟังการเปลี่ยนแปลงจาก tab อื่�
 - ER-EV-1: ผลของ `rules:evidence` สำหรับ ER-1 และ ER-2 มี `CONTAINMENT_NOT_ASSESSED` ใน `limits` เพราะคำสั่งนี้ตรวจเฉพาะ deployment ไม่ได้ตรวจว่าควบคุมเหตุได้แล้ว decision, exit code และผลของ R-new ไม่เปลี่ยน และยังไม่มีเครื่องมือที่ประเมิน containment ([rules-evidence.md](../REFERENCE/rules-evidence.md#what-a-good-result-means))
 - ข้อกำหนดรายข้อ ข้อจำกัด และวิธีทดสอบอยู่ใน [emergency-rules.md](../REFERENCE/emergency-rules.md)
 
+### มติที่ใช้แทนข้อเสนอเดิม
+
+| หัวข้อเดิม | ข้อกำหนดที่ใช้ |
+|---|---|
+| §4.1–4.4, §7.2, §8 | ยึดลำดับ §7.2 และ A3–A6 ตรวจ freeze กับ run ID ใน transaction ป้องกัน migration ซ้อน และตรวจข้อมูลเดิมราย ID ก่อนปลด freeze ต้องซ้อมและรออนุมัติก่อนดำเนินการจริง |
+| §4.5–4.8, §5 | ช่วงแรกใช้ Archive เป็นหลัก เฉพาะ Admin จัดการ grants ส่วน Moderator archive ได้ในขอบเขตพร้อม audit แต่ยังแก้ restrictions, inheritance หรือย้าย folder ไม่ได้ ย้ายการมอบหมาย Moderator ไป Server และแยก PR ปิด Hard Delete ของ users, dashboards และ folders (รวมโฟลเดอร์ว่าง) ชั่วคราวทั้ง UI และ Rules ก่อน R1 (มติ 24 ธ.ค. 2569 ขยายจากเดิมที่ปิดเฉพาะ User Delete) แทนข้อความ "users delete ยังเป็น client" ใน §4.8, §5 และ V7 |
+| §4.9 | ใช้ A9 สำหรับ session และ token ที่ออกแล้ว ส่วน server ยึด [PR-1b as built](#pr-1b-as-built) รวมรายการ route ที่ตรวจ revocation, ผลของ revoke และเงื่อนไขของคำตอบ 200 ส่วน client ยึด [PR-1c as built](#pr-1c-as-built) |
+| §7, §9–12 | เลือก Full Scope ประเมินกำหนดการใหม่หลัง 5 PR แรก วันที่ในต้นฉบับเป็นเพียงข้อเสนอ Pilot ผู้ใช้จริงข้ามบริษัทต้องรอ B และ R2 |
+
 ### KR-1 และ KR-2: อ่านและใช้ role ได้เฉพาะบัญชีที่ active
 
 สถานะ: พัฒนาบน Draft PR เท่านั้น ยังไม่ deploy เจ้าของอนุมัติการพัฒนาเมื่อ 29 ธ.ค. 2569
@@ -975,18 +984,9 @@ SDK ฟังการเปลี่ยนแปลงจาก tab อื่�
 - บัญชีที่ active ได้คำตอบเดิมทุกคำขอใน test ไม่มีสิทธิ์ใดเพิ่มขึ้น query ของแอปไม่ต้องเปลี่ยน และคำขอของบัญชีที่ active อ่านเอกสารโปรไฟล์เพิ่มหนึ่งครั้งต่อคำขอ
 - ER-1 และ ER-2 ไม่เปลี่ยน และยังไม่กว้างกว่า `firestore.rules`
 - **ยังเปิดอยู่:** KR-3 บัญชีที่ active อ่านแดชบอร์ดของทุกบริษัทพร้อม embed URL ได้
-- **ก่อน deploy ต้องมี:** การอนุมัติแยก และผลตรวจแบบอ่านอย่างเดียวว่ามีบัญชีใดที่ `isActive` ไม่ใช่ boolean บัญชีเหล่านั้น sign in ได้แต่จะเห็นรายการว่าง
+- **ก่อน deploy ต้องมี:** การอนุมัติแยก และผลตรวจแบบอ่านอย่างเดียวว่ามีบัญชีใดที่ `isActive` ไม่ใช่ boolean บัญชีเหล่านั้น sign in ได้แต่จะเห็นรายการว่างหรือหน้าที่โหลดไม่สำเร็จ
 - **Rollback:** ห้ามถอยไปชุดก่อนหน้า เพราะจะเปิดให้บัญชีที่ปิดแล้วอ่านและเขียนได้อีก ให้แก้โปรไฟล์ที่ผิดหรือออก rules ฉบับแก้ไข
 - ตารางผลต่อโปรไฟล์แต่ละแบบอยู่ใน [firestore-rules-tests.md](../REFERENCE/firestore-rules-tests.md#accounts-without-an-active-profile)
-
-### มติที่ใช้แทนข้อเสนอเดิม
-
-| หัวข้อเดิม | ข้อกำหนดที่ใช้ |
-|---|---|
-| §4.1–4.4, §7.2, §8 | ยึดลำดับ §7.2 และ A3–A6 ตรวจ freeze กับ run ID ใน transaction ป้องกัน migration ซ้อน และตรวจข้อมูลเดิมราย ID ก่อนปลด freeze ต้องซ้อมและรออนุมัติก่อนดำเนินการจริง |
-| §4.5–4.8, §5 | ช่วงแรกใช้ Archive เป็นหลัก เฉพาะ Admin จัดการ grants ส่วน Moderator archive ได้ในขอบเขตพร้อม audit แต่ยังแก้ restrictions, inheritance หรือย้าย folder ไม่ได้ ย้ายการมอบหมาย Moderator ไป Server และแยก PR ปิด Hard Delete ของ users, dashboards และ folders (รวมโฟลเดอร์ว่าง) ชั่วคราวทั้ง UI และ Rules ก่อน R1 (มติ 24 ธ.ค. 2569 ขยายจากเดิมที่ปิดเฉพาะ User Delete) แทนข้อความ "users delete ยังเป็น client" ใน §4.8, §5 และ V7 |
-| §4.9 | ใช้ A9 สำหรับ session และ token ที่ออกแล้ว ส่วน server ยึด [PR-1b as built](#pr-1b-as-built) รวมรายการ route ที่ตรวจ revocation, ผลของ revoke และเงื่อนไขของคำตอบ 200 ส่วน client ยึด [PR-1c as built](#pr-1c-as-built) |
-| §7, §9–12 | เลือก Full Scope ประเมินกำหนดการใหม่หลัง 5 PR แรก วันที่ในต้นฉบับเป็นเพียงข้อเสนอ Pilot ผู้ใช้จริงข้ามบริษัทต้องรอ B และ R2 |
 
 ## ต้นฉบับ Technical Design v2 ณ 23 ธันวาคม 2569
 
