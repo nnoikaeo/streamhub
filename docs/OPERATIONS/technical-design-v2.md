@@ -971,6 +971,7 @@ SDK ฟังการเปลี่ยนแปลงจาก tab อื่�
 - `firestore.rules`, `firebase.json` และ workflow ไม่เปลี่ยน ไม่มีคำสั่งหรือ workflow ใดเลือกสองไฟล์นี้เอง
 - Rules ไม่มีผลกับ Admin SDK การปิด API เป็นมาตรการแยก
 - ER-EV-1: ผลของ `rules:evidence` สำหรับ ER-1 และ ER-2 มี `CONTAINMENT_NOT_ASSESSED` ใน `limits` เพราะคำสั่งนี้ตรวจเฉพาะ deployment ไม่ได้ตรวจว่าควบคุมเหตุได้แล้ว decision, exit code และผลของ R-new ไม่เปลี่ยน และยังไม่มีเครื่องมือที่ประเมิน containment ([rules-evidence.md](../REFERENCE/rules-evidence.md#what-a-good-result-means))
+- ER-EV-2: `rules:containment` ประเมินแยกจาก `rules:evidence` ว่าการ deploy ER-2 หนึ่งครั้งมีผลต่อการควบคุมเหตุอย่างไร โดยดูสถานะ server API ก่อนและหลัง deploy ใบอนุมัติ และหลักฐานที่จดไว้ ผลดีที่สุดคือ `full-candidate` (exit 10) ให้เจ้าของตัดสิน ผล `partial` (exit 13) ไม่เลื่อนเป็น full และไม่ใช่การอนุมัติ ไม่มี exit 0 ไม่กำหนดอายุสูงสุดของหลักฐาน `rules:evidence` ไม่เปลี่ยน ([rules-containment.md](../REFERENCE/rules-containment.md))
 - ข้อกำหนดรายข้อ ข้อจำกัด และวิธีทดสอบอยู่ใน [emergency-rules.md](../REFERENCE/emergency-rules.md)
 
 ### A3-Pre: เตรียม rollback candidate

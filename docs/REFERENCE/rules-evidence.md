@@ -41,7 +41,7 @@ For an emergency this command has not looked at:
 - sessions, tokens and accounts;
 - pages that are already open, and reports that are shared by link.
 
-Full and partial containment both need more evidence than these three files hold. This command cannot tell them apart and never says that either was reached. That decision is the owner's, with that other evidence.
+Full and partial containment both need more evidence than these three files hold. This command cannot tell them apart and never says that either was reached. That decision is the owner's, with that other evidence. For ER-2, [`rules:containment`](rules-containment.md) weighs that evidence as a separate answer.
 
 A stop before classification prints `decision` and `problem` only. Once the approval has been accepted as an emergency one, it also prints `limits`. If the approval was refused or not read yet, the purpose is unknown and is not guessed.
 

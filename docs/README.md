@@ -122,6 +122,7 @@ the snippets predate the current types.
 | [firestore-rules-tests.md](REFERENCE/firestore-rules-tests.md) | `firestore.rules` on the emulator: principals, the R0 baseline matrix, known-risk codes, how CI runs it |
 | [emergency-rules.md](REFERENCE/emergency-rules.md) | The two emergency rules files (ER-1, ER-2): requirements, what rules cannot do, tests. Not in use, never deployed by default |
 | [rules-evidence.md](REFERENCE/rules-evidence.md) | `rules:evidence`: what proves that a rules deploy activated a release, its three input files, exit codes, limits |
+| [rules-containment.md](REFERENCE/rules-containment.md) | `rules:containment`: what a deploy of ER-2 means for containment, full or partial: the papers, exit codes, stop codes, limits |
 | [release-candidates.md](REFERENCE/release-candidates.md) | Rollback candidates RC-1 and RC-3: what each may change, and the offline check |
 | [google-sheets-embeds.md](REFERENCE/google-sheets-embeds.md) | ⭐ Sheets embeds as measured: modes, what edits on which browser, CSP/sandbox values that must stay, console noise, how to test |
 | [common-issues.md](TROUBLESHOOTING/common-issues.md) | Known issues and their fixes |
