@@ -126,7 +126,7 @@ the snippets predate the current types.
 | [google-sheets-embeds.md](REFERENCE/google-sheets-embeds.md) | ⭐ Sheets embeds as measured: modes, what edits on which browser, CSP/sandbox values that must stay, console noise, how to test |
 | [common-issues.md](TROUBLESHOOTING/common-issues.md) | Known issues and their fixes |
 | [faq.md](TROUBLESHOOTING/faq.md) | Frequently asked questions |
-| [functions-package.md](REFERENCE/functions-package.md) | Where the packages of the deployed function come from, refusal codes, how to change the `firebase-functions` version |
+| [functions-package.md](REFERENCE/functions-package.md) | Where the packages of the deployed function come from, how the uploaded files are compared with the build, refusal codes, how to change the `firebase-functions` version |
 
 ---
 

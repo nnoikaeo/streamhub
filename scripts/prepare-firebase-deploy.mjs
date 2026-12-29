@@ -6,7 +6,7 @@
  * This script removes those packages and creates the files needed for
  * Firebase CLI to discover and deploy the Cloud Function correctly.
  *
- * Runs between `functionsPackage.mjs prepare` and `check`, in CI and in the predeploy hook.
+ * Runs between `functionsPackage.mjs prepare` and `check`, in CI. A new file it writes has to be named in deployOutput.mjs.
  * Can also be run manually: `node scripts/prepare-firebase-deploy.mjs`
  */
 

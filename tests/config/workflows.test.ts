@@ -377,6 +377,42 @@ describe('.github/workflows/deploy.yml — steps', () => {
       program('node', 'exit 1')
       expect(run(CHECK, { PREPARED: 'a'.repeat(64) }).status).not.toBe(0)
     })
+    // RC-ART-02: a change of the built code after `prepare` used to pass
+    describe('the built code', () => {
+      const [BUILT, UPLOAD, AGAIN] = ['Record the built files', 'Check the files to upload', 'Check the upload again']
+      const names = () => steps.map(s => s.name)
+      const [b, u] = ['b'.repeat(64), 'c'.repeat(64)]
+      it('is recorded after the last step that builds and before the first that prepares', () => {
+        expect(names().slice(position('Generate SPA index.html'), position(PREPARE) + 1)).toEqual(['Generate SPA index.html', BUILT, PREPARE])
+      })
+      it('is compared after the last step that prepares, and once more as the last thing before the credential', () => {
+        expect(position(UPLOAD)).toBe(position(CHECK) + 1)
+        expect(position(AGAIN)).toBe(position('Deploy to Firebase (Hosting + Functions)') - 1)
+        for (const name of [BUILT, UPLOAD, AGAIN]) expect(step(name).body).not.toMatch(/secrets\.|continue-on-error|\bif:/)
+      })
+      it('each step hands its own SHA-256 to the next', () => {
+        program('node', `echo "node $*" >> "$RUNNER_TEMP/calls"; case "$2" in built) echo ${b} ;; *) echo ${u} ;; esac`)
+        expect(run(BUILT, { GITHUB_OUTPUT: join(dir, 'built') }).status).toBe(0)
+        expect(readFileSync(join(dir, 'built'), 'utf8')).toBe(`sha256=${b}\n`)
+        expect(run(UPLOAD, { BUILT: b, GITHUB_OUTPUT: join(dir, 'upload') }).status).toBe(0)
+        expect(readFileSync(join(dir, 'upload'), 'utf8')).toBe(`sha256=${u}\n`)
+        expect(run(AGAIN, { UPLOAD: u }).status).toBe(0)
+        expect(calls()).toEqual(['node scripts/deployOutput.mjs built', `node scripts/deployOutput.mjs prepared ${b}`, `node scripts/deployOutput.mjs upload ${u}`])
+        for (const text of [b, u]) expect(readFileSync(join(dir, 'summary.md'), 'utf8')).toContain(text)
+        expect(step(BUILT).body).toMatch(/^ {8}id: built$/m)
+        expect(step(UPLOAD).body).toMatch(/^ {8}id: upload$/m)
+        expect(step(UPLOAD).body).toContain('BUILT: ${{ steps.built.outputs.sha256 }}')
+        expect(step(AGAIN).body).toContain('UPLOAD: ${{ steps.upload.outputs.sha256 }}')
+      })
+      it.each([[BUILT, {}], [UPLOAD, { BUILT: b }], [AGAIN, { UPLOAD: u }]] as [string, Record<string, string>][])('a refusal in "%s" stops the run and hands nothing on', (name, env) => {
+        program('node', 'exit 1')
+        expect(run(name, { ...env, GITHUB_OUTPUT: join(dir, 'none') }).status).not.toBe(0)
+        expect(existsSync(join(dir, 'none'))).toBe(false)
+      })
+      it('a pull request goes the same way', () => {
+        expect(read('pr-checks.yml')).toMatch(/BUILT=\$\(node scripts\/deployOutput\.mjs built\)\n +PREPARED=[\s\S]*functionsPackage\.mjs check "\$PREPARED"\n +UPLOAD=\$\(node scripts\/deployOutput\.mjs prepared "\$BUILT"\)\n +node scripts\/deployOutput\.mjs upload "\$UPLOAD"\n/)
+      })
+    })
     it('no workflow lets npm choose a version', () => {
       for (const f of files) expect(uncommented(read(f)), f).not.toMatch(/npm (install|i|update)\b(?! --global "?firebase-tools@)/)
     })

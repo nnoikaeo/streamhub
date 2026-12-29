@@ -86,6 +86,9 @@ jobs:
       - name: Install the packages of the function
         run: |
           set -euo pipefail
+          # A page without real settings, never deployed: the output has to be complete
+          NUXT_PUBLIC_FIREBASE_API_KEY=placeholder node scripts/generate-spa-index.mjs
+          BUILT=$(node scripts/deployOutput.mjs built)
           PREPARED=$(node scripts/functionsPackage.mjs prepare)
           cd .output/server
           rm -rf ./node_modules
@@ -93,3 +96,5 @@ jobs:
           cd ../..
           node scripts/prepare-firebase-deploy.mjs
           node scripts/functionsPackage.mjs check "$PREPARED"
+          UPLOAD=$(node scripts/deployOutput.mjs prepared "$BUILT")
+          node scripts/deployOutput.mjs upload "$UPLOAD"

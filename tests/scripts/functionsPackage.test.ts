@@ -161,11 +161,17 @@ describe('the files', () => {
     prepared = first
     expect(() => go('check')).toThrow(code('OUTPUT_CHANGED'))
   })
-  it.each(['npm-shrinkwrap.json', 'yarn.lock', 'pnpm-lock.yaml'])('another lockfile, %s, is refused before and after', (name) => {
+  it.each(['npm-shrinkwrap.json', 'yarn.lock', 'pnpm-lock.yaml', 'bun.lock', 'bun.lockb'])('another lockfile, %s, is refused before and after', (name) => {
     go('prepare')
     writeFileSync(at(name), '')
     expect(() => go('check')).toThrow(code('OUTPUT_UNEXPECTED'))
     expect(() => go('prepare')).toThrow(code('OUTPUT_UNEXPECTED'))
+  })
+  it('does not see the built code: that is for deployOutput.mjs (RC-ART-02)', () => {
+    writeFileSync(at('index.mjs'), 'built')
+    const first = go('prepare')
+    writeFileSync(at('index.mjs'), 'changed after prepare')
+    expect(go('check')).toEqual(first)
   })
   it.each([[[]], [['check']], [['check', 'abc']], [['prepare', 'a'.repeat(64)]], [['check', 'a'.repeat(64), 'x']]])('arguments %j', (args) => {
     expect(() => run(root, args, '22.11.0')).toThrow(code('ARGUMENTS'))

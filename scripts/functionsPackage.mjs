@@ -4,7 +4,7 @@
  *   node scripts/functionsPackage.mjs prepare         writes package.json, package-lock.json and .npmrc into .output/server
  *   node scripts/functionsPackage.mjs check <SHA256>  they are still the ones of that `prepare`, and of this commit
  *
- * Both print one SHA-256 for package.json and package-lock.json. The built code is not part of it.
+ * Both print one SHA-256 for package.json and package-lock.json. The built code is not part of it: deployOutput.mjs.
  *
  * Nitro lists what it traced, with exact versions, and `latest` for firebase-functions when that is not
  * installed. Everything below the listed packages used to be chosen by `npm install` on the day of the
@@ -48,7 +48,8 @@ const SHA512 = /^sha512-[A-Za-z0-9+/]{86}==$/
 const isLeftOut = (name, version) => name === 'sharp' || name.startsWith('@img/') || /darwin|linux|win32|freebsd/.test(name) || String(version).startsWith('file:')
 /** Any other field could install or run something: `scripts`, other kinds of dependencies, `packageManager` */
 const FIELDS = new Set(['name', 'version', 'type', 'private', 'main', 'engines', 'dependencies', 'overrides'])
-const OTHER_LOCKS = ['npm-shrinkwrap.json', 'yarn.lock', 'pnpm-lock.yaml']
+/** Every name npm, Yarn, pnpm and Bun write. A file with another name is not refused here; deployOutput.mjs refuses what the build did not write */
+const OTHER_LOCKS = ['npm-shrinkwrap.json', 'yarn.lock', 'pnpm-lock.yaml', 'bun.lock', 'bun.lockb']
 const nameOf = path => path.slice(path.lastIndexOf('node_modules/') + 'node_modules/'.length)
 const byText = (a, b) => a < b ? -1 : a > b ? 1 : 0
 

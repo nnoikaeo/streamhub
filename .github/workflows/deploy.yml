@@ -85,6 +85,14 @@ jobs:
           NUXT_PUBLIC_USE_JSON_MOCK: 'false'
         run: node scripts/generate-spa-index.mjs
 
+      # From here on only the files that deployOutput.mjs names may appear or change
+      - name: Record the built files
+        id: built
+        run: |
+          set -euo pipefail
+          BUILT_SHA256=$(node scripts/deployOutput.mjs built)
+          echo "sha256=$BUILT_SHA256" >> "$GITHUB_OUTPUT"
+
       # Every package of the function comes from package-lock.json of this commit, with its
       # hash. The lockfile goes up with the source, so Google's build uses it as well.
       - name: Prepare Cloud Function packages
@@ -110,6 +118,23 @@ jobs:
           {
             echo
             echo "Function packages (package.json and package-lock.json): \`$PACKAGES_SHA256\`"
+            echo
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # The code and the pages are still the ones of the build
+      - name: Check the files to upload
+        id: upload
+        env:
+          BUILT: ${{ steps.built.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          UPLOAD_SHA256=$(node scripts/deployOutput.mjs prepared "$BUILT")
+          echo "sha256=$UPLOAD_SHA256" >> "$GITHUB_OUTPUT"
+          {
+            echo
+            echo "Built files: \`$BUILT\`"
+            echo
+            echo "Uploaded files (Hosting and Functions source): \`$UPLOAD_SHA256\`"
             echo
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -144,6 +169,14 @@ jobs:
             echo "| Firebase CLI | \`$CLI\` |"
             echo "| Run | $GITHUB_RUN_ID, attempt $GITHUB_RUN_ATTEMPT, $GITHUB_EVENT_NAME |"
           } >> "$GITHUB_STEP_SUMMARY"
+
+      # The last step without a credential: nothing was written since the check
+      - name: Check the upload again
+        env:
+          UPLOAD: ${{ steps.upload.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          node scripts/deployOutput.mjs upload "$UPLOAD"
 
       - name: Deploy to Firebase (Hosting + Functions)
         id: deploy

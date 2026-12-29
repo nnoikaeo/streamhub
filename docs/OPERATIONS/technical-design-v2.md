@@ -1465,6 +1465,7 @@ Release order บน production (ทุกขั้นต้องได้ appr
 สถานะ: พัฒนาบน Draft PR เท่านั้น (29 ธ.ค. 2569)
 
 - เดิม `npm install` ใน `.output/server` เลือก `firebase-functions` และ package ชั้นล่างในวัน deploy ตอนนี้ทุก package มาจาก `package-lock.json` ของ commit พร้อม SHA-512 และติดตั้งด้วย `npm ci`
+- RC-ART-02: เดิมการตรวจดูแค่ไฟล์ package ถ้า `index.mjs` ถูกแก้หลัง `prepare` ก็ยังผ่าน ตอนนี้ `scripts/deployOutput.mjs` เทียบทุกไฟล์ที่จะอัปโหลดกับที่ build รอบเดียวกันเขียน และเทียบซ้ำเป็น step สุดท้ายก่อนใช้ credential ค่า hash นี้เป็นของเครื่องที่ build ไม่ได้พิสูจน์สิ่งที่ Google รับหรือ build ต่อ
 - ไม่เปลี่ยน trigger, สิทธิ์, secret หรือเป้าหมายของ `deploy.yml` และ PR checks ยังไม่มี secret
 - ไม่ได้ทำให้ build output เหมือนกันทุก byte และยังไม่ได้พิสูจน์บน Google จริง รายละเอียดและข้อจำกัดอยู่ใน [functions-package.md](../REFERENCE/functions-package.md)
 
