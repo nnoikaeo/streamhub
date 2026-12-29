@@ -11,7 +11,7 @@
   ],
   "scripts": {
     "build": "nuxt build",
-    "predeploy": "node scripts/prepare-firebase-deploy.mjs",
+    "predeploy": "sha=$(node scripts/functionsPackage.mjs prepare) && node scripts/prepare-firebase-deploy.mjs && node scripts/functionsPackage.mjs check \"$sha\"",
     "deploy": "firebase deploy",
     "build:analyze": "NUXT_BUILD_ANALYZE=true nuxt build",
     "dev": "nuxt dev --dotenv .env.local",

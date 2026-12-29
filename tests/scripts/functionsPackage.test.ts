@@ -18,7 +18,7 @@ const pkg = (name: string, version: string, more: Json = {}): Json => ({ version
 const DEPENDENCIES = { 'firebase-admin': '^13.0.0', 'firebase-functions': '7.4.1', web: '^1.0.0' }
 /** `web` needs old `util` below it, the top has a new one: Nitro lists the old one */
 const input = () => ({
-  output: { name: 'app-prod', version: '1.0.0', type: 'module', main: 'index.mjs', engines: { node: '22' }, dependencies: { 'web': '1.2.0', 'util': '1.0.0', 'firebase-admin': '13.10.0', 'firebase-functions': '7.4.1', 'sharp': '0.35.4', '@img/sharp-darwin-arm64': '0.35.4', 'here': 'file:../here' } } as Json,
+  output: { name: 'app-prod', version: '1.0.0', type: 'module', main: 'index.mjs', engines: { node: '22' }, dependencies: { 'web': '1.2.0', 'util': '1.0.0', 'firebase-admin': '13.10.0', 'firebase-functions': '7.4.1', 'sharp': '0.35.4', '@img/colour': '1.0.0', '@img/sharp-darwin-arm64': '0.35.4', 'here': 'file:../here', '@parcel/watcher-linux-x64-glibc': '2.5.0' } } as Json,
   project: { dependencies: { ...DEPENDENCIES }, devDependencies: { tool: '1.0.0' }, overrides: { leaf: '^2.0.0', util: '^1.0.0' } } as Json,
   lock: { lockfileVersion: 3, packages: {
     '': { dependencies: { ...DEPENDENCIES }, devDependencies: { tool: '1.0.0' } },
@@ -100,6 +100,7 @@ describe('what is refused', () => {
     ['the running Node is another one', 'NODE_VERSION', (i) => { i.nodeVersion = '24.3.0' }],
     ['the runtime is another one', 'NODE_VERSION', (i) => { i.runtime = 'nodejs20' }],
     ['the build output is for another one', 'NODE_VERSION', (i) => { i.output.engines.node = '20' }],
+    ...(['scripts', 'optionalDependencies', 'devDependencies', 'peerDependencies', 'bundleDependencies', 'workspaces', 'packageManager'] as const).map((field): [string, string, (i: ReturnType<typeof input>) => void] => [`the output has ${field}`, 'OUTPUT_UNEXPECTED', (i) => { i.output[field] = {} }]),
     ['the output has no dependencies', 'OUTPUT_UNREADABLE', (i) => { delete i.output.dependencies }],
   ])('%s', (_name, code, edit) => refuses(code, edit))
 })
@@ -116,7 +117,12 @@ describe('the files', () => {
   })
   afterEach(() => rmSync(root, { recursive: true, force: true }))
   const at = (name: string) => join(root, '.output/server', name)
-  const go = (command: string) => run(root, command, '22.11.0')
+  let prepared = ''
+  const go = (command: string) => {
+    const result = run(root, command === 'check' ? [command, prepared] : [command], '22.11.0')
+    prepared = result.identity
+    return result
+  }
   const code = (c: string) => expect.objectContaining({ code: c })
 
   it('prepare can be repeated, and check agrees, also after another step wrote the same package.json', () => {
@@ -139,6 +145,30 @@ describe('the files', () => {
     go('prepare')
     change()
     expect(() => go('check')).toThrow(code('OUTPUT_CHANGED'))
+  })
+  // What else is in the file still agrees with itself, so only the SHA-256 of `prepare` shows these
+  it.each<[string, (p: Json) => void]>([
+    ['another main', (p) => { p.main = 'other.mjs' }],
+    ['another locked version', (p) => { p.dependencies.util = '2.0.0' }],
+    ['a listed package less, with its lockfile', (p) => { delete p.dependencies.web }],
+  ])('check refuses files that agree with each other but are not those of `prepare`: %s', (_name, change) => {
+    go('prepare')
+    const first = prepared
+    const p = JSON.parse(readFileSync(at('package.json'), 'utf8')) as Json
+    change(p)
+    writeFileSync(at('package.json'), JSON.stringify(p))
+    go('prepare')
+    prepared = first
+    expect(() => go('check')).toThrow(code('OUTPUT_CHANGED'))
+  })
+  it.each(['npm-shrinkwrap.json', 'yarn.lock', 'pnpm-lock.yaml'])('another lockfile, %s, is refused before and after', (name) => {
+    go('prepare')
+    writeFileSync(at(name), '')
+    expect(() => go('check')).toThrow(code('OUTPUT_UNEXPECTED'))
+    expect(() => go('prepare')).toThrow(code('OUTPUT_UNEXPECTED'))
+  })
+  it.each([[[]], [['check']], [['check', 'abc']], [['prepare', 'a'.repeat(64)]], [['check', 'a'.repeat(64), 'x']]])('arguments %j', (args) => {
+    expect(() => run(root, args, '22.11.0')).toThrow(code('ARGUMENTS'))
   })
   it.each([['.output/server/package.json', 'OUTPUT_UNREADABLE'], ['package-lock.json', 'LOCK_UNREADABLE'], ['package.json', 'LOCK_STALE'], ['.nvmrc', 'NODE_VERSION'], ['firebase.json', 'NODE_VERSION']])('without %s', (name, expected) => {
     rmSync(join(root, name))
@@ -184,7 +214,7 @@ describe('this repository', () => {
     }
   })
   it('the command refuses an unknown argument and never ends with 0 then', () => {
-    for (const args of [[], ['install'], ['prepare', 'x']]) {
+    for (const args of [[], ['install'], ['prepare', 'x'], ['check']]) {
       const r = spawnSync(process.execPath, ['scripts/functionsPackage.mjs', ...args], { cwd: root, encoding: 'utf8' })
       expect(r).toMatchObject({ status: 1, stdout: '' })
       expect(r.stderr).toContain('ARGUMENTS')

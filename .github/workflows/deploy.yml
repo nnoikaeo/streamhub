@@ -88,9 +88,11 @@ jobs:
       # Every package of the function comes from package-lock.json of this commit, with its
       # hash. The lockfile goes up with the source, so Google's build uses it as well.
       - name: Prepare Cloud Function packages
+        id: packages
         run: |
           set -euo pipefail
-          node scripts/functionsPackage.mjs prepare
+          PACKAGES_SHA256=$(node scripts/functionsPackage.mjs prepare)
+          echo "sha256=$PACKAGES_SHA256" >> "$GITHUB_OUTPUT"
           cd .output/server
           rm -rf ./node_modules
           npm ci
@@ -100,9 +102,11 @@ jobs:
 
       # After the last step that writes into .output/server
       - name: Check the packages of the function
+        env:
+          PREPARED: ${{ steps.packages.outputs.sha256 }}
         run: |
           set -euo pipefail
-          PACKAGES_SHA256=$(node scripts/functionsPackage.mjs check)
+          PACKAGES_SHA256=$(node scripts/functionsPackage.mjs check "$PREPARED")
           {
             echo
             echo "Function packages (package.json and package-lock.json): \`$PACKAGES_SHA256\`"

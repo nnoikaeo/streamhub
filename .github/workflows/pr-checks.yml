@@ -86,9 +86,10 @@ jobs:
       - name: Install the packages of the function
         run: |
           set -euo pipefail
-          node scripts/functionsPackage.mjs prepare
+          PREPARED=$(node scripts/functionsPackage.mjs prepare)
           cd .output/server
           rm -rf ./node_modules
           npm ci
           cd ../..
-          node scripts/functionsPackage.mjs check
+          node scripts/prepare-firebase-deploy.mjs
+          node scripts/functionsPackage.mjs check "$PREPARED"

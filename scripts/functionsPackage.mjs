@@ -1,8 +1,10 @@
 /**
  * The dependencies of the deployed Cloud Function, from this commit's package-lock.json.
  *
- *   node scripts/functionsPackage.mjs prepare   writes package.json, package-lock.json and .npmrc into .output/server
- *   node scripts/functionsPackage.mjs check     they are still what `prepare` writes for this commit
+ *   node scripts/functionsPackage.mjs prepare         writes package.json, package-lock.json and .npmrc into .output/server
+ *   node scripts/functionsPackage.mjs check <SHA256>  they are still the ones of that `prepare`, and of this commit
+ *
+ * Both print one SHA-256 for package.json and package-lock.json. The built code is not part of it.
  *
  * Nitro lists what it traced, with exact versions, and `latest` for firebase-functions when that is not
  * installed. Everything below the listed packages used to be chosen by `npm install` on the day of the
@@ -14,13 +16,14 @@
  */
 
 import { createHash } from 'node:crypto'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const REFUSALS = {
   ARGUMENTS: 'Unknown command or argument',
   OUTPUT_UNREADABLE: '.output/server/package.json is missing or is not a package file; build first',
+  OUTPUT_UNEXPECTED: '.output/server has a package field or a lockfile that the build does not write',
   LOCK_UNREADABLE: 'package-lock.json is missing or is not a lockfile of version 3',
   LOCK_STALE: 'package.json and package-lock.json do not list the same dependencies',
   NODE_VERSION: '.nvmrc, firebase.json, the build output and the running Node do not name one major version',
@@ -38,8 +41,14 @@ const need = (ok, code, detail) => { if (!ok) throw new Refused(code, detail) }
 const isObject = v => typeof v === 'object' && v !== null && !Array.isArray(v)
 const EXACT = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
 const SHA512 = /^sha512-[A-Za-z0-9+/]{86}==$/
-/** Not listed by itself, as before: what Nitro traced is for the machine that builds. `ipx` still brings `sharp`, for every platform */
-const isLeftOut = (name, version) => name === 'sharp' || name.startsWith('@img/') || String(version).startsWith('file:')
+/**
+ * Not listed by itself, as before: what Nitro traced for the machine that builds. `ipx` still brings `sharp`, for every
+ * platform. prepare-firebase-deploy.mjs takes the same platform names out, so they may not be there after `prepare`
+ */
+const isLeftOut = (name, version) => name === 'sharp' || name.startsWith('@img/') || /darwin|linux|win32|freebsd/.test(name) || String(version).startsWith('file:')
+/** Any other field could install or run something: `scripts`, other kinds of dependencies, `packageManager` */
+const FIELDS = new Set(['name', 'version', 'type', 'private', 'main', 'engines', 'dependencies', 'overrides'])
+const OTHER_LOCKS = ['npm-shrinkwrap.json', 'yarn.lock', 'pnpm-lock.yaml']
 const nameOf = path => path.slice(path.lastIndexOf('node_modules/') + 'node_modules/'.length)
 const byText = (a, b) => a < b ? -1 : a > b ? 1 : 0
 
@@ -120,6 +129,7 @@ function layOut(locked, direct) {
  */
 export function functionsPackage({ output, project, lock, nvmrc, runtime, nodeVersion }) {
   need(isObject(output) && isObject(output.dependencies), 'OUTPUT_UNREADABLE')
+  for (const field of Object.keys(output)) need(FIELDS.has(field), 'OUTPUT_UNEXPECTED', field)
   need(isObject(lock) && lock.lockfileVersion === 3 && isObject(lock.packages?.['']), 'LOCK_UNREADABLE')
   for (const kind of ['dependencies', 'devDependencies']) {
     const [a, b] = [project, lock.packages['']].map(p => JSON.stringify(Object.entries(p?.[kind] ?? {}).sort(([x], [y]) => byText(x, y))))
@@ -144,7 +154,7 @@ export function functionsPackage({ output, project, lock, nvmrc, runtime, nodeVe
   const { name = 'functions', version = '1.0.0' } = output
   const pkg = { ...output, name, version, dependencies: direct, overrides }
   const lockfile = { name, version, lockfileVersion: 3, requires: true, packages: { '': { name, version, dependencies: direct, engines: output.engines }, ...packages } }
-  return { packageJson: `${JSON.stringify(pkg, null, 2)}\n`, lockJson: `${JSON.stringify(lockfile, null, 2)}\n`, packages: Object.keys(packages).length }
+  return { packageJson: `${JSON.stringify(pkg, null, 2)}\n`, lockJson: `${JSON.stringify(lockfile, null, 2)}\n`, packages: Object.keys(packages).length, listed: Object.entries(direct).map(([n, v]) => `${n}@${v}`) }
 }
 
 /** One name for both files, for the record of the deploy */
@@ -152,9 +162,9 @@ export const identityOf = ({ packageJson, lockJson }) => createHash('sha256').up
 
 const NPMRC = 'ignore-scripts=true\n'
 
-/** @param {string} root the checkout @param {string} command @param {string} nodeVersion */
-export function run(root, command, nodeVersion = process.versions.node) {
-  need(command === 'prepare' || command === 'check', 'ARGUMENTS')
+/** @param {string} root the checkout @param {string[]} args @param {string} nodeVersion */
+export function run(root, [command, expected, ...more], nodeVersion = process.versions.node) {
+  need(!more.length && (command === 'prepare' ? expected === undefined : command === 'check' && /^[0-9a-f]{64}$/.test(expected ?? '')), 'ARGUMENTS')
   const server = join(root, '.output/server')
   const json = (path, code) => {
     try { return JSON.parse(readFileSync(path, 'utf8')) } catch { throw new Refused(code) }
@@ -171,6 +181,7 @@ export function run(root, command, nodeVersion = process.versions.node) {
     runtime: json(join(root, 'firebase.json'), 'NODE_VERSION').functions?.[0]?.runtime,
     nodeVersion,
   })
+  for (const name of OTHER_LOCKS) need(!existsSync(join(server, name)), 'OUTPUT_UNEXPECTED', name)
   const files = { 'package.json': made.packageJson, 'package-lock.json': made.lockJson, '.npmrc': NPMRC }
   for (const [name, content] of Object.entries(files)) {
     if (command === 'prepare') writeFileSync(join(server, name), content)
@@ -178,13 +189,15 @@ export function run(root, command, nodeVersion = process.versions.node) {
     else if (name === 'package.json') need(JSON.stringify(output) === JSON.stringify(JSON.parse(content)), 'OUTPUT_CHANGED', name)
     else need(text(join(server, name), 'OUTPUT_CHANGED') === content, 'OUTPUT_CHANGED', name)
   }
-  return { identity: identityOf(made), packages: made.packages }
+  const identity = identityOf(made)
+  need(command === 'prepare' || identity === expected, 'OUTPUT_CHANGED', 'not the files of that `prepare`')
+  return { identity, packages: made.packages, listed: made.listed }
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
-    need(process.argv.length === 3, 'ARGUMENTS')
-    const { identity, packages } = run(resolve(fileURLToPath(import.meta.url), '../..'), process.argv[2])
+    const { identity, packages, listed } = run(resolve(fileURLToPath(import.meta.url), '../..'), process.argv.slice(2))
+    if (process.argv[2] === 'prepare') console.error(`Listed by the build: ${listed.join(' ')}`)
     console.error(`${packages} packages, every one from package-lock.json`)
     console.log(identity)
   } catch (error) {
