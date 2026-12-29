@@ -143,13 +143,13 @@ describe('what PR-A2 leaves open', () => {
   })
 
   // Not a delete, but it empties the document all the same. R1 closes it
-  it.each<[PrincipalId, string]>([['admin', 'CH-1'], ['admin_disabled', 'KR-2']])(
-    '%s can still overwrite a dashboard or folder with an empty one [%s]',
-    async (id) => {
-      await assertSucceeds(db(id).doc('dashboards/d_mod').set({}))
-      await assertSucceeds(db(id).doc('folders/f_empty_root').set({}))
-    },
-  )
+  it('[CH-1] an admin can still overwrite a dashboard or folder with an empty one', async () => {
+    for (const path of ['dashboards/d_mod', 'folders/f_empty_root']) await assertSucceeds(db('admin').doc(path).set({}))
+  })
+
+  it('a disabled admin cannot', async () => {
+    for (const path of ['dashboards/d_mod', 'folders/f_empty_root']) await assertFails(db('admin_disabled').doc(path).set({}))
+  })
 
   // The rules judge a batch by each doc's final state, so this is the same
   // overwrite in another form: the folder stays, only its content is replaced

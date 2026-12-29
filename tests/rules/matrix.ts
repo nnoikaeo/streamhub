@@ -1,7 +1,8 @@
 /**
  * What firestore.rules allows TODAY, collection × operation × principal: the R0
- * baseline, with the PR-A2 change applied (delete of users, dashboards and
- * folders is denied to everyone).
+ * baseline with two changes applied. PR-A2: delete of users, dashboards and
+ * folders is denied to everyone. KR-1: every read and every role needs an active
+ * profile, which closed KR-1 and KR-2.
  *
  * This is a baseline, not an endorsement. Every cell that is wider than it
  * should be carries a known-risk code; every cell that P0-1 plans to change for
@@ -19,8 +20,7 @@ export type Op = 'get' | 'list' | 'create' | 'update' | 'delete'
 export const OPS: Op[] = ['get', 'list', 'create', 'update', 'delete']
 
 export const KNOWN_RISKS = {
-  'KR-1': 'Reads need only a signed-in account: no profile, a deleted profile or a disabled one still reads',
-  'KR-2': 'isAdmin() / isModerator() / isAdminOrMod() read `role` only: a disabled admin or moderator keeps its powers',
+  // KR-1 (reads without an active profile) and KR-2 (a role without one) are closed. The codes are not reused
   'KR-3': 'Dashboard docs carry lookerEmbedUrl / sheetEmbedUrl, so every reader gets every embed URL',
   'KR-4': 'Moderator scope: create in any folder, create a sub-folder under any parent',
   'KR-5': 'Every moderator reads every user profile (emails), across companies',
@@ -31,14 +31,12 @@ export const KNOWN_RISKS = {
 /**
  * Where each risk is closed. R1 alone does not close all of them: KR-3 needs
  * the migration (the fields leave the docs), and KR-5 needs B (reads through
- * the server, then R2). Until then the matching cells stay as they are in R1.
+ * the server, then R2). Until then the matching cells stay as they are.
  */
 export const CLOSED_BY: Record<keyof typeof KNOWN_RISKS, string> = {
-  'KR-1': 'R1 — reads require an active profile (users/{self} stays readable for sign-in and invitation acceptance)',
-  'KR-2': 'R1 for Firestore (the server routes that checked role only, /api/audit* and /api/health, were closed by PR-1a)',
-  'KR-3': 'Migration — the URL fields leave dashboards docs. R1 only stops accounts without an active profile from reading them',
+  'KR-3': 'Migration — the URL fields leave dashboards docs. Only active accounts read them since KR-1 was closed',
   'KR-4': 'R1 (client writes denied) + the server write routes, which check scope',
-  'KR-5': 'B — a scoped users API, then R2. R1 closes only the disabled-moderator part (KR-2)',
+  'KR-5': 'B — a scoped users API, then R2. Disabled moderators are out since KR-2 was closed',
   'KR-6': 'R1 + server routes — moderator writes leave the rules; managesFolder is the only walk (depth: D7)',
   'KR-7': 'R1 + server field whitelist — grants admin-only (D4), no moderator folder moves or inheritance/restriction edits (D5)',
 }
@@ -51,13 +49,8 @@ export const PLANNED_CHANGES = {
 
 export type NoteCode = keyof typeof KNOWN_RISKS | keyof typeof PLANNED_CHANGES
 
-const SIGNED_IN: PrincipalId[] = [
-  'no_profile', 'deleted', 'user_disabled', 'mod_disabled', 'admin_disabled', 'user', 'mod_in', 'mod_out', 'admin',
-]
-const NO_ACTIVE_PROFILE: PrincipalId[] = ['no_profile', 'deleted', 'user_disabled', 'mod_disabled', 'admin_disabled']
-const ROLE_ADMIN: PrincipalId[] = ['admin', 'admin_disabled']
-const ROLE_MOD: PrincipalId[] = ['mod_in', 'mod_out', 'mod_disabled']
-const DISABLED_PRIVILEGED: PrincipalId[] = ['admin_disabled', 'mod_disabled']
+const ACTIVE: PrincipalId[] = ['user', 'mod_in', 'mod_out', 'admin']
+const MODS: PrincipalId[] = ['mod_in', 'mod_out']
 
 type Notes = Partial<Record<PrincipalId, NoteCode[]>>
 
@@ -88,14 +81,8 @@ const reference = (collection: string, id: string): CollectionSpec => ({
   updateData: { name: 'changed' },
   deleteId: id,
   createData: () => ({ name: 'new', isActive: true }),
-  allow: { get: SIGNED_IN, list: SIGNED_IN, create: ROLE_ADMIN, update: ROLE_ADMIN, delete: ROLE_ADMIN },
-  notes: {
-    get: notesFor([NO_ACTIVE_PROFILE, ['KR-1']]),
-    list: notesFor([NO_ACTIVE_PROFILE, ['KR-1']]),
-    create: notesFor([['admin_disabled'], ['KR-2']]),
-    update: notesFor([['admin_disabled'], ['KR-2']]),
-    delete: notesFor([['admin_disabled'], ['KR-2']]),
-  },
+  allow: { get: ACTIVE, list: ACTIVE, create: ['admin'], update: ['admin'], delete: ['admin'] },
+  notes: {},
 })
 
 export const MATRIX: CollectionSpec[] = [
@@ -107,16 +94,16 @@ export const MATRIX: CollectionSpec[] = [
     deleteId: 'u_target',
     createData: () => ({ role: 'user', isActive: true, email: 'new@example.com' }),
     allow: {
-      get: [...ROLE_ADMIN, ...ROLE_MOD],
-      list: [...ROLE_ADMIN, ...ROLE_MOD],
+      get: ['admin', ...MODS],
+      list: ['admin', ...MODS],
       create: [],
       update: ['admin'],
       // Closed by PR-A2, for every role (was: admin)
       delete: [],
     },
     notes: {
-      get: notesFor([DISABLED_PRIVILEGED, ['KR-2']], [['mod_in', 'mod_out', 'mod_disabled'], ['KR-5']]),
-      list: notesFor([DISABLED_PRIVILEGED, ['KR-2']], [['mod_in', 'mod_out', 'mod_disabled'], ['KR-5']]),
+      get: notesFor([MODS, ['KR-5']]),
+      list: notesFor([MODS, ['KR-5']]),
     },
   },
   {
@@ -127,18 +114,16 @@ export const MATRIX: CollectionSpec[] = [
     deleteId: 'f_c1',
     createData: uid => ({ name: 'new', parentId: 'f_mod', isActive: true, createdBy: uid ?? 'nobody' }),
     allow: {
-      get: SIGNED_IN,
-      list: SIGNED_IN,
-      create: [...ROLE_ADMIN, ...ROLE_MOD],
-      update: ['admin', 'admin_disabled', 'mod_in', 'mod_disabled'],
+      get: ACTIVE,
+      list: ACTIVE,
+      create: ['admin', ...MODS],
+      update: ['admin', 'mod_in'],
       // Closed by PR-A2, for every role (was: admin, admin_disabled, and mod_in as the creator of f_c1)
       delete: [],
     },
     notes: {
-      get: notesFor([NO_ACTIVE_PROFILE, ['KR-1']]),
-      list: notesFor([NO_ACTIVE_PROFILE, ['KR-1']]),
-      create: notesFor([DISABLED_PRIVILEGED, ['KR-2']], [['mod_out'], ['KR-4']], [['admin', 'mod_in'], ['CH-1']]),
-      update: notesFor([DISABLED_PRIVILEGED, ['KR-2']], [['admin', 'mod_in'], ['CH-1']]),
+      create: notesFor([['mod_out'], ['KR-4']], [['admin', 'mod_in'], ['CH-1']]),
+      update: notesFor([['admin', 'mod_in'], ['CH-1']]),
     },
   },
   {
@@ -158,18 +143,18 @@ export const MATRIX: CollectionSpec[] = [
       restrictions: { revoke: [], expiry: {} },
     }),
     allow: {
-      get: SIGNED_IN,
-      list: SIGNED_IN,
-      create: [...ROLE_ADMIN, ...ROLE_MOD],
-      update: ['admin', 'admin_disabled', 'mod_in', 'mod_disabled'],
+      get: ACTIVE,
+      list: ACTIVE,
+      create: ['admin', ...MODS],
+      update: ['admin', 'mod_in'],
       // Closed by PR-A2, for every role (was: admin, admin_disabled, mod_in, mod_disabled)
       delete: [],
     },
     notes: {
-      get: notesFor([NO_ACTIVE_PROFILE, ['KR-1', 'KR-3']], [['user', 'mod_out'], ['KR-3']]),
-      list: notesFor([NO_ACTIVE_PROFILE, ['KR-1', 'KR-3']], [['user', 'mod_out'], ['KR-3']]),
-      create: notesFor([DISABLED_PRIVILEGED, ['KR-2']], [['mod_out'], ['KR-4']], [['admin', 'mod_in'], ['CH-1']]),
-      update: notesFor([DISABLED_PRIVILEGED, ['KR-2']], [['admin', 'mod_in'], ['CH-1']]),
+      get: notesFor([['user', 'mod_out'], ['KR-3']]),
+      list: notesFor([['user', 'mod_out'], ['KR-3']]),
+      create: notesFor([['mod_out'], ['KR-4']], [['admin', 'mod_in'], ['CH-1']]),
+      update: notesFor([['admin', 'mod_in'], ['CH-1']]),
     },
   },
   reference('companies', 'STTH'),
@@ -183,11 +168,8 @@ export const MATRIX: CollectionSpec[] = [
     updateData: { status: 'cancelled' },
     deleteId: 'inv_other',
     createData: () => ({ email: 'new@example.com', status: 'pending' }),
-    allow: { get: ROLE_ADMIN, list: ROLE_ADMIN, create: [], update: [], delete: [] },
-    notes: {
-      get: notesFor([['admin_disabled'], ['KR-2']]),
-      list: notesFor([['admin_disabled'], ['KR-2']]),
-    },
+    allow: { get: ['admin'], list: ['admin'], create: [], update: [], delete: [] },
+    notes: {},
   },
   {
     collection: 'audit-log',
@@ -196,10 +178,7 @@ export const MATRIX: CollectionSpec[] = [
     updateData: { action: 'edit' },
     deleteId: 'log_1',
     createData: () => ({ action: 'view' }),
-    allow: { get: ROLE_ADMIN, list: ROLE_ADMIN, create: [], update: [], delete: [] },
-    notes: {
-      get: notesFor([['admin_disabled'], ['KR-2']]),
-      list: notesFor([['admin_disabled'], ['KR-2']]),
-    },
+    allow: { get: ['admin'], list: ['admin'], create: [], update: [], delete: [] },
+    notes: {},
   },
 ]

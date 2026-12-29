@@ -94,6 +94,27 @@ describe('firestore.rules — isActiveAdmin()', () => {
   })
 })
 
+describe('firestore.rules — every read and every role starts from an active profile (KR-1, KR-2)', () => {
+  const fn = (name: string) => block(new RegExp(`function ${name}\\(\\)\\s*\\{`)).replace(/\s+/g, ' ')
+
+  it('isActive() is the boolean true in the caller\'s own profile', () => {
+    expect(fn('isActive')).toBe('function isActive() { return isSignedIn() && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get(\'isActive\', false) == true; }')
+  })
+
+  it.each([['isAdmin', 'admin'], ['isModerator', 'moderator']])('%s() asks for it', (name, role) => {
+    expect(fn(name)).toBe(`function ${name}() { return isActive() && userRole() == '${role}'; }`)
+  })
+
+  it.each(['folders', 'dashboards', 'companies', 'regions', 'groups', 'tags'])('%s: read', (collection) => {
+    expect(allows(block(new RegExp(`match /${collection}/\\{\\w+\\}\\s*\\{`))).read).toBe('if isActive()')
+  })
+
+  it('a sign-in alone opens one\'s own profile and one\'s own invitation, and nothing else', () => {
+    // The definition, isActive(), isActiveAdmin(), users and invitations
+    expect(uncommented.match(/isSignedIn\(\)/g)).toHaveLength(5)
+  })
+})
+
 describe('firestore.rules — nothing else reaches users', () => {
   it('has no recursive wildcard that could grant a second, looser write', () => {
     expect(uncommented).not.toMatch(/\{\w+=\*\*\}/)
