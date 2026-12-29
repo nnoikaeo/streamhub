@@ -139,6 +139,77 @@ describe('the rest of the round', () => {
   })
 })
 
+// Codex, A3-581-01: every route was looked at in minute 67 and said to be blocked since minute 69
+describe('a way back was seen blocked: since <= readAt <= assessedAt', () => {
+  const lists: [string, AccountReadings[]][] = [['no account', []], ['one account', [account('a')]], ['two accounts', [account('a'), account('b')]]]
+  const ways = (set: (b: { since: string, readAt: string }) => void, only: readonly string[] = REOPENING) => (r: Round) => { for (const way of REOPENING) if (only.includes(way)) set(r.blocked[way]!) }
+  const hold = (r: Round, ...reasons: Reason[]) => {
+    const result = assessRound(r)
+    expect(result).toMatchObject({ verdict: 'UNKNOWN', decision: 'hold' })
+    expect([...result.reasons].sort()).toEqual([...reasons].sort())
+  }
+
+  it('the case Codex found', () => hold(round((r) => { r.accounts = []; ways((b) => { b.since = at(69) })(r) }), 'BLOCKED_AFTER_READING'))
+
+  describe.each(lists)('%s', (_name, accounts) => {
+    const of = (edit: (r: Round) => void) => round((r) => { r.accounts = structuredClone(accounts); edit(r) })
+    // With an account it is also after the closing, which is said first
+    const late: Reason = accounts.length ? 'WAY_BACK_OPEN' : 'BLOCKED_AFTER_READING'
+
+    it('blocked before it was looked at', () => expect(assessRound(of(() => {})).decision).toBe('owner-decision'))
+    it('blocked after it was looked at, in every route or in one', () => {
+      hold(of(ways((b) => { b.since = at(69) })), late)
+      for (const way of REOPENING) hold(of(ways((b) => { b.since = at(69) }, [way])), late)
+    })
+    it('every route is compared with its own reading, not with that of another', () => {
+      for (const way of REOPENING) {
+        const result = assessRound(of((r) => { ways((b) => { b.readAt = at(69) })(r); Object.assign(r.blocked[way]!, { since: at(68), readAt: at(67) }) }))
+        expect(result).toMatchObject({ verdict: 'UNKNOWN', decision: 'hold', reasons: [late] })
+      }
+    })
+    it('looked at after the assessment', () => {
+      for (const way of REOPENING) hold(of(ways((b) => { b.readAt = at(70, 1) }, [way])), 'TIME_INVALID')
+    })
+    it('a time that is no time', () => {
+      for (const way of REOPENING) {
+        hold(of(ways((b) => { b.since = '2026-02-30T00:00:00Z' }, [way])), 'WAY_BACK_OPEN')
+        hold(of(ways((b) => { b.readAt = '2026-12-29' }, [way])), 'TIME_INVALID')
+      }
+    })
+    it('a time that is missing', () => {
+      for (const key of ['since', 'readAt'] as const) hold(of(ways((b) => { Reflect.deleteProperty(b, key) }, ['console'])), 'FORM_INVALID')
+    })
+    it('what is not about accounts still counts', () => {
+      expect(assessRound(of((r) => { r.rules.state = 'normal' }))).toMatchObject({ verdict: 'FAIL', decision: 'hold' })
+      hold(of((r) => { r.api.state = 'unresolved' }), 'API_NOT_CONTAINED')
+      hold(of((r) => { r.listener = null }), 'LISTENER_NOT_TESTED', 'NOT_REAL')
+      hold(of((r) => { r.accountsComplete.shown = false }), 'ACCOUNTS_NOT_COMPLETE')
+      hold(of((r) => { r.blocked.console = null }), 'WAY_BACK_OPEN')
+    })
+    it('readings of a test project are never more than that', () => {
+      expect(assessRound(of((r) => { r.environment = 'non-production' }))).toMatchObject({ verdict: 'UNKNOWN', decision: 'synthetic-only' })
+      expect(assessRound(of((r) => { r.environment = 'emulator'; ways((b) => { b.since = at(69) })(r) }))).toMatchObject({ verdict: 'UNKNOWN', decision: 'hold' })
+    })
+  })
+
+  it('the same moment is enough, and a nanosecond later is not', () => {
+    const exact = (since: string, readAt: string) => round((r) => { r.accounts = []; ways((b) => { Object.assign(b, { since, readAt }) }, ['console'])(r) })
+    expect(assessRound(exact('2026-12-29T01:07:00.000000001Z', '2026-12-29T01:07:00.000000001Z')).decision).toBe('owner-decision')
+    hold(exact('2026-12-29T01:07:00.000000002Z', '2026-12-29T01:07:00.000000001Z'), 'BLOCKED_AFTER_READING')
+  })
+  it('a reading said to be of 1970 is a time like any other', () => {
+    hold(round((r) => { r.accounts = []; ways((b) => { b.readAt = '1970-01-01T00:00:00Z' }, ['console'])(r) }), 'BLOCKED_AFTER_READING')
+  })
+  it('an account without a closing is nothing to compare with either', () => {
+    const result = assessRound(round((r) => { r.accounts = [account('a', (a) => { a.closed = null })]; ways((b) => { b.since = at(69) })(r) }))
+    expect(result).toMatchObject({ verdict: 'UNKNOWN', decision: 'hold', reasons: ['BLOCKED_AFTER_READING'] })
+  })
+  it('blocked from the very moment the account was read as off is enough', () => {
+    expect(assessRound(round(ways((b) => { b.since = at(TN) }))).decision).toBe('owner-decision')
+    hold(round(ways((b) => { b.since = at(TN, 1) })), 'WAY_BACK_OPEN')
+  })
+})
+
 describe('one check, made after the wait', () => {
   const parts: [string, (r: Round, readAt: string) => void][] = [
     ['that the list is complete', (r, t) => { r.accountsComplete.readAt = t }],
@@ -158,6 +229,17 @@ describe('one check, made after the wait', () => {
   })
 
   // Nobody decided how old is too old. A year is not refused, so it has to be seen
+  it('the listener test has its own age, which is not that of the accounts', () => {
+    expect(assessRound(round())).toMatchObject({ oldestReading: 4 * 60, listenerAge: 5070 * 60 })
+    expect(assessRound(round((r) => { r.listener!.at = at(69, 1) }))).toMatchObject({ oldestReading: 4 * 60, listenerAge: 59 })
+    for (const edit of [(r: Round) => { r.listener = null }, (r: Round) => { r.listener!.at = at(71) }, (r: Round) => { r.listener!.at = 'before' }]) expect(assessRound(round(edit))).toMatchObject({ decision: 'hold', oldestReading: 4 * 60, listenerAge: null })
+  })
+  it('no age is given when one of the readings has no valid time', () => {
+    for (const readAt of ['before', at(71)]) expect(assessRound(round((r) => { r.api.readAt = readAt })).oldestReading).toBeNull()
+  })
+  it('Tn is old on purpose and is not counted', () => {
+    expect(assessRound(round((r) => { r.accounts = [account('a', (a) => { a.closed!.readAt = at(-20) })] })).oldestReading).toBe(4 * 60)
+  })
   it('says how old the oldest reading is, and refuses none for it', () => {
     expect(assessRound(round()).oldestReading).toBe(4 * 60)
     expect(assessRound(round((r) => { r.assessedAt = '2027-12-29T01:07:00.000Z' }))).toMatchObject({ decision: 'owner-decision', oldestReading: 365 * 86400 + 60 })
@@ -181,7 +263,7 @@ describe('the form is checked, because readings are typed by people', () => {
     ['a listener result nobody defined', r => Object.assign(r.listener!, { result: 'fine' })],
     ['an environment nobody defined', r => Object.assign(r, { environment: 'prod' })],
   ])('%s', (_name, edit) => {
-    expect(assessRound(round(edit))).toEqual({ decision: 'hold', verdict: 'UNKNOWN', reasons: ['FORM_INVALID'], accounts: [], oldestReading: null })
+    expect(assessRound(round(edit))).toEqual({ decision: 'hold', verdict: 'UNKNOWN', reasons: ['FORM_INVALID'], accounts: [], oldestReading: null, listenerAge: null })
   })
   it('nothing at all', () => expect(assessRound(null as never).reasons).toEqual(['FORM_INVALID']))
 })

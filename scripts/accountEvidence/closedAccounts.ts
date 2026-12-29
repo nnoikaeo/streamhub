@@ -90,6 +90,7 @@ const UNKNOWNS = {
   ACCOUNTS_NOT_COMPLETE: 'It is not shown that these are all accounts that are off',
   ACCOUNTS_REPEATED: 'An account is listed twice',
   WAY_BACK_OPEN: 'A way to turn an account on again is not shown to be blocked since before it was off',
+  BLOCKED_AFTER_READING: 'A way back was looked at before the time it is said to be blocked since, so nobody saw it blocked',
   LISTENER_NOT_TESTED: 'No listener test outside production',
   RULES_UNKNOWN: 'It is not known which rules are active',
   API_NOT_CONTAINED: 'The server API is not shown to be closed or safe',
@@ -184,8 +185,13 @@ export interface Assessment {
   verdict: Verdict
   reasons: Reason[]
   accounts: ReturnType<typeof assessAccount>[]
-  /** Seconds since the oldest reading that has to hold now. Not judged: no limit was decided. The listener test is no such reading */
+  /**
+   * Seconds since the oldest reading that has to hold now, null when one of them has no valid time.
+   * Not judged: no limit was decided. Tn is not one of them, and neither is the listener test
+   */
   oldestReading: number | null
+  /** Seconds since the listener test, which is of a test project and not of these accounts. Not judged either */
+  listenerAge: number | null
 }
 
 const isOf = (...values: unknown[]) => (v: unknown) => values.includes(v)
@@ -220,7 +226,7 @@ const ROUND = fields({
 })
 
 export function assessRound(r: Round): Assessment {
-  if (!ROUND(r)) return { decision: 'hold', verdict: 'UNKNOWN', reasons: ['FORM_INVALID'], accounts: [], oldestReading: null }
+  if (!ROUND(r)) return { decision: 'hold', verdict: 'UNKNOWN', reasons: ['FORM_INVALID'], accounts: [], oldestReading: null, listenerAge: null }
   const accounts = r.accounts.map(a => assessAccount(a, r.assessedAt))
   const reasons = new Set<Reason>()
   const now = parseUtc(r.assessedAt)
@@ -233,7 +239,10 @@ export function assessRound(r: Round): Assessment {
   for (const way of REOPENING) {
     const since = r.blocked[way]?.since
     const t = since === undefined ? null : parseUtc(since)
+    const seenAt = parseUtc(r.blocked[way]?.readAt)
     if (t === null || now === null || t > now || closings.some(c => t > c)) reasons.add('WAY_BACK_OPEN')
+    // By itself, not through the closings: without an account there is none to compare with (A3-581-01)
+    else if (seenAt !== null && t > seenAt) reasons.add('BLOCKED_AFTER_READING')
   }
 
   // One check, after the wait of the last account: what was seen before it may have changed since
@@ -264,13 +273,17 @@ export function assessRound(r: Round): Assessment {
   const real = r.environment === 'production' && r.listener?.environment === 'non-production'
   if (!real) reasons.add('NOT_REAL')
 
-  const times = [...seen, ...r.accounts.flatMap(a => [a.again, a.lastRefresh, a.history].filter(x => x !== null))].map(x => parseUtc(x.readAt)).filter(t => t !== null)
-  const oldest = times.reduce((a, b) => b < a ? b : a, now ?? 0n)
+  /** The age of the oldest of these times, or null when one is not valid or lies after the assessment */
+  const age = (times: string[]): number | null => {
+    const ages = times.map(x => parseUtc(x)).map(t => t === null || now === null || t > now ? null : now - t)
+    return ages.includes(null) ? null : Number(ages.reduce<bigint>((a, b) => b! > a ? b! : a, 0n) / SECOND)
+  }
   return {
     decision: worst !== 'PASS' ? 'hold' : real ? 'owner-decision' : 'synthetic-only',
     verdict: worst === 'PASS' && !real ? 'UNKNOWN' : worst,
     reasons: [...reasons],
     accounts,
-    oldestReading: now === null ? null : Number((now - oldest) / SECOND),
+    oldestReading: age([...seen, ...r.accounts.flatMap(a => [a.again, a.lastRefresh, a.history].filter(x => x !== null))].map(x => x.readAt)),
+    listenerAge: r.listener && age([r.listener.at]),
   }
 }
