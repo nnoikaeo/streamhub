@@ -193,12 +193,23 @@ describe('a way back was seen blocked: since <= readAt <= assessedAt', () => {
   })
 
   it('the same moment is enough, and a nanosecond later is not', () => {
-    const exact = (since: string, readAt: string) => round((r) => { r.accounts = []; ways((b) => { Object.assign(b, { since, readAt }) }, ['console'])(r) })
+    const exact = (since: string, readAt: string) => round((r) => { r.accounts = []; r.accountsComplete.readAt = at(67, 1); ways((b) => { Object.assign(b, { since, readAt }) }, ['console'])(r) })
     expect(assessRound(exact('2026-12-29T01:07:00.000000001Z', '2026-12-29T01:07:00.000000001Z')).decision).toBe('owner-decision')
     hold(exact('2026-12-29T01:07:00.000000002Z', '2026-12-29T01:07:00.000000001Z'), 'BLOCKED_AFTER_READING')
   })
   it('a reading said to be of 1970 is a time like any other', () => {
     hold(round((r) => { r.accounts = []; ways((b) => { b.readAt = '1970-01-01T00:00:00Z' }, ['console'])(r) }), 'BLOCKED_AFTER_READING')
+  })
+  it('the list is not older than a block, also when it is empty', () => {
+    const listed = (since: string, readAt: string, only: readonly string[] = REOPENING, accounts: AccountReadings[] = []) => round((r) => { r.accounts = accounts; r.accountsComplete.readAt = readAt; ways((b) => { b.since = since }, only)(r) })
+    hold(listed(at(60), at(10)), 'LISTED_BEFORE_BLOCKED')
+    for (const way of REOPENING) hold(listed(at(60), at(10), [way]), 'LISTED_BEFORE_BLOCKED')
+    expect(assessRound(listed(at(60), at(60))).decision).toBe('owner-decision')
+    hold(listed('2026-12-29T01:00:00.000000001Z', '2026-12-29T01:00:00Z', ['console']), 'LISTED_BEFORE_BLOCKED')
+    hold(listed(at(60), '1970-01-01T00:00:00Z'), 'LISTED_BEFORE_BLOCKED')
+    // Without a closing the account does not count, with one the wait says it first
+    expect(assessRound(listed(at(60), at(10), REOPENING, [account('a', (a) => { a.closed = null })])).reasons).toEqual(['LISTED_BEFORE_BLOCKED'])
+    hold(listed(at(60), at(10), REOPENING, [account('a')]), 'WAY_BACK_OPEN', 'READ_TOO_EARLY')
   })
   it('an account without a closing is nothing to compare with either', () => {
     const result = assessRound(round((r) => { r.accounts = [account('a', (a) => { a.closed = null })]; ways((b) => { b.since = at(69) })(r) }))
@@ -236,6 +247,10 @@ describe('one check, made after the wait', () => {
   })
   it('no age is given when one of the readings has no valid time', () => {
     for (const readAt of ['before', at(71)]) expect(assessRound(round((r) => { r.api.readAt = readAt })).oldestReading).toBeNull()
+  })
+  it('nor when a needed reading is missing', () => {
+    for (const key of ['again', 'lastRefresh', 'history'] as const) expect(assessRound(round((r) => { r.accounts = [account('a', (a) => { a[key] = null })] })), key).toMatchObject({ decision: 'hold', oldestReading: null })
+    for (const way of REOPENING) expect(assessRound(round((r) => { r.blocked[way] = null })), way).toMatchObject({ decision: 'hold', oldestReading: null })
   })
   it('Tn is old on purpose and is not counted', () => {
     expect(assessRound(round((r) => { r.accounts = [account('a', (a) => { a.closed!.readAt = at(-20) })] })).oldestReading).toBe(4 * 60)

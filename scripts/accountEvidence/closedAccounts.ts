@@ -8,8 +8,8 @@
  * somebody already made. It has no network code, opens no account and changes
  * nothing, and its best answer hands the decision to the owner.
  *
- * What is missing or unclear is UNKNOWN, never PASS. A reading that contradicts
- * is FAIL. Readings from an emulator can never do more than show the logic works.
+ * What is missing or unclear is UNKNOWN, never PASS, and so are times that cannot
+ * be true together. A state that contradicts is FAIL. Readings from an emulator can never do more than show the logic works.
  *
  * How old a reading may be is not decided anywhere, so no age is refused here.
  * The result says how old the oldest one is, and the owner has to look at it.
@@ -89,8 +89,9 @@ const UNKNOWNS = {
   TIME_INVALID: 'A time is not valid, or lies after the assessment',
   ACCOUNTS_NOT_COMPLETE: 'It is not shown that these are all accounts that are off',
   ACCOUNTS_REPEATED: 'An account is listed twice',
-  WAY_BACK_OPEN: 'A way to turn an account on again is not shown to be blocked since before it was off',
+  WAY_BACK_OPEN: 'A way to turn an account on again is not shown to be blocked since it was off or earlier',
   BLOCKED_AFTER_READING: 'A way back was looked at before the time it is said to be blocked since, so nobody saw it blocked',
+  LISTED_BEFORE_BLOCKED: 'The list of accounts was read before a way back was blocked, so one that was turned on in between is not seen',
   LISTENER_NOT_TESTED: 'No listener test outside production',
   RULES_UNKNOWN: 'It is not known which rules are active',
   API_NOT_CONTAINED: 'The server API is not shown to be closed or safe',
@@ -186,7 +187,7 @@ export interface Assessment {
   reasons: Reason[]
   accounts: ReturnType<typeof assessAccount>[]
   /**
-   * Seconds since the oldest reading that has to hold now, null when one of them has no valid time.
+   * Seconds since the oldest reading that has to hold now, null when one of them is missing or has no valid time.
    * Not judged: no limit was decided. Tn is not one of them, and neither is the listener test
    */
   oldestReading: number | null
@@ -236,6 +237,7 @@ export function assessRound(r: Round): Assessment {
 
   // Blocked from before the first account was off, or it could have been on in between
   const closings = r.accounts.map(a => a.closed && parseUtc(a.closed.readAt)).filter(t => t !== null)
+  const listedAt = parseUtc(r.accountsComplete.readAt)
   for (const way of REOPENING) {
     const since = r.blocked[way]?.since
     const t = since === undefined ? null : parseUtc(since)
@@ -243,6 +245,8 @@ export function assessRound(r: Round): Assessment {
     if (t === null || now === null || t > now || closings.some(c => t > c)) reasons.add('WAY_BACK_OPEN')
     // By itself, not through the closings: without an account there is none to compare with (A3-581-01)
     else if (seenAt !== null && t > seenAt) reasons.add('BLOCKED_AFTER_READING')
+    // With a closing the list is later anyway: it is read after the wait
+    else if (listedAt !== null && t > listedAt) reasons.add('LISTED_BEFORE_BLOCKED')
   }
 
   // One check, after the wait of the last account: what was seen before it may have changed since
@@ -274,8 +278,8 @@ export function assessRound(r: Round): Assessment {
   if (!real) reasons.add('NOT_REAL')
 
   /** The age of the oldest of these times, or null when one is not valid or lies after the assessment */
-  const age = (times: string[]): number | null => {
-    const ages = times.map(x => parseUtc(x)).map(t => t === null || now === null || t > now ? null : now - t)
+  const age = (times: (string | undefined)[]): number | null => {
+    const ages = times.map(x => x === undefined ? null : parseUtc(x)).map(t => t === null || now === null || t > now ? null : now - t)
     return ages.includes(null) ? null : Number(ages.reduce<bigint>((a, b) => b! > a ? b! : a, 0n) / SECOND)
   }
   return {
@@ -283,7 +287,7 @@ export function assessRound(r: Round): Assessment {
     verdict: worst === 'PASS' && !real ? 'UNKNOWN' : worst,
     reasons: [...reasons],
     accounts,
-    oldestReading: age([...seen, ...r.accounts.flatMap(a => [a.again, a.lastRefresh, a.history].filter(x => x !== null))].map(x => x.readAt)),
+    oldestReading: age([...seen, ...REOPENING.map(way => r.blocked[way]), ...r.accounts.flatMap(a => [a.again, a.lastRefresh, a.history])].map(x => x?.readAt)),
     listenerAge: r.listener && age([r.listener.at]),
   }
 }

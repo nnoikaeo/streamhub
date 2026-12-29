@@ -18,9 +18,9 @@ So the normal rules return only when **every** account that is off is proven to 
 | History | Every change since Tn, read after the wait and not before the flags and the last token. Each explained, and **none that turned the account on**: an explanation does not help there, because a token may have been issued |
 | Ways back | The status route, reactivation, a new invitation, the Console and the Admin SDK, each blocked since Tn or earlier and seen so after the wait. It cannot be seen before it was blocked: `since` ≤ `readAt` ≤ the assessment, for every way and **also when no account is on the list** |
 | Listener | A test outside production: an open listener ends once its token has expired |
-| Rules and API | ER-1 or ER-2 is active, and the server API is closed or proven safe. Rules do not cover the Admin SDK. Both are read after the wait, and so is the proof that no account that is off is missing from the list |
+| Rules and API | ER-1 or ER-2 is active, and the server API is closed or proven safe. Rules do not cover the Admin SDK. Both are read after the wait, and so is the proof that no account that is off is missing from the list. That proof is never older than a block, **also when the list is empty** |
 
-What is missing or unclear is `UNKNOWN`, never `PASS`. What contradicts is `FAIL`. One account that is not proven holds everybody back. 65 minutes is one hour for the token and five of margin, a minimum and not proof in itself.
+What is missing or unclear is `UNKNOWN`, never `PASS`, and so are times that cannot be true together. A state that contradicts, such as an account that is on again, is `FAIL`. One account that is not proven holds everybody back. 65 minutes is one hour for the token and five of margin, a minimum and not proof in itself.
 
 | Decision | When |
 |---|---|
@@ -37,7 +37,7 @@ No limit was decided for how old a reading may be, so none is refused for its ag
 
 An age is `null` when a time it needs is missing, not valid or later than the assessment.
 
-An empty list is accepted when it is shown to be complete. Everything that is not about one account still has to hold: the ways back, the listener, the rules and the API.
+An empty list is accepted when it is shown to be complete. Everything that is not about one account still has to hold: the ways back, the listener, the rules and the API. The ways back stop an account from being turned on, not from being turned off. One that is turned off after the list was read is not on it, and only `oldestReading` hints at that.
 
 Whoever types the readings says which project they are of and when the assessment is. This file cannot check either.
 
