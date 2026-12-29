@@ -58,9 +58,9 @@ The order has to be: release committed, release frozen, candidate committed, the
 
 All four are needed. The first three say nothing about the artifact, whatever their time: without an `artifact-review` the result is `complete-checks` with `ARTIFACT_REVIEW_MISSING`.
 
-An `artifact-review` names the identity of the output. Commit, tree and lockfile are bound through it, because the stated artifact is compared with the candidate and the directory with the stated artifact. **Every new build voids it**: with other content it names another artifact (`EVIDENCE_OTHER_ARTIFACT`), and with the same content it is older than the build (`EVIDENCE_BEFORE_ARTIFACT`). The checks and the source review stay valid until the commit changes. A review at the very moment of the build is accepted, so state both times as exactly as they are known.
+An `artifact-review` names the identity of the output. Commit, tree and lockfile are bound through it, because the stated artifact is compared with the candidate and the directory with the stated artifact. **Every new build that the statement gives its own `builtAt` voids it**: with other content it names another artifact (`EVIDENCE_OTHER_ARTIFACT`), and with the same content it is older than the build (`EVIDENCE_BEFORE_ARTIFACT`). The checks and the source review stay valid until the commit changes. A review at the very moment of the build is accepted, so state both times as exactly as they are known: when `builtAt` has whole seconds, a review of the same second passes also when it was earlier.
 
-Schema 1 had one `review` that did not say what it was of. It is refused and is not converted: a person has to state which of the two the review was, and an artifact review has to be made after the build. No real statement was ever written with it.
+Schema 1 had one `review` that did not say what it was of. It is refused and is not converted: a person has to state which of the two the review was, and an artifact review has to be made after the build.
 
 RC-3 is also refused when another middleware runs before the closing one, or when an added test file has no test, skips tests or singles them out. A server bundle that is open for RC-3, or closed for RC-1, is refused whatever the statement says.
 
@@ -71,14 +71,14 @@ RC-3 is also refused when another middleware runs before the closing one, or whe
 | Code | Meaning |
 |---|---|
 | `FILES_NOT_SIGNED` | Whoever writes the statement can make it agree |
-| `CHECK_RESULTS_ONLY_STATED` | The results of CI and the reviews are copied by a person, not read from GitHub |
+| `CHECK_RESULTS_ONLY_STATED` | The results of CI and the reviews are copied by a person, not read from GitHub. Whether two reviews that are listed were two pieces of work cannot be told |
 | `ARTIFACT_ORIGIN_ONLY_STATED` | That a directory was built from the stated commit, and when, is a claim. A new build that is not stated as one is not seen |
 | `MAIN_ONLY_STATED` | Nobody asked GitHub whether the stated `main` is `main` now |
 | `CONTENT_NOT_JUDGED` | The closing file and the tests are found by name and text. Whether the middleware closes everything, and whether the tests show it, is for the review and the CI of the candidate |
 | `NOT_DEPLOYED` | Nothing was tried on Hosting, Functions or any project |
 | `LATER_CLIENT_CHANGES_DROPPED` | RC-1 only: the client also changed after PR-1c, and going back drops that as well |
 
-The identity is that of `.output` as built: names, sizes, content and link targets, not file modes. The deploy workflow then rewrites `package.json` in `.output/server`, installs packages again without a lockfile, and Google builds the function from that. **What runs in production is therefore not the artifact this identity names.**
+The identity is that of `.output` as built: names, sizes, content and link targets, not file modes and not empty directories. The deploy workflow then rewrites the package files in `.output/server` and installs packages, and Google installs them once more and builds the function from that. **What runs in production is therefore not the artifact this identity names.**
 
 ## Tests
 

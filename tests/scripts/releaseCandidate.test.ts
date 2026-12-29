@@ -387,6 +387,7 @@ describe('checks, review and order', () => {
       expect(at('2090-01-01T00:00:00.000000001Z', '2090-01-01T00:00:00.000000001Z').exit).toBe(EXIT.OWNER_DECISION)
       stops(at('2090-01-01T00:00:00.000000002Z', '2090-01-01T00:00:00.000000001Z'), 'EVIDENCE_BEFORE_ARTIFACT')
     })
+    it('a review from the future that is also of another artifact: the order is said first', () => stops(run((s) => { Object.assign(review(s), { at: '2090-01-03T00:00:00Z', artifact: 'a'.repeat(64) }) }), 'ORDER_INVALID'))
     it('a review from the future', () => stops(run((s) => { review(s).at = '2090-01-02T00:00:00.000000001Z' }), 'ORDER_INVALID'))
   })
 
