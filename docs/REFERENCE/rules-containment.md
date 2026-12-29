@@ -75,4 +75,4 @@ An operation and its approval have to match: `deploy ER-2` needs `rules:ER-2:ful
 
 ## Tests
 
-[rulesContainment.test.ts](../../tests/scripts/rulesContainment.test.ts) builds every paper from [one fixture](../../tests/scripts/fixtures/rulesContainment.ts). All ids, times and revisions in it are made up.
+[rulesContainment.test.ts](../../tests/scripts/rulesContainment.test.ts) has whole rounds and the command, and [rulesContainmentConditions.test.ts](../../tests/scripts/rulesContainmentConditions.test.ts) every condition by itself: whoever changes one adds the case that notices it. Both build every paper from [one fixture](../../tests/scripts/fixtures/rulesContainment.ts). All ids, times and revisions in it are made up.

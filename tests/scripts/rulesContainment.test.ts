@@ -446,7 +446,14 @@ describe('the command', () => {
     const f = files()
     const { '--approvals': _, ...missing } = f
     for (const x of [missing, { ...f, '--extra': 'x' }, { ...f, '--approval-sha256': 'x' }, { ...f, '--record': '--targets' }]) expect(command(x)).toMatchObject({ exit: 2, problem: 'ARGUMENTS_INVALID' })
+    // As many as there have to be, and one of them unknown or empty
+    for (const x of [{ ...missing, '--extra': 'x' }, { ...f, '--record': '' }]) expect(command(x)).toMatchObject({ exit: 2, problem: 'ARGUMENTS_INVALID' })
     expect(runContainment([...Object.entries(f).flat(), '--record', 'x'], repo.root, {}, NOW).exit).toBe(2)
+  })
+
+  it('explains itself only when the arguments are wrong', () => {
+    expect(runContainment([], repo.root, {}, NOW).err).toContain('Usage:')
+    expect(runContainment(Object.entries(files()).flat(), repo.root, { CI: 'true' }, NOW).err).toBe('')
   })
 
   it('refuses in CI', () => {
@@ -471,6 +478,25 @@ describe('the command', () => {
     for (const x of [at('link'), at('none'), at('empty'), at('large'), at('broken'), dir, inside]) expect(command({ ...f, '--record': x }), x).toMatchObject({ exit: 12, problem: 'FILE_REFUSED' })
     rmSync(inside)
     expect(command({ ...f, '--record': at('hard') })).toMatchObject({ exit: 12, problem: 'SAME_FILE_TWICE' })
+  })
+
+  it('reads a file up to its limit, and a log far beyond that', () => {
+    const f = files()
+    const text = readFileSync(join(dir, 'record'), 'utf8')
+    writeFileSync(join(dir, 'record'), text.padEnd(64 * 1024))
+    expect(command(f)).toMatchObject({ exit: 10, containment: FULL })
+    writeFileSync(join(dir, 'log'), readFileSync(good.names[2], 'utf8').padEnd(65 * 1024))
+    expect(command({ ...f, '--transcript': join(dir, 'log') }).problem).not.toBe('FILE_REFUSED')
+    // A mark before the text is part of the file, and no JSON
+    writeFileSync(join(dir, 'record'), `\uFEFF${text}`)
+    expect(command(f)).toMatchObject({ exit: 12, problem: 'RECORD_INVALID' })
+  })
+
+  it('stops when the log it read is not the one the rules tool saw', () => {
+    const f = files()
+    writeFileSync(join(dir, 'log'), `${readFileSync(good.names[2], 'utf8')}more\n`)
+    const asBefore: typeof runEvidence = () => ({ exit: 10, out: JSON.stringify(good.rules.json), err: '' })
+    expect(command({ ...f, '--transcript': join(dir, 'log') }, {}, asBefore)).toMatchObject({ exit: 12, problem: 'RULES_FILES_MISMATCH' })
   })
 
   it('stops when the rules tool saw another log, or does not answer, and repeats nothing it said', () => {
