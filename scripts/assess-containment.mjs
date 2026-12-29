@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Offline check of what one deploy of the emergency rules ER-2 means for containment (Phase 12, ER-EV-2).
+ * Offline check of what one deploy of the emergency rules means for containment (Phase 12, ER-EV-2).
  * Uses no network and no credential, and never deploys, closes or opens anything.
  *
  * Exit codes: 10 a candidate for full containment, the owner decides; 13 partial; 12 stop; 2 the
