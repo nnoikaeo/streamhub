@@ -965,6 +965,15 @@ SDK ฟังการเปลี่ยนแปลงจาก tab อื่�
 - ER-EV-1: ผลของ `rules:evidence` สำหรับ ER-1 และ ER-2 มี `CONTAINMENT_NOT_ASSESSED` ใน `limits` เพราะคำสั่งนี้ตรวจเฉพาะ deployment ไม่ได้ตรวจว่าควบคุมเหตุได้แล้ว decision, exit code และผลของ R-new ไม่เปลี่ยน และยังไม่มีเครื่องมือที่ประเมิน containment ([rules-evidence.md](../REFERENCE/rules-evidence.md#what-a-good-result-means))
 - ข้อกำหนดรายข้อ ข้อจำกัด และวิธีทดสอบอยู่ใน [emergency-rules.md](../REFERENCE/emergency-rules.md)
 
+### A3-Pre: เตรียม rollback candidate
+
+สถานะ: พัฒนาแบบ offline เท่านั้น เจ้าของอนุมัติช่วงแรกเมื่อ 29 ธ.ค. 2569 ยังไม่มี candidate ตัวจริง เพราะต้องสร้างจาก release commit ที่ตรึงแล้ว
+
+- RC-1 คือ client ก่อน PR-1c บน server ของ release ส่วน RC-3 คือ release ที่เพิ่ม middleware หนึ่งไฟล์เพื่อปิด API ทั้งสองเป็น Draft PR หัวข้อ DO NOT MERGE และห้ามเข้า `develop`
+- `npm run candidate:check` เทียบ candidate กับ release จาก git objects ไฟล์นอกรายการแม้ไฟล์เดียวทำให้หยุด แม้จะเขียนไว้ใน statement แล้ว หลักฐานที่ขาดไม่นับว่าผ่าน และไม่มี exit code 0
+- Workflow, `firebase.json` และการ deploy ปกติไม่เปลี่ยน ไม่มีสิ่งใดเรียกคำสั่งนี้เอง
+- รายการที่เปลี่ยนได้ รูปแบบ statement และข้อจำกัดอยู่ใน [release-candidates.md](../REFERENCE/release-candidates.md)
+
 ### มติที่ใช้แทนข้อเสนอเดิม
 
 | หัวข้อเดิม | ข้อกำหนดที่ใช้ |
