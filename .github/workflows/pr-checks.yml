@@ -47,8 +47,14 @@ jobs:
       - name: Prepare Nuxt types
         run: npx nuxi prepare
 
+      # From here to the end of the tests nothing is installed. The tests get no network, only loopback:
+      # docs/REFERENCE/ci-offline-tests.md
+      - name: Check that tests cannot reach a network
+        timeout-minutes: 3
+        run: bash scripts/ciOfflineSelfTest.sh
+
       - name: Run tests
-        run: npm test
+        run: bash scripts/ciOffline.sh 600 npm test
 
       - name: Lint
         run: npx eslint .

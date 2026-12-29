@@ -77,6 +77,8 @@ describe('.github/workflows — pull request CI', () => {
       const script = scripts[name]
       expect(script, `npm run ${name} has no script`).toBeDefined()
       if (!/firebase/.test(script!)) continue
+      // Fetches the emulator itself, with no project and no sign-in
+      if (name === 'emulators:download' && script === 'firebase setup:emulators:firestore') continue
       expect(script, `npm run ${name}`).toMatch(/^firebase emulators:exec\b/)
       expect(script, `npm run ${name}`).toMatch(/--project demo-[a-z0-9-]+(\s|$)/)
       expect(script, `npm run ${name}`).not.toMatch(/deploy|hosting:|functions:|--token|login|use\s/)
@@ -96,7 +98,7 @@ describe('.github/workflows — pull request CI', () => {
   it('pr-checks.yml runs the tests, lint, typechecks and build', () => {
     const src = uncommented(read('pr-checks.yml'))
     for (const cmd of [
-      'npm test',
+      'bash scripts/ciOffline.sh 600 npm test',
       'npx eslint .',
       'node_modules/.bin/vue-tsc --noEmit -p .nuxt/tsconfig.app.json',
       'node_modules/.bin/vue-tsc --noEmit -p .nuxt/tsconfig.server.json',
@@ -136,7 +138,7 @@ describe('.github/workflows/rules-emulator.yml — firestore.rules on the emulat
   })
 
   it('runs npm run test:rules, which runs vitest inside the Firestore emulator on demo-streamhub', () => {
-    expect(src()).toContain('run: npm run test:rules')
+    expect(src()).toContain('run: bash scripts/ciOffline.sh 600 npm run test:rules')
     const script: string = pkg().scripts['test:rules']
     expect(script).toMatch(/^firebase emulators:exec --only firestore /)
     expect(script).toMatch(/--project demo-streamhub /)
@@ -145,6 +147,33 @@ describe('.github/workflows/rules-emulator.yml — firestore.rules on the emulat
 
   it('pins @firebase/rules-unit-testing to an exact version', () => {
     expect(pkg().devDependencies['@firebase/rules-unit-testing']).toMatch(/^\d+\.\d+\.\d+$/)
+  })
+})
+
+describe('.github/workflows — tests of a pull request have no network', () => {
+  const lines = (f: string) => uncommented(read(f)).split('\n')
+  const at = (f: string, text: string) => {
+    const found = lines(f).flatMap((l, i) => l.includes(text) ? [i] : [])
+    expect(found, `${f}: ${text}`).toHaveLength(1)
+    return found[0]!
+  }
+
+  it('every step that starts a test runner goes through scripts/ciOffline.sh', () => {
+    const tests = files.filter(f => runsOnPullRequest(read(f))).flatMap(f => lines(f).filter(l => /npm (run )?test\b|vitest/.test(l)))
+    expect(tests.map(l => l.trim())).toEqual(['run: bash scripts/ciOffline.sh 600 npm test', 'run: bash scripts/ciOffline.sh 600 npm run test:rules'])
+  })
+  it('everything is installed before, and the guard is checked on the runner itself before it is relied on', () => {
+    expect(at('pr-checks.yml', 'run: npm ci')).toBeLessThan(at('pr-checks.yml', 'ciOfflineSelfTest.sh'))
+    expect(at('pr-checks.yml', 'ciOfflineSelfTest.sh')).toBeLessThan(at('pr-checks.yml', 'npm test'))
+    for (const install of ['run: npm ci', 'npm install --global', 'uses: actions/cache', 'run: npm run emulators:download']) {
+      expect(at(RULES_WORKFLOW, install)).toBeLessThan(at(RULES_WORKFLOW, 'npm run test:rules'))
+    }
+  })
+  it('nothing lets such a step fail quietly', () => {
+    for (const f of ['pr-checks.yml', RULES_WORKFLOW]) expect(lines(f).join('\n')).not.toMatch(/continue-on-error|\|\| true|if: always/)
+  })
+  it('the guard has less time than the job, so it is what stops a test that hangs', () => {
+    for (const f of ['pr-checks.yml', RULES_WORKFLOW]) expect(Number(read(f).match(/^ {4}timeout-minutes: (\d+)$/m)![1])).toBeGreaterThan(10)
   })
 })
 
