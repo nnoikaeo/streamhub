@@ -63,13 +63,13 @@ export class CandidateRepo {
       const [letter, path] = l.split('\t') as [keyof typeof names, string]
       return { path, change: names[letter], blob: letter === 'D' ? null : git('rev-parse', `${source}:${path}`) }
     })
-    const passed = (kind: 'check' | 'review', name: string) => ({ kind, name, commit: source, result: 'passed' as const, at: LATER })
+    const passed = (kind: 'check' | 'source-review', name: string) => ({ kind, name, commit: source, artifact: null, result: 'passed' as const, at: LATER })
     return {
       schema: SCHEMA, candidate, project: PROJECT, main: this.anchor,
       release: { commit: this.release, tree: git('rev-parse', `${this.release}^{tree}`), frozenAt: new Date(Number(git('show', '-s', '--format=%ct', this.release)) * 1000).toISOString() },
       source: { commit: source, tree: git('rev-parse', `${source}^{tree}`) },
       changes, artifact: null,
-      evidence: [passed('check', 'checks'), passed('check', 'rules'), passed('review', 'independent')],
+      evidence: [passed('check', 'checks'), passed('check', 'rules'), passed('source-review', 'independent')],
     }
   }
 

@@ -78,6 +78,8 @@ const PROBLEMS = {
   EVIDENCE_FAILED: 'A check or review did not pass',
   EVIDENCE_DUPLICATE: 'The same check or review is stated twice',
   EVIDENCE_UNKNOWN: 'A check that is not one of the required ones is stated',
+  EVIDENCE_OTHER_ARTIFACT: 'An artifact review is of another build output than the stated one, or none is stated',
+  EVIDENCE_BEFORE_ARTIFACT: 'An artifact review is older than the build it is said to be of',
   ORDER_INVALID: 'The times run backwards, or lie in the future',
   UNEXPECTED: 'Unexpected error, details withheld because they may contain data',
 } as const
@@ -94,7 +96,7 @@ export class CandidateError extends Error {
 export const describeProblem = (code: ProblemCode): string => PROBLEMS[code]
 
 /** What is still open. None of these is a contradiction, and none of them is a pass */
-export type OpenCode = 'ARTIFACT_NOT_STATED' | 'ARTIFACT_NOT_READ' | 'CHECK_MISSING' | 'REVIEW_MISSING'
+export type OpenCode = 'ARTIFACT_NOT_STATED' | 'ARTIFACT_NOT_READ' | 'CHECK_MISSING' | 'SOURCE_REVIEW_MISSING' | 'ARTIFACT_REVIEW_MISSING'
 
 /** What no result says */
 export const LIMITS = ['FILES_NOT_SIGNED', 'CHECK_RESULTS_ONLY_STATED', 'ARTIFACT_ORIGIN_ONLY_STATED', 'MAIN_ONLY_STATED', 'CONTENT_NOT_JUDGED', 'NOT_DEPLOYED'] as const
@@ -117,7 +119,19 @@ export interface ArtifactStatement {
   sha256: string
 }
 
-export interface Evidence { kind: 'check' | 'review', name: string, commit: string, result: 'passed' | 'failed', at: string }
+/**
+ * `check` and `source-review` are about the commit: they may be older than the build and say
+ * nothing about it. `artifact-review` is about one build output, named by its identity.
+ */
+export interface Evidence {
+  kind: 'check' | 'source-review' | 'artifact-review'
+  name: string
+  commit: string
+  /** The `sha256` of the build output that was reviewed; null for the other two kinds */
+  artifact: string | null
+  result: 'passed' | 'failed'
+  at: string
+}
 
 export interface Statement {
   candidate: CandidateName
@@ -130,8 +144,9 @@ export interface Statement {
   evidence: Evidence[]
 }
 
-export const SCHEMA = 'release-candidate/1'
+export const SCHEMA = 'release-candidate/2'
 const SHA1 = /^[0-9a-f]{40}$/
+const SHA256 = /^[0-9a-f]{64}$/
 /** Plain relative paths: nothing absolute, no `.` or `..` part, no control character */
 const PATH = /^(?!\/)(?!(?:.*\/)?\.{1,2}(?:\/|$))[^\p{Cc}\\]{1,300}(?<!\/)$/u
 
@@ -172,11 +187,15 @@ export function parseStatement(file: string): Statement {
     }, 200),
     artifact: orNull(v => fields(v, {
       commit: sha1, tree: sha1, lockfile: sha1, node: text(/^v\d{1,3}\.\d{1,3}\.\d{1,3}$/), builtAt: time,
-      files: n => Number.isInteger(n) && (n as number) > 0 ? n as number : refuse(), sha256: text(/^[0-9a-f]{64}$/),
+      files: n => Number.isInteger(n) && (n as number) > 0 ? n as number : refuse(), sha256: text(SHA256),
     })),
-    evidence: listOf(v => fields(v, {
-      kind: text(/^(?:check|review)$/), name: text(/^[a-z][a-z0-9-]{0,39}$/), commit: sha1, result: text(/^(?:passed|failed)$/), at: time,
-    }) as Evidence, 20),
+    evidence: listOf((v): Evidence => {
+      const e = fields(v, {
+        kind: text(/^(?:check|source-review|artifact-review)$/), name: text(/^[a-z][a-z0-9-]{0,39}$/), commit: sha1,
+        artifact: orNull(text(SHA256)), result: text(/^(?:passed|failed)$/), at: time,
+      })
+      return (e.kind === 'artifact-review') === (e.artifact !== null) ? e as Evidence : refuse()
+    }, 20),
   })
   if (new Set(s.changes.map(c => c.path)).size !== s.changes.length) throw new CandidateError('CHANGE_LISTED_TWICE')
   return s

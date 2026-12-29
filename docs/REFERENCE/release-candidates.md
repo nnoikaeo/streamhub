@@ -22,7 +22,7 @@ npm run candidate:artifact -- --artifact <DIR> [--list]
 
 | Exit | Decision | Meaning |
 |---|---|---|
-| 10 | `owner-decision` | Source, artifact, checks and review agree. The owner decides |
+| 10 | `owner-decision` | Source, artifact, checks and both reviews agree. The owner decides |
 | 11 | `complete-checks` | Nothing contradicts; `open` lists what is missing |
 | 12 | `stop` | Something does not agree or is not allowed. `problem` has the code |
 | 2 | | The arguments |
@@ -35,7 +35,7 @@ Strict JSON. Every field is required, and an unknown or repeated one is refused.
 
 | Field | Content |
 |---|---|
-| `schema` | `release-candidate/1` |
+| `schema` | `release-candidate/2` |
 | `candidate` | `RC-1` or `RC-3` |
 | `project` | Has to equal `--expected-project` |
 | `main` | The commit of `main`. It has to be an ancestor of the release, so `develop` goes into `main` with a merge commit, not a squash |
@@ -43,9 +43,24 @@ Strict JSON. Every field is required, and an unknown or repeated one is refused.
 | `source` | `commit`, `tree` of the candidate. It is made from the release alone, without merges |
 | `changes` | Every changed file: `path`, `change` (`added`, `modified`, `deleted`), `blob` (`null` when deleted) |
 | `artifact` | `commit`, `tree`, `lockfile` (blob of `package-lock.json`), `node`, `builtAt`, `files`, `sha256`; or `null` |
-| `evidence` | A list of `kind` (`check` or `review`), `name`, `commit`, `result` (`passed` or `failed`), `at`. Needed: the checks `checks` and `rules`, and one review, all on the candidate's own commit |
+| `evidence` | A list of `kind`, `name`, `commit`, `artifact`, `result` (`passed` or `failed`), `at`, all on the candidate's own commit. See below for what is needed |
 
-The order has to be: release committed, release frozen, candidate committed, then built, checked and reviewed.
+The order has to be: release committed, release frozen, candidate committed, then everything else, and nothing after now.
+
+### What each piece of evidence is about
+
+| `kind` | Is about | `artifact` | Against the build |
+|---|---|---|---|
+| `check` named `checks` | The source: tests, lint, types and a build of its own that is thrown away | `null` | May be older |
+| `check` named `rules` | `firestore.rules` of the commit, on the emulator | `null` | May be older |
+| `source-review` | The difference between release and candidate | `null` | May be older |
+| `artifact-review` | One build output: that it was built from this commit, tree and lockfile, and what is in it | Its `sha256` | Not older than `builtAt` |
+
+All four are needed. The first three say nothing about the artifact, whatever their time: without an `artifact-review` the result is `complete-checks` with `ARTIFACT_REVIEW_MISSING`.
+
+An `artifact-review` names the identity of the output. Commit, tree and lockfile are bound through it, because the stated artifact is compared with the candidate and the directory with the stated artifact. **Every new build voids it**: with other content it names another artifact (`EVIDENCE_OTHER_ARTIFACT`), and with the same content it is older than the build (`EVIDENCE_BEFORE_ARTIFACT`). The checks and the source review stay valid until the commit changes. A review at the very moment of the build is accepted, so state both times as exactly as they are known.
+
+Schema 1 had one `review` that did not say what it was of. It is refused and is not converted: a person has to state which of the two the review was, and an artifact review has to be made after the build. No real statement was ever written with it.
 
 RC-3 is also refused when another middleware runs before the closing one, or when an added test file has no test, skips tests or singles them out. A server bundle that is open for RC-3, or closed for RC-1, is refused whatever the statement says.
 
@@ -56,8 +71,8 @@ RC-3 is also refused when another middleware runs before the closing one, or whe
 | Code | Meaning |
 |---|---|
 | `FILES_NOT_SIGNED` | Whoever writes the statement can make it agree |
-| `CHECK_RESULTS_ONLY_STATED` | The results of CI and the review are copied by a person, not read from GitHub |
-| `ARTIFACT_ORIGIN_ONLY_STATED` | That a directory was built from the stated commit is a claim |
+| `CHECK_RESULTS_ONLY_STATED` | The results of CI and the reviews are copied by a person, not read from GitHub |
+| `ARTIFACT_ORIGIN_ONLY_STATED` | That a directory was built from the stated commit, and when, is a claim. A new build that is not stated as one is not seen |
 | `MAIN_ONLY_STATED` | Nobody asked GitHub whether the stated `main` is `main` now |
 | `CONTENT_NOT_JUDGED` | The closing file and the tests are found by name and text. Whether the middleware closes everything, and whether the tests show it, is for the review and the CI of the candidate |
 | `NOT_DEPLOYED` | Nothing was tried on Hosting, Functions or any project |

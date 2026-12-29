@@ -68,11 +68,25 @@ function checkEvidence(s: Statement, policy: Policy): OpenCode[] {
   }
   const open: OpenCode[] = []
   if (!policy.checks.every(name => seen.has(`check ${name}`))) open.push('CHECK_MISSING')
-  if (!s.evidence.some(e => e.kind === 'review')) open.push('REVIEW_MISSING')
+  if (!s.evidence.some(e => e.kind === 'source-review')) open.push('SOURCE_REVIEW_MISSING')
+  if (!s.evidence.some(e => e.kind === 'artifact-review')) open.push('ARTIFACT_REVIEW_MISSING')
   return open
 }
 
-/** The release committed, then frozen, then the candidate committed, then built, checked and reviewed; nothing after now */
+/**
+ * An artifact review holds for one build only: the stated identity, and not from before that build.
+ * Commit, tree and lockfile come with it, because `checkArtifact` compares the artifact with the source.
+ */
+function checkArtifactReviews(s: Statement): void {
+  for (const e of s.evidence) {
+    if (e.kind !== 'artifact-review') continue
+    if (e.artifact !== s.artifact?.sha256) throw new CandidateError('EVIDENCE_OTHER_ARTIFACT')
+    // A build that was repeated has a later time, also when its content came out the same
+    if (parseUtc(e.at)! < parseUtc(s.artifact!.builtAt)!) throw new CandidateError('EVIDENCE_BEFORE_ARTIFACT')
+  }
+}
+
+/** The release committed, then frozen, then the candidate committed, then everything else; nothing after now */
 function checkOrder(s: Statement, facts: SourceFacts, now: string): void {
   const at = (value: string) => parseUtc(value)!
   const committed = at(facts.committedAt)
@@ -95,6 +109,7 @@ export function runCheck(argv: readonly string[], root: string, options: Options
     const identity = directory === undefined ? null : identify(directory)
     const open = [...checkArtifact(s, facts, identity), ...checkEvidence(s, policy)]
     checkOrder(s, facts, now)
+    checkArtifactReviews(s)
     const decision = open.length ? 'complete-checks' : 'owner-decision'
     const body = {
       decision, problem: null, candidate: s.candidate,

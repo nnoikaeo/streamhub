@@ -31,12 +31,13 @@ const rc3 = (edit: Edit = () => {}) => edited(r.statement('RC-3', r.closed()), e
 const rc1 = (edit: Edit = () => {}) => edited(r.statement('RC-1', r.restored()), edit)
 const stops = (result: ReturnType<typeof check>, problem: string) => expect(result).toMatchObject({ exit: EXIT.STOP, decision: 'stop', problem })
 
-/** A statement with a build output that matches it */
+/** A statement with a build output that matches it, and a review of that output */
 function complete(kind: 'RC-1' | 'RC-3', edit: Edit = () => {}) {
   const s = kind === 'RC-3' ? rc3() : rc1()
   const directory = r.output(`out-${kind}`, kind === 'RC-3' ? CLOSING : 'open\n')
   const { files, sha256 } = identify(directory)
   s.artifact = { commit: s.source.commit, tree: s.source.tree, lockfile: r.repo.git('rev-parse', 'HEAD:package-lock.json'), node: 'v22.1.0', builtAt: LATER, files, sha256 }
+  s.evidence.push({ kind: 'artifact-review', name: 'independent', commit: s.source.commit, artifact: sha256, result: 'passed', at: LATER })
   return { s: edited(s, edit), directory }
 }
 
@@ -58,10 +59,11 @@ describe('a candidate that is what it should be', () => {
 
 describe('missing evidence stays open and is never a pass', () => {
   it.each<[string, Edit, string[]]>([
-    ['no artifact', (s) => { s.artifact = null }, ['ARTIFACT_NOT_STATED']],
-    ['no evidence at all', (s) => { s.evidence = [] }, ['CHECK_MISSING', 'REVIEW_MISSING']],
+    ['no artifact', (s) => { s.artifact = null; s.evidence.pop() }, ['ARTIFACT_NOT_STATED', 'ARTIFACT_REVIEW_MISSING']],
+    ['no evidence at all', (s) => { s.evidence = [] }, ['CHECK_MISSING', 'SOURCE_REVIEW_MISSING', 'ARTIFACT_REVIEW_MISSING']],
     ['one check of two', (s) => { s.evidence = s.evidence.filter(e => e.name !== 'rules') }, ['CHECK_MISSING']],
-    ['no review', (s) => { s.evidence = s.evidence.filter(e => e.kind !== 'review') }, ['REVIEW_MISSING']],
+    ['no review of the source', (s) => { s.evidence = s.evidence.filter(e => e.kind !== 'source-review') }, ['SOURCE_REVIEW_MISSING']],
+    ['no review of the build output', (s) => { s.evidence = s.evidence.filter(e => e.kind !== 'artifact-review') }, ['ARTIFACT_REVIEW_MISSING']],
   ])('%s', (_name, edit, open) => {
     const { s, directory } = complete('RC-3', edit)
     expect(check(s, { artifact: directory })).toMatchObject({ exit: EXIT.COMPLETE_CHECKS, decision: 'complete-checks', open })
@@ -253,7 +255,7 @@ describe('the statement against the source', () => {
 
 describe('artifact', () => {
   it.each<[string, Edit, string]>([
-    ['another content', (s) => { s.artifact!.sha256 = 'a'.repeat(64) }, 'ARTIFACT_MISMATCH'],
+    ['another content', (s) => { s.artifact!.sha256 = s.evidence[3]!.artifact = 'a'.repeat(64) }, 'ARTIFACT_MISMATCH'],
     ['another number of files', (s) => { s.artifact!.files++ }, 'ARTIFACT_MISMATCH'],
     ['another commit', (s) => { s.artifact!.commit = s.release.commit }, 'ARTIFACT_OTHER_SOURCE'],
     ['another tree', (s) => { s.artifact!.tree = s.release.tree }, 'ARTIFACT_OTHER_SOURCE'],
@@ -342,6 +344,52 @@ describe('checks, review and order', () => {
     stops(check(s, { artifact: directory }), problem)
   })
 
+  // Codex, A3-580-01: everything was checked on 1 January, and the artifact was built on 2 January
+  describe.each(['RC-1', 'RC-3'] as const)('%s: a review of the build output holds for that build only', (kind) => {
+    const review = (s: Statement) => s.evidence[3]!
+    const run = (edit: Edit, now = NOW) => { const { s, directory } = complete(kind, edit); return check(s, { artifact: directory, now }) }
+
+    it('built after every review: a stop, never the owner', () => {
+      stops(run((s) => { s.artifact!.builtAt = NOW }), 'EVIDENCE_BEFORE_ARTIFACT')
+    })
+    it('built after the checks and the source review, with no review of the build: open', () => {
+      expect(run((s) => { s.artifact!.builtAt = NOW; s.evidence.pop() })).toMatchObject({ exit: EXIT.COMPLETE_CHECKS, decision: 'complete-checks', open: ['ARTIFACT_REVIEW_MISSING'] })
+    })
+    it('checks and source review before the build, artifact review after it: complete', () => {
+      expect(run((s) => { s.artifact!.builtAt = '2090-01-01T12:00:00Z'; review(s).at = '2090-01-01T13:00:00Z' })).toMatchObject({ exit: EXIT.OWNER_DECISION, open: [] })
+    })
+    it('built again with the same content: the old review does not hold', () => {
+      stops(run((s) => { review(s).at = '2090-01-01T01:00:00Z'; s.artifact!.builtAt = '2090-01-01T02:00:00Z' }), 'EVIDENCE_BEFORE_ARTIFACT')
+    })
+    it('built again with other content, or another output in its place', () => {
+      const { s, directory } = complete(kind)
+      const other = r.output(`other-${kind}`, kind === 'RC-3' ? CLOSING : 'open\n', 'other page\n')
+      stops(check(s, { artifact: other }), 'ARTIFACT_MISMATCH')
+      const { files, sha256 } = identify(other)
+      Object.assign(s.artifact!, { files, sha256 })
+      stops(check(s, { artifact: other }), 'EVIDENCE_OTHER_ARTIFACT')
+      stops(check(s, { artifact: directory }), 'ARTIFACT_MISMATCH')
+    })
+    it('a review of another output, or of an artifact that is not stated', () => {
+      stops(run((s) => { review(s).artifact = 'a'.repeat(64) }), 'EVIDENCE_OTHER_ARTIFACT')
+      stops(run((s) => { s.artifact = null }), 'EVIDENCE_OTHER_ARTIFACT')
+    })
+    it('a review on another commit, one that failed, and one stated twice', () => {
+      stops(run((s) => { review(s).commit = s.release.commit }), 'EVIDENCE_OTHER_COMMIT')
+      stops(run((s) => { review(s).result = 'failed' }), 'EVIDENCE_FAILED')
+      stops(run((s) => { s.evidence.push({ ...review(s) }) }), 'EVIDENCE_DUPLICATE')
+    })
+    it('one good review does not cover for another that is too old', () => {
+      stops(run((s) => { s.artifact!.builtAt = '2090-01-01T12:00:00Z'; review(s).at = NOW; s.evidence.push({ ...review(s), name: 'second', at: LATER }) }), 'EVIDENCE_BEFORE_ARTIFACT')
+    })
+    it('compares to the nanosecond; the same moment is not before', () => {
+      const at = (built: string, reviewed: string) => run((s) => { s.artifact!.builtAt = built; review(s).at = reviewed })
+      expect(at('2090-01-01T00:00:00.000000001Z', '2090-01-01T00:00:00.000000001Z').exit).toBe(EXIT.OWNER_DECISION)
+      stops(at('2090-01-01T00:00:00.000000002Z', '2090-01-01T00:00:00.000000001Z'), 'EVIDENCE_BEFORE_ARTIFACT')
+    })
+    it('a review from the future', () => stops(run((s) => { review(s).at = '2090-01-02T00:00:00.000000001Z' }), 'ORDER_INVALID'))
+  })
+
   it('a candidate committed after now', () => stops(check(rc3((s) => { s.evidence = [] }), { now: '2021-01-01T00:00:00Z' }), 'ORDER_INVALID'))
 })
 
@@ -350,7 +398,13 @@ describe('the form of the statement', () => {
     ['an unknown field', (s) => { s.approved = true }],
     ['a missing field', (s) => { delete (s as Partial<Statement>).main }],
     ['an unknown field inside', (s) => { Object.assign(s.release, { note: 'x' }) }],
-    ['another schema', (s) => { s.schema = 'release-candidate/2' }],
+    ['another schema', (s) => { s.schema = 'release-candidate/3' }],
+    ['the first schema, where a review did not say what it was of', (s) => { s.schema = 'release-candidate/1' }],
+    ['a review that does not say what it is of', (s) => { s.evidence[2]!.kind = 'review' as 'check' }],
+    ['an artifact review without the artifact', (s) => { s.evidence[2]!.kind = 'artifact-review' }],
+    ['a source review that names an artifact', (s) => { s.evidence[2]!.artifact = 'a'.repeat(64) }],
+    ['a check that names an artifact', (s) => { s.evidence[0]!.artifact = 'a'.repeat(64) }],
+    ['evidence without the artifact field', (s) => { delete (s.evidence[0] as Partial<Statement['evidence'][0]>).artifact }],
     ['another candidate', (s) => { s.candidate = 'RC-2' as 'RC-1' }],
     ['a short commit', (s) => { s.source.commit = s.source.commit.slice(0, 7) }],
     ['a branch name', (s) => { s.main = 'main' }],
@@ -365,7 +419,7 @@ describe('the form of the statement', () => {
     ['no files', (s) => { s.artifact = { commit: s.source.commit, tree: s.source.tree, lockfile: s.source.tree, node: 'v22.1.0', builtAt: LATER, files: 0, sha256: 'a'.repeat(64) } }],
   ])('%s', (_name, edit) => stops(check(rc3(edit)), 'STATEMENT_INVALID'))
 
-  it.each([['nothing', ' '], ['no JSON', '{'], ['a list', '[]'], ['null', 'null'], ['a field given twice', '{"schema":"release-candidate/1","schema":"release-candidate/1"}']])('%s', (_name, raw) => {
+  it.each([['nothing', ' '], ['no JSON', '{'], ['a list', '[]'], ['null', 'null'], ['a field given twice', '{"schema":"release-candidate/2","schema":"release-candidate/2"}']])('%s', (_name, raw) => {
     stops(check({}, { raw }), 'STATEMENT_INVALID')
   })
 
@@ -416,4 +470,3 @@ describe('the command', () => {
     expect(uses.filter(f => /^\.github\/|firebase\.json|\.sh$/.test(f))).toEqual([])
   })
 })
-
