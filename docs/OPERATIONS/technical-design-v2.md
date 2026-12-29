@@ -345,7 +345,7 @@ Residual risks ที่ Emulator และข้อมูลสังเคร�
   - ยังไม่ได้ทดสอบ: Safari, Firefox, มือถือ, Moderator เก็บถาวรผ่านหน้าเว็บ, การแสดงรายงานในกรอบ และทุกขั้นบน production รายละเอียดอยู่ใน TC 3.2.20 ของ [manual-test-plan.md](manual-test-plan.md) ซึ่งยังรอตรวจหลัง release
 - **ข้อจำกัดที่ยังมี:**
   - Firebase Console และ Admin SDK ไม่อยู่ใต้ client rules จึงยังลบได้ PR นี้ไม่ได้ปิดการลบทุกทาง
-  - client ยังเขียนทับเอกสารแดชบอร์ดและโฟลเดอร์ได้จนถึง R1 รวมถึงเขียนทับด้วยเอกสารว่าง, แก้ `isActive` ของโฟลเดอร์ตรง และบัญชี Admin หรือ Moderator ที่ถูกปิดแล้ว (KR-2)
+  - client ยังเขียนทับเอกสารแดชบอร์ดและโฟลเดอร์ได้จนถึง R1 รวมถึงเขียนทับด้วยเอกสารว่าง, แก้ `isActive` ของโฟลเดอร์ตรง และบัญชี Admin หรือ Moderator ที่ถูกปิดแล้ว (KR-2 ปิดใน `firestore.rules` แล้ว มีผลเมื่อ deploy rules)
   - การมอบหมายผู้ดูแลโฟลเดอร์ยังเขียนจาก client
   - การเก็บถาวรยังไม่ปิดการเปิดรายงานผ่าน iframe ทุกทาง: PR-1a (#567 บน `develop`) ปิดการเปิดใหม่ของผู้ที่ไม่ใช่ Admin แล้ว รายงานที่เปิดค้างอยู่ยังใช้ต่อได้ (B4)
   - Unarchive เฉพาะ Admin ยังไม่ได้ทำ
@@ -954,6 +954,14 @@ SDK ฟังการเปลี่ยนแปลงจาก tab อื่�
 
 เจ้าของอนุมัติย้อนหลังให้แก้ [firebase.ts](../../app/plugins/firebase.ts) เฉพาะเรื่อง[การรับรู้ข้าม tab](#การรับรู้ข้าม-tab) ไม่รวม plugin อื่น
 
+### E4-T: บัญชีที่ปิดก่อนคืน Rules ปกติ
+
+สถานะ: ตรรกะและ tests แบบ offline เท่านั้น เจ้าของอนุมัติเมื่อ 29 ธ.ค. 2569 ยังไม่เคยอ่านบัญชีจริง และผลจากข้อมูลสังเคราะห์หรือ emulator ไม่นับเป็น operational acceptance
+
+- `firestore.rules` ไม่ตรวจ revocation จึงต้องพิสูจน์ก่อนว่าทุกบัญชีที่ปิดไม่มี token ที่ยังใช้ได้ หลักฐานที่ขาดหรือไม่ชัดเป็น `UNKNOWN` และบัญชีเดียวที่ไม่ผ่านทำให้ต้องคง ER-1 หรือ ER-2 ไว้
+- ผลดีที่สุดคือส่งให้เจ้าของตัดสิน ข้อมูลจาก emulator ได้ไม่เกิน `synthetic-only`
+- เงื่อนไข test plan และส่วนที่ต้องใช้ project จริงอยู่ใน [closed-accounts.md](../REFERENCE/closed-accounts.md)
+
 ### A4-ER: Emergency Firestore Rules
 
 สถานะ: พัฒนาและทดสอบกับ emulator ในเครื่องเท่านั้น เจ้าของอนุมัติเฉพาะการพัฒนาแบบ offline เมื่อ 28 ธ.ค. 2569 ยังไม่เคย deploy กับ project ใด และการใช้จริงแต่ละครั้งต้องขออนุมัติแยก
@@ -965,6 +973,15 @@ SDK ฟังการเปลี่ยนแปลงจาก tab อื่�
 - ER-EV-1: ผลของ `rules:evidence` สำหรับ ER-1 และ ER-2 มี `CONTAINMENT_NOT_ASSESSED` ใน `limits` เพราะคำสั่งนี้ตรวจเฉพาะ deployment ไม่ได้ตรวจว่าควบคุมเหตุได้แล้ว decision, exit code และผลของ R-new ไม่เปลี่ยน และยังไม่มีเครื่องมือที่ประเมิน containment ([rules-evidence.md](../REFERENCE/rules-evidence.md#what-a-good-result-means))
 - ข้อกำหนดรายข้อ ข้อจำกัด และวิธีทดสอบอยู่ใน [emergency-rules.md](../REFERENCE/emergency-rules.md)
 
+### A3-Pre: เตรียม rollback candidate
+
+สถานะ: พัฒนาแบบ offline เท่านั้น เจ้าของอนุมัติช่วงแรกเมื่อ 29 ธ.ค. 2569 ยังไม่มี candidate ตัวจริง เพราะต้องสร้างจาก release commit ที่ตรึงแล้ว
+
+- RC-1 คือ client ก่อน PR-1c บน server ของ release ส่วน RC-3 คือ release ที่เพิ่ม middleware หนึ่งไฟล์เพื่อปิด API ทั้งสองเป็น Draft PR หัวข้อ DO NOT MERGE และห้ามเข้า `develop`
+- `npm run candidate:check` เทียบ candidate กับ release จาก git objects ไฟล์นอกรายการแม้ไฟล์เดียวทำให้หยุด แม้จะเขียนไว้ใน statement แล้ว หลักฐานที่ขาดไม่นับว่าผ่าน และไม่มี exit code 0
+- Workflow, `firebase.json` และการ deploy ปกติไม่เปลี่ยน ไม่มีสิ่งใดเรียกคำสั่งนี้เอง
+- รายการที่เปลี่ยนได้ รูปแบบ statement และข้อจำกัดอยู่ใน [release-candidates.md](../REFERENCE/release-candidates.md)
+
 ### มติที่ใช้แทนข้อเสนอเดิม
 
 | หัวข้อเดิม | ข้อกำหนดที่ใช้ |
@@ -973,6 +990,20 @@ SDK ฟังการเปลี่ยนแปลงจาก tab อื่�
 | §4.5–4.8, §5 | ช่วงแรกใช้ Archive เป็นหลัก เฉพาะ Admin จัดการ grants ส่วน Moderator archive ได้ในขอบเขตพร้อม audit แต่ยังแก้ restrictions, inheritance หรือย้าย folder ไม่ได้ ย้ายการมอบหมาย Moderator ไป Server และแยก PR ปิด Hard Delete ของ users, dashboards และ folders (รวมโฟลเดอร์ว่าง) ชั่วคราวทั้ง UI และ Rules ก่อน R1 (มติ 24 ธ.ค. 2569 ขยายจากเดิมที่ปิดเฉพาะ User Delete) แทนข้อความ "users delete ยังเป็น client" ใน §4.8, §5 และ V7 |
 | §4.9 | ใช้ A9 สำหรับ session และ token ที่ออกแล้ว ส่วน server ยึด [PR-1b as built](#pr-1b-as-built) รวมรายการ route ที่ตรวจ revocation, ผลของ revoke และเงื่อนไขของคำตอบ 200 ส่วน client ยึด [PR-1c as built](#pr-1c-as-built) |
 | §7, §9–12 | เลือก Full Scope ประเมินกำหนดการใหม่หลัง 5 PR แรก วันที่ในต้นฉบับเป็นเพียงข้อเสนอ Pilot ผู้ใช้จริงข้ามบริษัทต้องรอ B และ R2 |
+
+### KR-1 และ KR-2: อ่านและใช้ role ได้เฉพาะบัญชีที่ active
+
+สถานะ: พัฒนาบน Draft PR เท่านั้น ยังไม่ deploy เจ้าของอนุมัติการพัฒนาเมื่อ 29 ธ.ค. 2569
+
+- เป็นสองส่วนแรกของ R1: การอ่านต้องมี active profile และ helper ของ role ตรวจ `isActive` ส่วนที่เหลือของ R1 (ปิดการเขียน `dashboards` และ `folders` จาก client และเปิดอ่าน `system/maintenance`) ยังไม่ทำ
+- `isActive()` ใน `firestore.rules` ถือว่า active เมื่อโปรไฟล์ของบัญชีนั้นมี `isActive` เป็น boolean `true` เท่านั้น ใช้กับการอ่าน `folders`, `dashboards`, `companies`, `regions`, `groups`, `tags` และใช้ใน `isAdmin()` กับ `isModerator()`
+- ข้อยกเว้นมีสองข้อตามเดิม: `users/{self}` และคำเชิญที่ส่งถึงอีเมลของตนเอง เพราะการ sign in และการรับคำเชิญเกิดก่อนมีโปรไฟล์
+- บัญชีที่ active ได้คำตอบเดิมทุกคำขอใน test ไม่มีสิทธิ์ใดเพิ่มขึ้น query ของแอปไม่ต้องเปลี่ยน และคำขอของบัญชีที่ active อ่านเอกสารโปรไฟล์เพิ่มหนึ่งครั้งต่อคำขอ
+- ER-1 และ ER-2 ไม่เปลี่ยน และยังไม่กว้างกว่า `firestore.rules`
+- **ยังเปิดอยู่:** KR-3 บัญชีที่ active อ่านแดชบอร์ดของทุกบริษัทพร้อม embed URL ได้
+- **ก่อน deploy ต้องมี:** การอนุมัติแยก และผลตรวจแบบอ่านอย่างเดียวว่ามีบัญชีใดที่ `isActive` ไม่ใช่ boolean บัญชีเหล่านั้น sign in ได้แต่จะเห็นรายการว่างหรือหน้าที่โหลดไม่สำเร็จ
+- **Rollback:** ห้ามถอยไปชุดก่อนหน้า เพราะจะเปิดให้บัญชีที่ปิดแล้วอ่านและเขียนได้อีก ให้แก้โปรไฟล์ที่ผิดหรือออก rules ฉบับแก้ไข
+- ตารางผลต่อโปรไฟล์แต่ละแบบอยู่ใน [firestore-rules-tests.md](../REFERENCE/firestore-rules-tests.md#accounts-without-an-active-profile)
 
 ## ต้นฉบับ Technical Design v2 ณ 23 ธันวาคม 2569
 

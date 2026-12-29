@@ -75,7 +75,7 @@ describe('firestore.rules — users', () => {
     expect(users.delete).toBe('if false')
   })
 
-  it('no users operation falls back to isAdmin(), which ignores isActive', () => {
+  it('no users operation falls back to isAdmin(): they name isActiveAdmin() or nobody', () => {
     for (const op of ['create', 'update', 'delete']) expect(users[op]).not.toMatch(/\bisAdmin\(\)/)
   })
 })
@@ -91,6 +91,27 @@ describe('firestore.rules — isActiveAdmin()', () => {
     expect(fn).toMatch(/me\.role == 'admin'/)
     expect(fn).toMatch(/me\.get\('isActive', false\) == true/)
     expect(fn).toMatch(/isSignedIn\(\)/)
+  })
+})
+
+describe('firestore.rules — every read and every role starts from an active profile (KR-1, KR-2)', () => {
+  const fn = (name: string) => block(new RegExp(`function ${name}\\(\\)\\s*\\{`)).replace(/\s+/g, ' ')
+
+  it('isActive() is the boolean true in the caller\'s own profile', () => {
+    expect(fn('isActive')).toBe('function isActive() { return isSignedIn() && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get(\'isActive\', false) == true; }')
+  })
+
+  it.each([['isAdmin', 'admin'], ['isModerator', 'moderator']])('%s() asks for it', (name, role) => {
+    expect(fn(name)).toBe(`function ${name}() { return isActive() && userRole() == '${role}'; }`)
+  })
+
+  it.each(['folders', 'dashboards', 'companies', 'regions', 'groups', 'tags'])('%s: read', (collection) => {
+    expect(allows(block(new RegExp(`match /${collection}/\\{\\w+\\}\\s*\\{`))).read).toBe('if isActive()')
+  })
+
+  it('a sign-in alone opens one\'s own profile and one\'s own invitation, and nothing else', () => {
+    // The definition, isActive(), isActiveAdmin(), users and invitations
+    expect(uncommented.match(/isSignedIn\(\)/g)).toHaveLength(5)
   })
 })
 

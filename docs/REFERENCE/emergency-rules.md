@@ -5,7 +5,7 @@ Two rules files that can take the place of `firestore.rules` during an incident.
 | Variant | File | In one line |
 |---|---|---|
 | `R-new` | [firestore.rules](../../firestore.rules) | Normal use |
-| `ER-1` | [er-1.rules](../../rules/emergency/er-1.rules) | The rights of `R-new`, for active accounts only |
+| `ER-1` | [er-1.rules](../../rules/emergency/er-1.rules) | The rights of `R-new`, for active accounts only. `R-new` in this repository now asks for the same |
 | `ER-2` | [er-2.rules](../../rules/emergency/er-2.rules) | Lockdown: no client writes, and only active admins read |
 
 > **Status: development only.** Tested on the local emulator with made-up data. Neither file was ever deployed to any project. When to use one, and with whose approval, is not decided here. Each use needs the owner's approval for that one deploy.
@@ -28,7 +28,7 @@ The expected answers in [emergencyProbes.ts](../../tests/rules/emergencyProbes.t
 | ER-REQ-10 | ER-1: the queries the app sends keep working for active accounts, by role |
 | ER-REQ-11 | No configuration, script or workflow picks an emergency file by itself, and the rules tools tell the three variants apart |
 
-There are two differences between ER-1 and `R-new` for a well-formed account: an account that is not active loses everything but its own profile, and a `users` list filtered to oneself is refused for the role `user`. The app sends no such list.
+Since `R-new` asks for an active profile itself, ER-1 is narrower in two things only: an account without an active profile does not read its own invitation, and a `users` list filtered to oneself is refused to everybody but staff. The app sends neither. While production still has an older `R-new`, the difference is larger: there an account that is not active loses everything but its own profile.
 
 ## What rules cannot do
 

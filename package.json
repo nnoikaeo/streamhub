@@ -30,6 +30,8 @@
     "rules:verify": "tsx scripts/verify-firestore-rules.mjs",
     "rules:bundle": "tsx scripts/prepare-firestore-rules-bundle.mjs",
     "rules:evidence": "tsx scripts/assess-rules-deploy.mjs",
+    "candidate:check": "tsx scripts/check-release-candidate.mjs check",
+    "candidate:artifact": "tsx scripts/check-release-candidate.mjs artifact",
     "docs:links": "node scripts/check-doc-links.mjs",
     "docs:lint": "npx --yes markdownlint-cli2@0.23.2",
     "cloudbuild:status": "node scripts/cloudbuild-status.mjs",

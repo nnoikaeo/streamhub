@@ -8,26 +8,33 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    // The account's own profile says so, with the boolean. No profile, no
+    // `isActive` field or any other type is not active — the same reading as the
+    // server's `isActive === true`. Every read and write below starts from it;
+    // the exceptions are one's own `users` doc and one's own invitation.
+    function isActive() {
+      return isSignedIn() &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('isActive', false) == true;
+    }
+
     function userRole() {
       return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
     }
 
     function isAdmin() {
-      return isSignedIn() && userRole() == 'admin';
+      return isActive() && userRole() == 'admin';
     }
 
     function isModerator() {
-      return isSignedIn() && userRole() == 'moderator';
+      return isActive() && userRole() == 'moderator';
     }
 
     function isAdminOrMod() {
       return isAdmin() || isModerator();
     }
 
-    // An admin whose account is switched on. `isAdmin()` reads `role` only, so a
-    // disabled admin passes it; `users` writes need this one. A doc with no
-    // `isActive` field is not active — the same reading as the server's
-    // requireActiveAdmin (`isActive !== true`).
+    // The same answer as `isAdmin()`, which did not ask for `isActive` until KR-1
+    // was closed. `users` writes keep naming the active check themselves.
     function isActiveAdmin() {
       let me = get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
       return isSignedIn() && me.role == 'admin' && me.get('isActive', false) == true;
@@ -53,8 +60,9 @@ service cloud.firestore {
     }
 
     // ── users ─────────────────────────────────────────────────────────────────
-    // Each user reads own doc (auth bootstrap on login).
-    // Admins/mods read all users (permission management UI).
+    // Each signed-in account reads its own doc, active or not and also when there is
+    // none: sign-in finds out that way whether the account exists and is active.
+    // Active admins/mods read all users (permission management UI).
     //
     // create: no client. Profiles are made only by /api/invitations/accept
     //   (Admin SDK, which these rules do not apply to).
@@ -74,13 +82,13 @@ service cloud.firestore {
     }
 
     // ── folders ───────────────────────────────────────────────────────────────
-    // All authenticated users read (client-side filters visibility per role).
+    // Every active account reads (client-side filters visibility per role).
     // Admins write any folder.
     // Moderators can create sub-folders (parentId != null) — app enforces manageable-tree check.
     // Moderators update: directly assigned folders OR folders whose parent/grandparent is assigned.
     // delete: no client, any role — empty folders included. Closed for now.
     match /folders/{folderId} {
-      allow read: if isSignedIn();
+      allow read: if isActive();
       allow create: if isAdmin() ||
         (isModerator() && request.resource.data.parentId != null);
       allow update: if isAdmin() ||
@@ -89,12 +97,13 @@ service cloud.firestore {
     }
 
     // ── dashboards ────────────────────────────────────────────────────────────
-    // All authenticated users read (client-side filters by access.direct / company).
+    // Every active account reads, whatever its company (client-side filters by
+    // access.direct / company). That includes the embed URL in the doc.
     // Admins write any dashboard.
     // Moderators update dashboards in their managed folder tree (create: any folder).
     // delete: no client, any role — archive instead. Closed for now.
     match /dashboards/{dashboardId} {
-      allow read: if isSignedIn();
+      allow read: if isActive();
       allow create: if isAdminOrMod();
       allow update: if isAdmin() ||
         (isModerator() && isManagedFolder(resource.data.folderId));
@@ -103,35 +112,35 @@ service cloud.firestore {
 
     // ── companies ─────────────────────────────────────────────────────────────
     match /companies/{companyId} {
-      allow read: if isSignedIn();
+      allow read: if isActive();
       allow write: if isAdmin();
     }
 
     // ── regions ───────────────────────────────────────────────────────────────
     match /regions/{regionId} {
-      allow read: if isSignedIn();
+      allow read: if isActive();
       allow write: if isAdmin();
     }
 
     // ── groups ────────────────────────────────────────────────────────────────
     match /groups/{groupId} {
-      allow read: if isSignedIn();
+      allow read: if isActive();
       allow write: if isAdmin();
     }
 
     // ── tags ──────────────────────────────────────────────────────────────────
     match /tags/{tagId} {
-      allow read: if isSignedIn();
+      allow read: if isActive();
       allow write: if isAdmin();
     }
 
     // ── invitations ───────────────────────────────────────────────────────────
-    // Admins read every invitation (/admin/invitations lists them through the
-    // client SDK); the invited person can read their own record.
+    // Active admins read every invitation (/admin/invitations lists them through the
+    // client SDK); the invited person can read their own record
+    // and has no active profile yet.
     // No client writes, for anyone: create, bulk, cancel, resend, reactivate and
     // accept all go through /api/invitations/*, which checks for an active
-    // admin, mails and audits. `write: if isAdmin()` let any account whose doc
-    // said admin — disabled ones included — write a row the server never saw.
+    // admin, mails and audits. A client write would be a row the server never saw.
     match /invitations/{inviteId} {
       allow read: if isAdmin() ||
         (isSignedIn() && resource.data.email == request.auth.token.email);
@@ -139,7 +148,7 @@ service cloud.firestore {
     }
 
     // ── audit-log ─────────────────────────────────────────────────────────────
-    // Admins read only. Writes are server-side via Admin SDK (always denied client-side).
+    // Active admins read only. Writes are server-side via Admin SDK (always denied client-side).
     match /audit-log/{logId} {
       allow read: if isAdmin();
       allow write: if false;

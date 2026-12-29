@@ -250,8 +250,9 @@ Group (1) ──── access given to ────► (many) Dashboards
 
 ```firestore
 match /users/{userId} {
-  allow read: if request.auth.uid == userId || isAdmin();
-  allow write: if request.auth.uid == userId || isAdmin();
+  allow read: if isSignedIn() && (request.auth.uid == userId || isAdminOrMod());
+  allow create, delete: if false;
+  allow update: if isActiveAdmin() && /* isActive is not changed, added or removed */;
 }
 ```
 
@@ -423,7 +424,7 @@ match /users/{userId} {
 
 ```firestore
 match /dashboards/{dashboardId} {
-  allow read: if isSignedIn();
+  allow read: if isActive();   // the caller's own profile has isActive: true
   allow create: if isAdminOrMod();
   allow update: if isAdmin() || (isModerator() && isManagedFolder(resource.data.folderId));
   allow delete: if false;   // closed for every role, same for users and folders
@@ -545,7 +546,7 @@ pending → cancelled  (admin cancels the invitation)
 
 ```firestore
 match /tags/{tagId} {
-  allow read: if request.auth != null;
+  allow read: if isActive();
   allow write: if isAdmin();
 }
 ```
