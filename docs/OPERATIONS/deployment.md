@@ -32,10 +32,16 @@ StreamHub deploys to **Firebase Hosting** (static SPA) + **Cloud Functions for F
 
 ### Browser caching of `/_nuxt/**`
 
-[firebase.json](../../firebase.json) serves every file under `/_nuxt/` as `public, max-age=31536000, immutable`, and the SPA HTML as `no-cache, no-store`. That is only safe while every content change also renames the file. Vite does not quite guarantee it: file names written into a chunk's `__vite__mapDeps` list do not affect that chunk's hash. A cached chunk from an older build could then re-inject an old `entry.*.css` (BUG-038). Two plugins in [nuxt.config.ts](../../nuxt.config.ts) handle this:
+[firebase.json](../../firebase.json) serves scripts, stylesheets and fonts as `no-cache`, and the SPA HTML as `no-cache, no-store`. `no-cache` lets the browser keep a file, but it has to ask Hosting before each use.
 
-- `streamhub:drop-entry-css-from-deps` — keeps the entry stylesheet out of every deps list. It is already in `<head>`
-- `streamhub:chunk-hash-salt` — a constant mixed into every chunk hash. Changing it renames every chunk on the next deploy, which is the one way to flush every browser's cache of old chunks. It was used once, on 2026-09-28 (#486)
+They used to be `immutable` for a year. That broke rollbacks (COD-GL07B-02): Hosting answers a file it does not have with `index.html` and picks headers by address, so the browser kept that page under the script's name and never asked again. Two ways led there: a cached chunk that named an old entry script, and a tab left open across a deploy that asked for a page chunk the new release no longer had. After a rollback the app was a white page, or one route showed "500", until a hard reload. A 404 does not help, because it carries the same header. [assetCache.test.ts](../../tests/config/assetCache.test.ts) fails if `immutable` comes back.
+
+The price is one short question per file on every full page load. Moving between pages inside the app is not affected once a page's files are loaded.
+
+Two plugins in [nuxt.config.ts](../../nuxt.config.ts) are the second layer. File names written into a chunk's `__vite__mapDeps` list do not affect that chunk's hash, so a cached chunk could name files of an older build (BUG-038):
+
+- `streamhub:drop-entry-css-from-deps` — keeps the entry stylesheet and the entry script out of every deps list. Both are already in `<head>`
+- `streamhub:chunk-hash-salt` — a constant mixed into every chunk hash. Changing it renames every script on the next deploy, so no browser uses an old copy. It was changed on 2026-09-28 (#486) and on 2026-12-30. **It does not rename stylesheets**: those are named after their own content
 
 **Tabs left open across a deploy** keep the old build in memory. `app/plugins/version-check.client.ts` fetches `/` after navigation, and when the tab regains focus, at most every 5 minutes. When the entry script differs from the one the tab loaded, `NewVersionBanner` offers "โหลดใหม่". The reload is not forced, so unsaved work is never lost. The first deploy that can show the banner is the one *after* the plugin shipped, because a tab needs the plugin in order to notice.
 
@@ -244,6 +250,12 @@ firebase hosting:releases:list --limit 5
 # Rollback to a previous release
 firebase hosting:rollback
 ```
+
+**Browser cache.** A rollback restores the headers of that release too:
+
+- **To a release with `no-cache` assets:** nothing more to do.
+- **To an older release, with `immutable` assets:** it works, but browsers can again keep a page under the name of a missing file. Change `streamhub:chunk-hash-salt` in [nuxt.config.ts](../../nuxt.config.ts) before the next release, and never release the same build again. The salt does not cover stylesheets (COD-GL08B-02, open): a browser that kept a page under a stylesheet's name shows that page without its styles until a hard reload.
+- **A user who still sees a white page, "500" or a page without styles:** hard reload (Cmd+Shift+R, or Ctrl+Shift+R). `Clear-Site-Data: "cache"` did not help in Chrome.
 
 ## Environment Variables for Cloud Functions
 

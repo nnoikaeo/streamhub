@@ -1,7 +1,7 @@
 // https://nuxt.com/docs/api/configuration/nuxt-config
 import { readFileSync } from 'fs'
 import { fileURLToPath } from 'url'
-import { dropEntryCssFromDeps } from './scripts/build/entryCssDeps'
+import { dropEntryFromDeps } from './scripts/build/entryCssDeps'
 
 // Read at build time, not runtime. `process.env.npm_package_version` is only set
 // when npm starts the process, and the deployed Cloud Function is started by the
@@ -157,6 +157,12 @@ export default defineNuxtConfig({
         // `build.modulePreload.resolveDependencies` looked like the place for
         // this but never saw the CSS entry, so it is replaced here instead,
         // after Vite has written the lists (scripts/build/entryCssDeps.ts).
+        //
+        // The entry script goes the same way (COD-GL07B-02). A cached chunk
+        // that listed an old entry asked for a file the new release no longer
+        // had, Hosting answered with index.html, and the browser kept that
+        // page under the script's name. After a rollback to the release that
+        // needs the script, the app was a white page.
         name: 'streamhub:drop-entry-css-from-deps',
         apply: 'build',
         enforce: 'post',
@@ -164,21 +170,23 @@ export default defineNuxtConfig({
           // Vite fills the lists in its own generateBundle; run after it.
           order: 'post',
           handler(_options, bundle) {
-            for (const file of Object.values(bundle)) {
-              if (file.type === 'chunk') file.code = dropEntryCssFromDeps(file.code, file.fileName)
-            }
+            const chunks = Object.values(bundle).filter(file => file.type === 'chunk')
+            const entries = chunks.filter(chunk => chunk.isEntry).map(chunk => chunk.fileName)
+            for (const chunk of chunks) chunk.code = dropEntryFromDeps(chunk.code, chunk.fileName, entries)
           },
         },
       },
       {
         // One-time rename of every chunk, so browsers that already cached a
-        // chunk carrying an old entry.*.css in its deps list fetch a fresh
-        // one. The plugin above stops new stale lists from forming; this
-        // clears the ones already out there. Change the value only to force
-        // another rename.
+        // chunk with an old entry in its deps list, or a page kept under a
+        // script's name, fetch a fresh one. The plugin above and the
+        // `no-cache` in firebase.json stop new ones from forming; this clears
+        // the ones already out there. Change the value only to force another
+        // rename. It renames scripts only: a stylesheet is named after its
+        // own content.
         name: 'streamhub:chunk-hash-salt',
         apply: 'build',
-        augmentChunkHash: () => 'stale-entry-css-2026-09-28',
+        augmentChunkHash: () => 'asset-cache-rollback-2026-12-30',
       },
     ],
     esbuild: {

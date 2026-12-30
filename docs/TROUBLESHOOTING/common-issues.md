@@ -158,11 +158,23 @@ curl -s https://streamhub-1c27a.web.app/ | grep -o 'entry[.][^"]*css'
 
 ถ้าชื่อไม่ตรง (รอบนั้นคือ `entry.CAY3gK_G.css` ซึ่งไม่มีบนเซิร์ฟเวอร์แล้ว) ⇒ เบราว์เซอร์ใช้ CSS เก่าจาก cache ของตัวเอง
 
-**สาเหตุ** — Vite เขียนชื่อไฟล์ลงรายการ `__vite__mapDeps` ของ chunk **หลัง** hash ชื่อ chunk ⇒ แก้ CSS อย่างเดียว chunk ได้เนื้อหาใหม่แต่ชื่อเดิม · Hosting ตั้ง `/_nuxt/**` เป็น `immutable` 1 ปี ⇒ เบราว์เซอร์ที่ถือ chunk เก่าแทรก `entry.*.css` เก่าต่อท้ายตัวปัจจุบันทุกครั้งที่ dynamic import นั้นทำงาน
+**สาเหตุ** — Vite เขียนชื่อไฟล์ลงรายการ `__vite__mapDeps` ของ chunk **หลัง** hash ชื่อ chunk ⇒ แก้ CSS อย่างเดียว chunk ได้เนื้อหาใหม่แต่ชื่อเดิม · ตอนนั้น Hosting ตั้ง `/_nuxt/**` เป็น `immutable` 1 ปี (ตอนนี้เป็น `no-cache`) ⇒ เบราว์เซอร์ที่ถือ chunk เก่าแทรก `entry.*.css` เก่าต่อท้ายตัวปัจจุบันทุกครั้งที่ dynamic import นั้นทำงาน
 
-**ทางแก้ (อยู่ใน build แล้ว)** — plugin `streamhub:drop-entry-css-from-deps` ใน [nuxt.config.ts](../../nuxt.config.ts) · ถ้าอาการกลับมาทั้งที่ plugin ยังอยู่ ให้ไล่ JS บน prod ว่ามี chunk ไหนอ้าง `entry.*.css` · ถ้าต้องล้าง cache ของผู้ใช้ทุกคนอีกรอบ ให้เปลี่ยนค่าใน `streamhub:chunk-hash-salt` · ประวัติเต็มอยู่ที่ BUG-038 ใน [manual-test-plan.md](../OPERATIONS/manual-test-plan.md)
+**ทางแก้ (อยู่ใน build แล้ว)** — plugin `streamhub:drop-entry-css-from-deps` ใน [nuxt.config.ts](../../nuxt.config.ts) · ถ้าอาการกลับมาทั้งที่ plugin ยังอยู่ ให้ไล่ JS บน prod ว่ามี chunk ไหนอ้าง `entry.*.css` · ถ้าต้องล้าง script ใน cache ของผู้ใช้ทุกคนอีกรอบ ให้เปลี่ยนค่าใน `streamhub:chunk-hash-salt` (ไม่มีผลกับไฟล์ CSS) · ประวัติเต็มอยู่ที่ BUG-038 ใน [manual-test-plan.md](../OPERATIONS/manual-test-plan.md)
 
 > ⚠️ **ทดสอบการแก้ด้วย reload ธรรมดา (Cmd+R)** บนเบราว์เซอร์ที่เคยเจอ — hard reload ข้าม cache จึงทำให้ดูเหมือนหายทั้งที่ยังไม่ได้แก้
+
+---
+
+## Issue: หลัง rollback หน้าขาว ขึ้น "500" หรือหน้าไม่มีสไตล์ และ hard reload แล้วหาย (COD-GL07B-02)
+
+**อาการ** — หลังถอย hosting ไปรุ่นก่อน ผู้ใช้บางคนเจอหน้าขาวทั้งแอป หรือบางหน้าขึ้น "500" · reload ปกติไม่หาย แต่ Cmd+Shift+R หาย · Console มี `Failed to load module script … MIME type of "text/html"`
+
+**สาเหตุ** — Hosting ตอบไฟล์ที่ไม่มีด้วย `index.html` · ไฟล์ JS และ CSS เคยเป็น `immutable` 1 ปี เบราว์เซอร์จึงเก็บหน้า HTML นั้นไว้ใต้ชื่อไฟล์ JS และไม่ถามเซิร์ฟเวอร์อีก เมื่อ rollback ไปรุ่นที่ใช้ไฟล์ชื่อนั้นจึงพัง
+
+**ทางแก้** — [firebase.json](../../firebase.json) ใช้ `no-cache` กับ JS, CSS และฟอนต์แล้ว ห้ามเปลี่ยนกลับเป็น `immutable` · ผู้ใช้ที่ยังเจอให้ hard reload หนึ่งครั้ง
+
+**ยังไม่ครบ (COD-GL08B-02)** — เบราว์เซอร์ที่เก็บหน้า HTML ไว้ใต้ชื่อไฟล์ **CSS** ตั้งแต่ก่อนแก้ จะเห็นหน้านั้นไม่มีสไตล์จนกว่าจะ hard reload เพราะ `streamhub:chunk-hash-salt` ไม่เปลี่ยนชื่อไฟล์ CSS · ขั้นตอนหลัง rollback อยู่ใน [deployment.md](../OPERATIONS/deployment.md#rollback)
 
 ---
 
