@@ -73,11 +73,12 @@
     "vue-tsc": "3.3.8"
   },
   "overrides": {
-    "protobufjs": "^7.6.5",
-    "@grpc/grpc-js": "^1.9.16",
+    "protobufjs": "^7.6.6",
+    "@grpc/grpc-js": "^1.14.7",
     "node-forge": "^1.4.0",
     "h3": "^1.15.11",
     "defu": "^6.1.7",
-    "svgo": "^4.1.0"
+    "svgo": "^4.1.0",
+    "fast-xml-builder": "1.1.7"
   }
 }
