@@ -119,8 +119,8 @@ push to main
 ```
 
 Hosting can also go out locally with `bash scripts/deploy-hosting.sh`. Functions cannot —
-a Mac-built `sharp` is the wrong architecture for the Linux runtime. Firestore rules deploy
-manually; the CI service account lacks the permission. Full procedure:
+only CI builds them on Linux with the released Node version and checks the package. Firestore
+rules deploy manually; the CI service account lacks the permission. Full procedure:
 [deployment.md](../OPERATIONS/deployment.md).
 
 ---

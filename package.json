@@ -43,7 +43,6 @@
   },
   "dependencies": {
     "@nuxt/eslint": "^1.17.0",
-    "@nuxt/image": "^2.0.0",
     "@nuxt/ui": "^4.3.0",
     "@pinia/nuxt": "^0.11.3",
     "@unhead/vue": "^2.1.2",
@@ -79,7 +78,6 @@
     "node-forge": "^1.4.0",
     "h3": "^1.15.11",
     "defu": "^6.1.7",
-    "svgo": "^4.1.0",
-    "sharp": "^0.35.4"
+    "svgo": "^4.1.0"
   }
 }

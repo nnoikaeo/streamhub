@@ -13,7 +13,6 @@ in the lockfile at the time of writing. `npm ls <pkg>` is the authority, not thi
 | `tailwindcss` | ^4.2.1 | **Tailwind 4**, CSS-first. `assets/css/main.css` starts with `@import "tailwindcss"` |
 | `@tailwindcss/postcss` | ^4.2.1 | The v4 PostCSS plugin, wired in `postcss.config.ts` |
 | `@nuxt/ui` | ^4.3.0 | Component library |
-| `@nuxt/image` | ^2.0.0 | Image optimization |
 | `@vueuse/core` | ^14.1.0 | Composition utilities |
 | `vee-validate` + `@vee-validate/zod` | ^4.15.1 | Form validation |
 | `zod` | ^3.24.0 | Schemas, shared with server routes |
@@ -54,9 +53,10 @@ Cloud Storage is initialized in `app/plugins/firebase.ts` and never used; there 
 | `resend` | ^6.9.4 | Invitation email. `RESEND_API_KEY` comes from Secret Manager |
 | `googleapis` | ^171.4.0 | `scripts/verify-firestore-rules.mjs` (`npm run rules:verify`). The Looker Studio API client that also used it was archived 2026-10-06 |
 
-`sharp` arrives as a transitive dependency of the image handling and is the reason functions
-are **never** built locally on a Mac — the binary is the wrong architecture for the Linux
-runtime. Let CI build them.
+Functions are **never** deployed from a local machine: only CI builds them on Linux with the
+released Node version and runs every check of
+[the function's packages](../REFERENCE/functions-package.md). `sharp` used to be the reason; it
+left with `@nuxt/image`, which no page used. The checks for packages of one platform stay.
 
 ## Build & tooling
 
@@ -88,7 +88,6 @@ to re-derive it:
 |---|---|---|---|
 | `nuxt` | 4.2.2 | 4.4.5 | In-range, but it moves Nitro and the Firebase preset. Deploy is the one thing here with no staging — worth its own PR with a real deploy behind it |
 | `@nuxt/ui` | 4.3.0 | 4.11.0 | Eight minors of a component library. 335 unit tests do not see visual or interaction regressions; needs a human pass over the admin tables and modals |
-| `@nuxt/image` | 2.0.0 | 2.1.0 | 2.1.0 depends on `ipx@4.0.0-beta.1`. A prerelease in the production tree needs a decision, not a version bump |
 | `tailwindcss` | 4.2.1 | 4.3.3 | Preflight changes have bitten before (PR #451). Bump it with the UI pass, not separately |
 | `firebase-admin` | 13.10.0 | 14.3.0 | Major. Closes the nine remaining moderate advisories in the google-cloud chain — the strongest candidate to do next |
 | `pinia` / `@pinia/nuxt` | 3.0.4 / 0.11.3 | 4.0.3 / 1.0.2 | Store API major across four stores |
@@ -101,7 +100,7 @@ to re-derive it:
 
 ## Security overrides in package.json
 
-`overrides` pins seven transitive packages to their first patched release. Each one was a
+`overrides` pins six transitive packages to their first patched release. Each one was a
 **critical or high** advisory that reached the deployed Cloud Function, and each was stuck
 below the fix by a range in a dependency we do not control.
 
@@ -111,7 +110,6 @@ below the fix by a range in a dependency we do not control.
 | `@grpc/grpc-js` ^1.9.16 | 1.9.15 | high — malformed request crashes the server |
 | `node-forge` ^1.4.0 | 1.3.3 | high — certificate chain bypass, Ed25519 signature forgery |
 | `h3` ^1.15.11 | 1.15.5 | high — path traversal, arbitrary file read in `serveStatic` |
-| `sharp` ^0.35.4 | 0.34.5 | high — four libvips CVEs |
 | `svgo` ^4.1.0 | 4.0.0 | high — billion-laughs DoS |
 | `defu` ^6.1.7 | 6.1.4 | high — prototype pollution via `__proto__` |
 
