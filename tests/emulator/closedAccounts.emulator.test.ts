@@ -90,10 +90,30 @@ describe('what the Admin SDK reports about an account', () => {
     expect((await read(p.uid)).lastRefresh.value).toBe(lastRefresh.value)
   })
 
-  // The reason for all of this: the rules never ask Auth
-  it('under firestore.rules the token it already has still reads a dashboard', async () => {
-    const p = await person('old-token')
+  // Since KR-1 the rules look at `isActive`, so a closed profile stops the token it already has. They never ask
+  // Auth: where the profile is active, a token from before the closing still reads until it expires. That is why
+  // the wait and the proof of this file stay
+  it.each<[string, (uid: string) => Promise<unknown>, number]>([
+    ['nothing was turned off', async () => {}, 200],
+    ['only the profile is off', uid => db.doc(`users/${uid}`).update({ isActive: false }), 403],
+    ['only Auth is disabled', uid => auth.updateUser(uid, { disabled: true }), 200],
+    ['the sessions are revoked and nothing else', uid => auth.revokeRefreshTokens(uid), 200],
+    ['the profile and Auth are both off', turnOff, 403],
+  ])('under firestore.rules, the token from before, when %s', async (when, change, status) => {
+    const p = await person(`old-token-${when.replace(/\W+/g, '-').toLowerCase()}`)
+    expect(await readAs(p.idToken, `dashboards/e4t-${runId}`)).toBe(200)
+    await change(p.uid)
+    expect(await readAs(p.idToken, `dashboards/e4t-${runId}`)).toBe(status)
+    expect(await readAs(p.idToken, `users/${p.uid}`)).toBe(200)
+  })
+
+  it('under firestore.rules, the same token reads again once the account is turned back on, although it was revoked', async () => {
+    const p = await person('old-token-back')
     await turnOff(p.uid)
+    await auth.revokeRefreshTokens(p.uid)
+    expect(await readAs(p.idToken, `dashboards/e4t-${runId}`)).toBe(403)
+    await auth.updateUser(p.uid, { disabled: false })
+    await db.doc(`users/${p.uid}`).update({ isActive: true })
     expect(await readAs(p.idToken, `dashboards/e4t-${runId}`)).toBe(200)
   })
 

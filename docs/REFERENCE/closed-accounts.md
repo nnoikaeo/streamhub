@@ -1,6 +1,14 @@
 # Closed Accounts Before the Normal Rules Return (E4-T)
 
-After an incident the emergency rules ([ER-1, ER-2](emergency-rules.md)) are replaced by `firestore.rules` again. Those rules check the signature and age of an ID token, not whether the session was revoked. An account that was turned off can therefore still read with a token it already holds, until that token expires.
+After an incident the emergency rules ([ER-1, ER-2](emergency-rules.md)) are replaced by `firestore.rules` again. Those rules check the signature and age of an ID token and, since KR-1 and KR-2, that the profile is active. They never ask Auth whether the account is disabled or the session was revoked. What a token from before the closing can still do, until it expires:
+
+| State | A dashboard under `firestore.rules` |
+|---|---|
+| Profile off (`isActive: false`), Auth disabled or not | Refused (403) |
+| Auth disabled or sessions revoked, profile still active | **Read (200)** |
+| Turned off and revoked, then turned on again | **Read (200)**, with the same token |
+
+The account can read its own `users` document in every one of these states. A closed profile alone is therefore no proof: whatever turns it on again gives the old token its access back.
 
 So the normal rules return only when **every** account that is off is proven to have no usable token left. This page describes how the proof is weighed and what can be tested without a real project.
 
@@ -50,7 +58,7 @@ The form is checked before anything is weighed. Text in place of `true` or `fals
 | What | Where | Proves |
 |---|---|---|
 | The logic, each reading missing, wrong, early or late | [closedAccounts.test.ts](../../tests/scripts/closedAccounts.test.ts), in `npm test` | The logic, with made-up readings |
-| The same readings from the Admin SDK: a token moves the time, a closed account gets none, an old token still reads under `firestore.rules` | [closedAccounts.emulator.test.ts](../../tests/emulator/closedAccounts.emulator.test.ts), in `npm run test:emulator` | What the emulator does |
+| The same readings from the Admin SDK: a token moves the time, a closed account gets none. Under `firestore.rules` an old token is refused while the profile is off, and reads when only Auth is disabled, only the sessions are revoked, or the account is on again | [closedAccounts.emulator.test.ts](../../tests/emulator/closedAccounts.emulator.test.ts), in `npm run test:emulator` | What the emulator does |
 | Closed accounts and open listeners under ER-1 and ER-2, and the Admin SDK that ignores both | [emergencySessions.rules.test.ts](../../tests/rules/emergencySessions.rules.test.ts), in `npm run test:rules` | The rules files, on the emulator |
 | What `lastRefreshTime` does on real Auth, how exact it is, how soon it moves | Open: needs a real test project and its own approval | – |
 | Whether and when a listener ends after its token expired | Open: the same, and more than an hour per run | – |
