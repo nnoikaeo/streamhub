@@ -1,7 +1,12 @@
 // https://nuxt.com/docs/api/configuration/nuxt-config
-import { readFileSync } from 'fs'
+import { readFileSync, readdirSync } from 'fs'
+import { join } from 'path'
 import { fileURLToPath } from 'url'
 import { checkBuiltAssets, dropEntryFromDeps, tagCssNames } from './scripts/build/entryCssDeps'
+import {
+  BUILT_MIDDLEWARE, BUILT_PLUGINS, checkBuiltRoutes, checkFrameworkOptions, checkRouteRules, checkSources, countBuiltPlugins, readBuiltHandlers,
+} from './scripts/build/serverRoutes'
+import { isProtectedRoute, isPublicRoute } from './server/utils/authRoutes'
 
 // Read at build time, not runtime. `process.env.npm_package_version` is only set
 // when npm starts the process, and the deployed Cloud Function is started by the
@@ -34,8 +39,17 @@ export default defineNuxtConfig({
   // from separate artefacts the buildId baked into the HTML can differ
   // from the manifest files on Hosting, causing
   // "Cannot read properties of undefined (reading 'entries')" at runtime.
+  //
+  // Server islands stay off. The app has none, `auto` still adds the route
+  // `/__nuxt_island/**`, and `true` would turn server rendering back on.
   experimental: {
     appManifest: false,
+    componentIslands: false,
+  },
+
+  // Off is the default; written down because several Nuxt advisories need it on
+  vue: {
+    runtimeCompiler: false,
   },
 
   // Deploy Nitro server to Cloud Functions for Firebase (2nd gen).
@@ -70,6 +84,53 @@ export default defineNuxtConfig({
 
   ui: {
     fonts: false
+  },
+
+  // `@nuxt/icon` comes with `@nuxt/ui`; no page uses an icon of it. Neither our
+  // server nor the browser may fetch icons from another host. The module adds
+  // its route whatever the provider is, so the hook below takes it out.
+  icon: {
+    provider: 'none',
+    fallbackToApi: false,
+  },
+
+  hooks: {
+    // After every module had its say
+    'ready'(nuxt) {
+      const problems = checkFrameworkOptions({
+        ssr: nuxt.options.ssr,
+        runtimeCompiler: nuxt.options.vue.runtimeCompiler,
+        componentIslands: nuxt.options.experimental.componentIslands,
+        iconProvider: nuxt.options.icon.provider,
+        iconFallback: nuxt.options.icon.fallbackToApi,
+      })
+      if (problems.length) throw new Error(`Framework settings check:\n${problems.join('\n')}`)
+    },
+    'nitro:config'(config) {
+      config.handlers = config.handlers?.filter(handler => handler?.route !== '/api/_nuxt_icon/:collection')
+    },
+    // Looks at the server that was built and stops on a route nobody has
+    // classified, or a setting the security review relies on
+    // (scripts/build/serverRoutes.ts)
+    'nitro:init'(nitro) {
+      if (nitro.options.dev) return
+      nitro.hooks.hook('compiled', () => {
+        const chunks = join(nitro.options.output.serverDir, 'chunks')
+        const servers = (readdirSync(chunks, { recursive: true }) as string[]).filter(file => file.endsWith('.mjs'))
+          .map(file => readFileSync(join(chunks, file), 'utf8')).filter(code => code.includes('\nconst handlers = ['))
+        if (servers.length !== 1) throw new Error(`${servers.length} files of the built server list the routes, not one`)
+        const code = servers[0]!
+        const middleware = [...nitro.scannedHandlers, ...nitro.options.handlers].filter(handler => handler.middleware)
+        const problems = [
+          ...checkBuiltRoutes(readBuiltHandlers(code), path => isProtectedRoute(path) && !isPublicRoute(path)),
+          ...checkSources('Middleware', middleware.map(handler => String(handler.handler)), BUILT_MIDDLEWARE),
+          ...checkSources('Plugins', nitro.options.plugins, BUILT_PLUGINS),
+          ...checkRouteRules(nitro.options.routeRules),
+          ...(countBuiltPlugins(code) === BUILT_PLUGINS.length ? [] : ['the built server has another number of plugins']),
+        ]
+        if (problems.length) throw new Error(`Server route check:\n${problems.join('\n')}`)
+      })
+    },
   },
 
   imports: {
