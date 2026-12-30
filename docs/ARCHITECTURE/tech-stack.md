@@ -135,9 +135,9 @@ Nothing declared them, `npm ci` installed them on every CI run, and no code impo
 Pruned by regenerating with `npm install --package-lock-only`.
 
 `firebase-functions` is a dependency again, with an exact version, and this time something uses it:
-the deployed function gets every package from this lockfile
-([functions-package.md](../REFERENCE/functions-package.md)). A change of the lock is a change of the
-function.
+every package in the upload of the function is taken from this lockfile, and Google's build is expected
+to install the same ones, which is not verified ([functions-package.md](../REFERENCE/functions-package.md)).
+Treat a change of the lock as a change of the function.
 
 **Regenerate the lock with the npm that CI runs, not yours.** Node 22 ships npm 10, and npm 11
 resolves one entry differently: it drops `@nuxt/test-utils/node_modules/crossws`, which npm 10

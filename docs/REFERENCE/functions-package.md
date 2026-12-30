@@ -1,6 +1,13 @@
 # Packages of the Cloud Function
 
-The function that is deployed runs on packages that Google installs from the uploaded `.output/server`. Every one of them comes from `package-lock.json` of the released commit, with its version, address and SHA-512.
+What is uploaded names every package from `package-lock.json` of the released commit, with its version, address and SHA-512, and CI installs exactly those. Google installs packages again, in a build of its own.
+
+| | What is known |
+|---|---|
+| Checked in CI | The two package files follow the root lockfile, and `npm ci` installs from them |
+| In the upload | `package.json`, `package-lock.json` and `.npmrc`, without `node_modules`. Their SHA-256 is of the machine that builds, before the upload |
+| Expected of Google's build | That it finds the uploaded lockfile and installs the same versions. This is read in its documentation and the source of its buildpack |
+| Not shown | What Google received, what its build installed, and which versions the running function loads. None of it was read on a real project |
 
 ## What changed
 
@@ -26,7 +33,7 @@ package-lock.json ──► npm ci ──► nuxt build ──► .output/server
                                                                          │
                                                        deployOutput.mjs prepared, upload (below)
                                   │
-         firebase deploy uploads .output/server without node_modules ──► Google installs from the lockfile
+         firebase deploy uploads .output/server without node_modules ──► Google installs (expected from the lockfile, not verified)
 ```
 
 `prepare` keeps the list Nitro traced, without `sharp`, `@img/*` and other names of one platform, which are for the machine that builds. It then takes each package, and all that it needs, out of the root lockfile. Nothing is looked up. Both print one SHA-256 for `package.json` and `package-lock.json`. `check` works the files out again and compares them with the ones there and with the SHA-256 of `prepare`. The run summary records it.

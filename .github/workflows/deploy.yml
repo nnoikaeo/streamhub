@@ -93,8 +93,8 @@ jobs:
           BUILT_SHA256=$(node scripts/deployOutput.mjs built)
           echo "sha256=$BUILT_SHA256" >> "$GITHUB_OUTPUT"
 
-      # Every package of the function comes from package-lock.json of this commit, with its
-      # hash. The lockfile goes up with the source, so Google's build uses it as well.
+      # Every package in the upload comes from package-lock.json of this commit, with its hash.
+      # The lockfile goes up too. That Google's build installs from it is expected, not verified.
       - name: Prepare Cloud Function packages
         id: packages
         run: |

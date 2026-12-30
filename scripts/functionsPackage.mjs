@@ -9,7 +9,7 @@
  * Nitro lists what it traced, with exact versions, and `latest` for firebase-functions when that is not
  * installed. Everything below the listed packages used to be chosen by `npm install` on the day of the
  * deploy. Here every package comes out of the root lockfile with its version, address and hash, so
- * `npm ci` installs the same tree every time, here and in the build Google makes from the upload.
+ * `npm ci` installs the same tree every time here. The build Google makes from the upload is expected to, not verified.
  *
  * Offline: files are read and written, nothing is installed. Anything missing or ambiguous is a refusal:
  * exit 1 and one line with a code. Used by .github/workflows/deploy.yml. See docs/REFERENCE/functions-package.md.
