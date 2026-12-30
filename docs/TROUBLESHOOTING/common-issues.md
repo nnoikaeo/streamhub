@@ -160,7 +160,7 @@ curl -s https://streamhub-1c27a.web.app/ | grep -o 'entry[.][^"]*css'
 
 **สาเหตุ** — Vite เขียนชื่อไฟล์ลงรายการ `__vite__mapDeps` ของ chunk **หลัง** hash ชื่อ chunk ⇒ แก้ CSS อย่างเดียว chunk ได้เนื้อหาใหม่แต่ชื่อเดิม · ตอนนั้น Hosting ตั้ง `/_nuxt/**` เป็น `immutable` 1 ปี (ตอนนี้เป็น `no-cache`) ⇒ เบราว์เซอร์ที่ถือ chunk เก่าแทรก `entry.*.css` เก่าต่อท้ายตัวปัจจุบันทุกครั้งที่ dynamic import นั้นทำงาน
 
-**ทางแก้ (อยู่ใน build แล้ว)** — plugin `streamhub:drop-entry-css-from-deps` ใน [nuxt.config.ts](../../nuxt.config.ts) · ถ้าอาการกลับมาทั้งที่ plugin ยังอยู่ ให้ไล่ JS บน prod ว่ามี chunk ไหนอ้าง `entry.*.css` · ถ้าต้องล้าง script ใน cache ของผู้ใช้ทุกคนอีกรอบ ให้เปลี่ยนค่าใน `streamhub:chunk-hash-salt` (ไม่มีผลกับไฟล์ CSS) · ประวัติเต็มอยู่ที่ BUG-038 ใน [manual-test-plan.md](../OPERATIONS/manual-test-plan.md)
+**ทางแก้ (อยู่ใน build แล้ว)** — plugin `streamhub:drop-entry-css-from-deps` ใน [nuxt.config.ts](../../nuxt.config.ts) · ถ้าอาการกลับมาทั้งที่ plugin ยังอยู่ ให้ไล่ JS บน prod ว่ามี chunk ไหนอ้าง `entry.*.css` · ถ้าต้องล้าง script และ CSS ใน cache ของผู้ใช้ทุกคนอีกรอบ ให้เปลี่ยนค่า `ASSET_NAMES` · ประวัติเต็มอยู่ที่ BUG-038 ใน [manual-test-plan.md](../OPERATIONS/manual-test-plan.md)
 
 > ⚠️ **ทดสอบการแก้ด้วย reload ธรรมดา (Cmd+R)** บนเบราว์เซอร์ที่เคยเจอ — hard reload ข้าม cache จึงทำให้ดูเหมือนหายทั้งที่ยังไม่ได้แก้
 
@@ -174,7 +174,7 @@ curl -s https://streamhub-1c27a.web.app/ | grep -o 'entry[.][^"]*css'
 
 **ทางแก้** — [firebase.json](../../firebase.json) ใช้ `no-cache` กับ JS, CSS และฟอนต์แล้ว ห้ามเปลี่ยนกลับเป็น `immutable` · ผู้ใช้ที่ยังเจอให้ hard reload หนึ่งครั้ง
 
-**ยังไม่ครบ (COD-GL08B-02)** — เบราว์เซอร์ที่เก็บหน้า HTML ไว้ใต้ชื่อไฟล์ **CSS** ตั้งแต่ก่อนแก้ จะเห็นหน้านั้นไม่มีสไตล์จนกว่าจะ hard reload เพราะ `streamhub:chunk-hash-salt` ไม่เปลี่ยนชื่อไฟล์ CSS · ขั้นตอนหลัง rollback อยู่ใน [deployment.md](../OPERATIONS/deployment.md#rollback)
+**หลัง rollback ไปรุ่นที่ยังเป็น `immutable`** — ก่อนออกรุ่นถัดไป ให้เปลี่ยน `ASSET_NAMES` ใน [nuxt.config.ts](../../nuxt.config.ts) เป็นค่าที่ไม่เคยใช้ ค่านี้เปลี่ยนชื่อทั้ง JS (salt) และ CSS (tag) เพราะชื่อ CSS มาจากเนื้อหาไฟล์ salt อย่างเดียวจึงไม่พอ และหน้าจะไม่มีสไตล์ (COD-GL08B-02) · ขั้นตอนเต็มอยู่ใน [deployment.md](../OPERATIONS/deployment.md#rollback)
 
 ---
 

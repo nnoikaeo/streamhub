@@ -38,10 +38,13 @@ They used to be `immutable` for a year. That broke rollbacks (COD-GL07B-02): Hos
 
 The price is one short question per file on every full page load. Moving between pages inside the app is not affected once a page's files are loaded.
 
-Two plugins in [nuxt.config.ts](../../nuxt.config.ts) are the second layer. File names written into a chunk's `__vite__mapDeps` list do not affect that chunk's hash, so a cached chunk could name files of an older build (BUG-038):
+Three plugins in [nuxt.config.ts](../../nuxt.config.ts) are the second layer. File names written into a chunk's `__vite__mapDeps` list do not affect that chunk's hash, so a cached chunk could name files of an older build (BUG-038):
 
-- `streamhub:drop-entry-css-from-deps` — keeps the entry stylesheet and the entry script out of every deps list. Both are already in `<head>`
-- `streamhub:chunk-hash-salt` — a constant mixed into every chunk hash. Changing it renames every script on the next deploy, so no browser uses an old copy. It was changed on 2026-09-28 (#486) and on 2026-12-30. **It does not rename stylesheets**: those are named after their own content
+- `streamhub:drop-entry-css-from-deps` — keeps the entry stylesheet and the entry script out of every deps list. Both are already in `<head>`. The build stops if Vite writes the list in another shape, or if the finished files still preload an entry
+- `streamhub:chunk-hash-salt` — a constant mixed into every chunk hash. Changing it renames every script. It was changed on 2026-09-28 (#486) and on 2026-12-30
+- `streamhub:css-name-tag` — a tag behind the content hash of every stylesheet: `profile.COYe358Z-r20261230.css`. Stylesheets are named after their own content, so the salt alone leaves their names as they were
+
+Both values come from one constant, `ASSET_NAMES`, so that neither is forgotten. A new value renames every script and every stylesheet on the next deploy, and no browser uses an old copy. Images keep their names
 
 **Tabs left open across a deploy** keep the old build in memory. `app/plugins/version-check.client.ts` fetches `/` after navigation, and when the tab regains focus, at most every 5 minutes. When the entry script differs from the one the tab loaded, `NewVersionBanner` offers "โหลดใหม่". The reload is not forced, so unsaved work is never lost. The first deploy that can show the banner is the one *after* the plugin shipped, because a tab needs the plugin in order to notice.
 
@@ -254,7 +257,7 @@ firebase hosting:rollback
 **Browser cache.** A rollback restores the headers of that release too:
 
 - **To a release with `no-cache` assets:** nothing more to do.
-- **To an older release, with `immutable` assets:** it works, but browsers can again keep a page under the name of a missing file. Change `streamhub:chunk-hash-salt` in [nuxt.config.ts](../../nuxt.config.ts) before the next release, and never release the same build again. The salt does not cover stylesheets (COD-GL08B-02, open): a browser that kept a page under a stylesheet's name shows that page without its styles until a hard reload.
+- **To an older release, with `immutable` assets:** it works, but browsers can again keep a page under the name of a missing file. Before the next release, set `ASSET_NAMES` in [nuxt.config.ts](../../nuxt.config.ts) to a value never used before, for example the date. That renames the scripts and the stylesheets. Never release the build from before the rollback again, and never go back to an old value: the names would be the ones a browser may hold a page under, and the route shows "500" or has no styles.
 - **A user who still sees a white page, "500" or a page without styles:** hard reload (Cmd+Shift+R, or Ctrl+Shift+R). `Clear-Site-Data: "cache"` did not help in Chrome.
 
 ## Environment Variables for Cloud Functions
