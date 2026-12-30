@@ -45,7 +45,7 @@
     "@nuxt/eslint": "^1.17.0",
     "@nuxt/ui": "^4.3.0",
     "@pinia/nuxt": "^0.11.3",
-    "@unhead/vue": "^2.1.2",
+    "@unhead/vue": "^2.1.13",
     "@vee-validate/zod": "^4.15.1",
     "@vueuse/core": "^14.4.0",
     "eslint": "^9.39.5",
@@ -58,7 +58,7 @@
     "resend": "^6.24.0",
     "typescript": "^5.9.3",
     "vee-validate": "^4.15.1",
-    "vue": "^3.5.41",
+    "vue": "^3.5.42",
     "vue-router": "^4.6.4",
     "zod": "^3.25.76"
   },
