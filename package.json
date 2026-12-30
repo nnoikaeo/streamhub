@@ -23,6 +23,7 @@
     "postinstall": "nuxt prepare",
     "test": "vitest run",
     "test:watch": "vitest",
+    "emulators:download": "firebase setup:emulators:firestore",
     "test:emulator": "vitest run --config vitest.emulator.config.ts",
     "test:rules": "firebase emulators:exec --only firestore --config firebase.emulator.json --project demo-streamhub 'vitest run --config vitest.rules.config.ts'",
     "audit:orphans": "tsx scripts/audit-orphans.mjs",
