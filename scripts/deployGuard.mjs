@@ -70,7 +70,7 @@ function checkSource() {
   need(/^[0-9a-f]{40}$/.test(sha) && ref === 'refs/heads/main', 'SOURCE_RUN')
   need(/^https:\/\/[\w.-]+$/.test(server) && /^[\w.-]+\/[\w.-]+$/.test(repository), 'SOURCE_RUN')
   need(git('SOURCE_CHECKOUT', 'rev-parse', '--verify', 'HEAD^{commit}') === `${sha}\n`, 'SOURCE_CHECKOUT')
-  git('SOURCE_CHANGED', 'diff', '--quiet', 'HEAD', '--', '.firebaserc', 'firebase.json', 'scripts', '.github')
+  git('SOURCE_CHANGED', 'diff', '--quiet', 'HEAD', '--', '.firebaserc', 'firebase.json', 'package.json', 'package-lock.json', '.nvmrc', 'scripts', '.github')
   // Asked of GitHub each time: a local ref only says where main was at checkout
   const answer = git('SOURCE_REMOTE', 'ls-remote', '--exit-code', `${server}/${repository}`, 'refs/heads/main')
   const main = answer.match(/^([0-9a-f]{40})\trefs\/heads\/main\n$/)?.[1]

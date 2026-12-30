@@ -86,3 +86,21 @@ jobs:
           NUXT_PUBLIC_USE_FIRESTORE: 'true'
           NUXT_PUBLIC_USE_JSON_MOCK: 'false'
         run: npm run build
+
+      # What deploy.yml does with this build, up to where it would need a credential.
+      # Otherwise a lockfile that cannot serve the function shows up on main
+      - name: Install the packages of the function
+        run: |
+          set -euo pipefail
+          # A page without real settings, never deployed: the output has to be complete
+          NUXT_PUBLIC_FIREBASE_API_KEY=placeholder node scripts/generate-spa-index.mjs
+          BUILT=$(node scripts/deployOutput.mjs built)
+          PREPARED=$(node scripts/functionsPackage.mjs prepare)
+          cd .output/server
+          rm -rf ./node_modules
+          npm ci
+          cd ../..
+          node scripts/prepare-firebase-deploy.mjs
+          node scripts/functionsPackage.mjs check "$PREPARED"
+          UPLOAD=$(node scripts/deployOutput.mjs prepared "$BUILT")
+          node scripts/deployOutput.mjs upload "$UPLOAD"

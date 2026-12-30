@@ -85,30 +85,58 @@ jobs:
           NUXT_PUBLIC_USE_JSON_MOCK: 'false'
         run: node scripts/generate-spa-index.mjs
 
-      - name: Prepare Cloud Function package.json
+      # From here on only the files that deployOutput.mjs names may appear or change
+      - name: Record the built files
+        id: built
         run: |
-          node -e "
-            const fs = require('fs');
-            const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
-            const deps = pkg.dependencies || {};
-            const removed = [];
-            Object.keys(deps).forEach(k => {
-              if (k === 'sharp' || k.startsWith('@img/') || deps[k].startsWith('file:')) {
-                removed.push(k);
-                delete deps[k];
-              }
-            });
-            pkg.dependencies = deps;
-            fs.writeFileSync('package.json', JSON.stringify(pkg, null, 2));
-            console.log('Removed:', removed.join(', '));
-          "
-          echo "ignore-scripts=true" > .npmrc
-          rm -rf node_modules
-          npm install
-        working-directory: .output/server
+          set -euo pipefail
+          BUILT_SHA256=$(node scripts/deployOutput.mjs built)
+          echo "sha256=$BUILT_SHA256" >> "$GITHUB_OUTPUT"
+
+      # Every package in the upload comes from package-lock.json of this commit, with its hash.
+      # The lockfile goes up too. That Google's build installs from it is expected, not verified.
+      - name: Prepare Cloud Function packages
+        id: packages
+        run: |
+          set -euo pipefail
+          PACKAGES_SHA256=$(node scripts/functionsPackage.mjs prepare)
+          echo "sha256=$PACKAGES_SHA256" >> "$GITHUB_OUTPUT"
+          cd .output/server
+          rm -rf ./node_modules
+          npm ci
 
       - name: Prepare functions.yaml (secrets + config)
         run: node scripts/prepare-firebase-deploy.mjs
+
+      # After the last step that writes into .output/server
+      - name: Check the packages of the function
+        env:
+          PREPARED: ${{ steps.packages.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          PACKAGES_SHA256=$(node scripts/functionsPackage.mjs check "$PREPARED")
+          {
+            echo
+            echo "Function packages (package.json and package-lock.json): \`$PACKAGES_SHA256\`"
+            echo
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # The code and the pages are still the ones of the build
+      - name: Check the files to upload
+        id: upload
+        env:
+          BUILT: ${{ steps.built.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          UPLOAD_SHA256=$(node scripts/deployOutput.mjs prepared "$BUILT")
+          echo "sha256=$UPLOAD_SHA256" >> "$GITHUB_OUTPUT"
+          {
+            echo
+            echo "Built files: \`$BUILT\`"
+            echo
+            echo "Uploaded files (Hosting and Functions source): \`$UPLOAD_SHA256\`"
+            echo
+          } >> "$GITHUB_STEP_SUMMARY"
 
       # The first look, before any deploy credential is there. The deploy step
       # looks again: main can move while a run waits, builds or is rerun.
@@ -141,6 +169,14 @@ jobs:
             echo "| Firebase CLI | \`$CLI\` |"
             echo "| Run | $GITHUB_RUN_ID, attempt $GITHUB_RUN_ATTEMPT, $GITHUB_EVENT_NAME |"
           } >> "$GITHUB_STEP_SUMMARY"
+
+      # The last step without a credential: nothing was written since the check
+      - name: Check the upload again
+        env:
+          UPLOAD: ${{ steps.upload.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          node scripts/deployOutput.mjs upload "$UPLOAD"
 
       - name: Deploy to Firebase (Hosting + Functions)
         id: deploy

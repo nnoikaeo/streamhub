@@ -6,7 +6,7 @@
  * This script removes those packages and creates the files needed for
  * Firebase CLI to discover and deploy the Cloud Function correctly.
  *
- * Run automatically via `npm run deploy` (predeploy hook).
+ * Runs between `functionsPackage.mjs prepare` and `check`, in CI. A new file it writes has to be named in deployOutput.mjs.
  * Can also be run manually: `node scripts/prepare-firebase-deploy.mjs`
  */
 
@@ -48,7 +48,7 @@ if (removed > 0) {
 }
 
 // 3. Create .gcloudignore to exclude local node_modules from Cloud Build upload
-//    Cloud Build will run a clean npm install on Linux instead.
+//    Google installs from the uploaded package-lock.json instead (docs/REFERENCE/functions-package.md).
 const gcloudignorePath = resolve(serverDir, '.gcloudignore')
 writeFileSync(gcloudignorePath, 'node_modules/\n')
 console.log('✅ Created .output/server/.gcloudignore (excludes node_modules from upload)')

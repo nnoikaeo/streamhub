@@ -266,8 +266,8 @@ describe('CR-576-02: only the newest commit of main is deployed', () => {
     refused(env)
   })
 
-  it('S10: files that decide the target were changed after the checkout', () => {
-    box.write('firebase.json', readFileSync(join(box.repo, 'firebase.json'), 'utf8') + '\n')
+  it.each(['firebase.json', 'package.json', 'package-lock.json', '.nvmrc'])('S10: %s, which decides the target or the packages, was changed after the checkout', (name) => {
+    box.write(name, readFileSync(join(box.repo, name), 'utf8') + '\n')
     refused()
   })
 
