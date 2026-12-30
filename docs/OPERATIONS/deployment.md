@@ -179,7 +179,7 @@ The job was not acquired by Runner of type hosted even after multiple attempts
    ```
 
 **อย่า deploy มือแทน** ถ้าการเปลี่ยนแปลงแตะฝั่ง server — `scripts/deploy-hosting.sh` ส่งแค่
-hosting และ functions build บนแมคไม่ได้ (`sharp` ผิด architecture) ⇒ จะได้ hosting กับ functions
+hosting และ functions deploy จากเครื่องไม่ได้ (build และตรวจ package บน CI เท่านั้น) ⇒ จะได้ hosting กับ functions
 คนละรุ่น ซึ่งแย่กว่ารอ
 
 **เกิดขึ้นจริง 2026-08-26:** push `584ec03` เวลา 15:20 UTC ตกอยู่กลาง incident

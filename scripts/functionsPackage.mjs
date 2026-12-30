@@ -42,8 +42,9 @@ const isObject = v => typeof v === 'object' && v !== null && !Array.isArray(v)
 const EXACT = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
 const SHA512 = /^sha512-[A-Za-z0-9+/]{86}==$/
 /**
- * Not listed by itself, as before: what Nitro traced for the machine that builds. `ipx` still brings `sharp`, for every
- * platform. prepare-firebase-deploy.mjs takes the same platform names out, so they may not be there after `prepare`
+ * Not listed by itself, as before: what Nitro traced for the machine that builds. Nothing brings `sharp` since
+ * `@nuxt/image` was removed; the names stay here for any package that brings it back.
+ * prepare-firebase-deploy.mjs takes the same platform names out, so they may not be there after `prepare`
  */
 const isLeftOut = (name, version) => name === 'sharp' || name.startsWith('@img/') || /darwin|linux|win32|freebsd/.test(name) || String(version).startsWith('file:')
 /** Any other field could install or run something: `scripts`, other kinds of dependencies, `packageManager` */
