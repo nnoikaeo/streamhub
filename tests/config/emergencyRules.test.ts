@@ -86,7 +86,8 @@ describe('no normal deploy can pick them', () => {
     const scripts = readdirSync(join(ROOT, 'scripts'), { recursive: true, withFileTypes: true }).filter(e => e.isFile()).map(e => relative(ROOT, join(e.parentPath, e.name)))
     const naming = scripts.filter(path => NAMED.test(read(path).toString()))
     expect(naming.length).toBeGreaterThan(0)
-    expect(naming.filter(path => !/^scripts\/rules(Verify|Evidence)\//.test(path))).toEqual([])
+    // rulesContainment only weighs the evidence of a deploy; its own tests show that it starts nothing
+    expect(naming.filter(path => !/^scripts\/rules(Verify|Evidence|Containment)\//.test(path))).toEqual([])
     for (const dir of ['app', 'server', 'shared', 'public']) {
       const files = readdirSync(join(ROOT, dir), { recursive: true, withFileTypes: true }).filter(e => e.isFile() && /\.(ts|vue|mjs|js|json|html)$/.test(e.name))
       expect(files.filter(e => NAMED.test(readFileSync(join(e.parentPath, e.name), 'utf8'))).map(e => e.name)).toEqual([])
