@@ -1,7 +1,7 @@
 // https://nuxt.com/docs/api/configuration/nuxt-config
 import { readFileSync } from 'fs'
 import { fileURLToPath } from 'url'
-import { dropEntryCssFromDeps } from './scripts/build/entryCssDeps'
+import { checkBuiltAssets, dropEntryFromDeps, tagCssNames } from './scripts/build/entryCssDeps'
 
 // Read at build time, not runtime. `process.env.npm_package_version` is only set
 // when npm starts the process, and the deployed Cloud Function is started by the
@@ -9,6 +9,15 @@ import { dropEntryCssFromDeps } from './scripts/build/entryCssDeps'
 const appVersion = JSON.parse(
   readFileSync(fileURLToPath(new URL('./package.json', import.meta.url)), 'utf8'),
 ).version as string
+
+// Part of the name of every script and every stylesheet. A new value renames
+// all of them on the next release, so no browser uses a copy it already has.
+// Change it only for that: always for the first release after a rollback to a
+// version that served assets as `immutable` (docs/OPERATIONS/deployment.md §
+// Rollback). One value for both, so that neither is forgotten.
+const ASSET_NAMES = '2026-12-30'
+const JS_SALT = `asset-cache-rollback-${ASSET_NAMES}`
+const CSS_TAG = `r${ASSET_NAMES.replaceAll('-', '')}`
 
 export default defineNuxtConfig({
   compatibilityDate: '2025-01-20',
@@ -157,6 +166,12 @@ export default defineNuxtConfig({
         // `build.modulePreload.resolveDependencies` looked like the place for
         // this but never saw the CSS entry, so it is replaced here instead,
         // after Vite has written the lists (scripts/build/entryCssDeps.ts).
+        //
+        // The entry script goes the same way (COD-GL07B-02). A cached chunk
+        // that listed an old entry asked for a file the new release no longer
+        // had, Hosting answered with index.html, and the browser kept that
+        // page under the script's name. After a rollback to the release that
+        // needs the script, the app was a white page.
         name: 'streamhub:drop-entry-css-from-deps',
         apply: 'build',
         enforce: 'post',
@@ -164,21 +179,36 @@ export default defineNuxtConfig({
           // Vite fills the lists in its own generateBundle; run after it.
           order: 'post',
           handler(_options, bundle) {
-            for (const file of Object.values(bundle)) {
-              if (file.type === 'chunk') file.code = dropEntryCssFromDeps(file.code, file.fileName)
-            }
+            const chunks = Object.values(bundle).filter(file => file.type === 'chunk')
+            const entries = chunks.filter(chunk => chunk.isEntry).map(chunk => chunk.fileName)
+            for (const chunk of chunks) chunk.code = dropEntryFromDeps(chunk.code, chunk.fileName, entries)
+            // Stops the build, in CI too, instead of shipping files that break a rollback
+            const problems = this.environment.config.consumer === 'client' ? checkBuiltAssets(Object.values(bundle), CSS_TAG) : []
+            if (problems.length) this.error(problems.join('\n'))
           },
         },
       },
       {
-        // One-time rename of every chunk, so browsers that already cached a
-        // chunk carrying an old entry.*.css in its deps list fetch a fresh
-        // one. The plugin above stops new stale lists from forming; this
-        // clears the ones already out there. Change the value only to force
-        // another rename.
+        // One-time rename of every script, so browsers that already cached a
+        // chunk with an old entry in its deps list, or a page kept under a
+        // script's name, fetch a fresh one. The plugin above and the
+        // `no-cache` in firebase.json stop new ones from forming; this clears
+        // the ones already out there. ASSET_NAMES at the top says when to
+        // change it.
         name: 'streamhub:chunk-hash-salt',
         apply: 'build',
-        augmentChunkHash: () => 'stale-entry-css-2026-09-28',
+        augmentChunkHash: () => JS_SALT,
+      },
+      {
+        // The same for stylesheets, which the salt cannot rename: they are
+        // named after their own content (COD-GL08B-02). A browser that kept a
+        // page under a stylesheet's name showed that route without its styles.
+        // Nuxt still names the file; images and fonts keep their names.
+        name: 'streamhub:css-name-tag',
+        apply: 'build',
+        outputOptions: options => options.assetFileNames
+          ? { ...options, assetFileNames: tagCssNames(options.assetFileNames, CSS_TAG) }
+          : null,
       },
     ],
     esbuild: {
