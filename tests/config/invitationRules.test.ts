@@ -48,4 +48,13 @@ describe('firestore.rules — invitations', () => {
     expect(block).toMatch(/allow read:\s*if isAdmin\(\)\s*\|\|/)
     expect(block).toMatch(/resource\.data\.email == request\.auth\.token\.email/)
   })
+
+  it('takes the address of a token only when it is verified, in the emergency rules too', () => {
+    const er1 = readFileSync(resolve(__dirname, '../../rules/emergency/er-1.rules'), 'utf8').replace(/\/\/.*$/gm, '')
+    for (const source of [rules.replace(/\/\/.*$/gm, ''), er1]) {
+      const uses = source.split('\n').filter(l => /request\.auth\.token\.email\b/.test(l))
+      expect(uses).toHaveLength(1)
+      expect(uses[0]).toContain('request.auth.token.email_verified == true && resource.data.email == request.auth.token.email')
+    }
+  })
 })

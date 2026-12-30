@@ -200,7 +200,7 @@ const MUTANTS: [string, string, string, string?][] = [
   ...SIX.map((c): [string, string, string, string] => [`${c}: list asks for a sign-in only`, 'allow read: if isActive();', 'allow get: if isActive();\n      allow list: if isSignedIn();', c]),
   ...SIX.map((c): [string, string, string, string] => [`${c}: users no longer read it`, 'allow read: if isActive();', 'allow read: if isAdminOrMod();', c]),
   ['one\'s own profile asks for an active one, so nobody finds out', 'isSignedIn() && (request.auth.uid == uid', 'isActive() && (request.auth.uid == uid', 'users'],
-  ['one\'s own invitation asks for an active profile', '(isSignedIn() && resource', '(isActive() && resource', 'invitations'],
+  ['one\'s own invitation asks for an active profile', '(isSignedIn() && request', '(isActive() && request', 'invitations'],
 ]
 describe('broken on purpose', () => {
   it.each(MUTANTS)('noticed: %s', async (_name, from, to, block) => {

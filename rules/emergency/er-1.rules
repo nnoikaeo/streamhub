@@ -105,7 +105,7 @@ service cloud.firestore {
 
     match /invitations/{inviteId} {
       allow read: if isActiveAdmin() ||
-        (isActive() && resource.data.email == request.auth.token.email);
+        (isActive() && request.auth.token.email_verified == true && resource.data.email == request.auth.token.email);
       allow write: if false;
     }
 

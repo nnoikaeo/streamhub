@@ -28,6 +28,8 @@ The expected answers in [emergencyProbes.ts](../../tests/rules/emergencyProbes.t
 | ER-REQ-10 | ER-1: the queries the app sends keep working for active accounts, by role |
 | ER-REQ-11 | No configuration, script or workflow picks an emergency file by itself, and the rules tools tell the three variants apart |
 
+Both files show an account the invitation to its own address only when the token says that the address is verified. ER-1 has to ask for it because `R-new` does: otherwise it would be the wider one.
+
 Since `R-new` asks for an active profile itself, ER-1 is narrower in two things only: an account without an active profile does not read its own invitation, and a `users` list filtered to oneself is refused to everybody but staff. The app sends neither. While production still has an older `R-new`, the difference is larger: there an account that is not active loses everything but its own profile.
 
 ## What rules cannot do
