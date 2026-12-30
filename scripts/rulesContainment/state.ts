@@ -73,9 +73,20 @@ export function weigh({ targets: t }: Pick<World, 'targets'>, c: Check, s: ApiSt
 
 const observedIn = (r: RoundRecord): Observed[] => [...r.readings,
   ...r.checks.flatMap(c => c.check === 'traffic' && c.result === 'passed' && c.finishedAt !== null ? [{ id: c.id, readAt: c.finishedAt, traffic: [{ revision: c.revision, percent: 100 }], held: [], trafficOnly: true as const }] : [])]
-/** A held account that was seen off and then on again, up to and including `x`. Turning it off again does not undo that */
-const cameOn = (r: RoundRecord, x: Seen) => x.held.some(h => h.state === 'enabled'
-  && r.readings.some(y => at(y.readAt) < at(x.readAt) && y.held.some(g => g.account === h.account && g.state === 'disabled')))
+/**
+ * Every account by its own clock. A reading only collects what was read of the accounts, at one time or
+ * at several and before the reading itself, so the time of the reading says nothing about their order.
+ */
+const accountsIn = (r: RoundRecord) => r.readings.flatMap(x => x.held.map(h => ({ account: h.account, state: h.state, t: at(h.readAt), reading: x.id })))
+type Account = ReturnType<typeof accountsIn>[number]
+/** On, after it was seen off. Turning it off again does not undo that */
+const cameOn = (accounts: readonly Account[], h: Account) => h.state === 'enabled'
+  && accounts.some(g => g.account === h.account && g.state === 'disabled' && g.t < h.t)
+/** One account read both off and on at one moment: no order, so nothing may depend on one */
+export const accountsAmbiguous = (r: RoundRecord): boolean => {
+  const accounts = accountsIn(r)
+  return accounts.some(h => h.state === 'enabled' && accounts.some(g => g.account === h.account && g.state === 'disabled' && g.t === h.t))
+}
 /** The losses written down directly after `t`, nothing else in between, that name `id` */
 function namedNext(r: RoundRecord, id: string, t: bigint): boolean {
   for (const e of r.events) if (at(e.at) >= t) {
@@ -101,6 +112,7 @@ export function apiAt(w: World, until: bigint | null): Api {
   let api: Api = { state: 'unread', floor: at(w.approval.roundStartedAt) - 1n }
   const history: { since: bigint, api: Api }[] = []
   const observed = observedIn(r)
+  const accounts = accountsIn(r)
   /** Every check that did not pass, whether or not a reading points at it */
   let bad = r.checks.filter(c => c.result === 'failed' || c.result === 'unknown')
   /** One loss names one check. What hit at the same time waits here, and nothing else may be written down before each has its own */
@@ -134,7 +146,11 @@ export function apiAt(w: World, until: bigint | null): Api {
       const x = r.readings.find(y => y.id === e.ref) ?? stop('PROOF_WITHOUT_READING')
       const proven = at(x.readAt)
       // Nothing proven yet, and a held account was still on: the controls check that counts is one made after that
-      if (e.what === 'safe-proven') for (const y of r.readings) if (at(y.readAt) < proven && at(y.readAt) > api.floor && y.held.some(h => h.state === 'enabled')) api = { ...api, floor: at(y.readAt) }
+      if (e.what === 'safe-proven') {
+        for (const y of r.readings) if (at(y.readAt) < proven && at(y.readAt) > api.floor && y.held.some(h => h.state === 'enabled')) api = { ...api, floor: at(y.readAt) }
+        // Also when it was only collected later
+        for (const h of accounts) if (h.state === 'enabled' && h.t < proven && h.t > api.floor) api = { ...api, floor: h.t }
+      }
       if (proven > t || shows(w, x, api.floor) !== (e.what === 'close-proven' ? 'closed' : 'safe')) stop('PROOF_NOT_SHOWN')
       // The state holds from the reading, not from when it was written down: what was read in between counts too
       since = proven
@@ -148,7 +164,7 @@ export function apiAt(w: World, until: bigint | null): Api {
       if (e.what === 'safe-proven' && api.state === 'unread' && observed.some(y => at(y.readAt) < proven && !onOnly(y, targets.serving))) stop('MOVE_WITHOUT_OPERATION')
     }
     // An account came on while the API was closed. Closing the account again does not bring the way back
-    if (e.what === 'reopen-started' && r.readings.some(x => at(x.readAt) <= t && cameOn(r, x))) stop('ACCOUNT_REOPENED')
+    if (e.what === 'reopen-started' && accounts.some(h => h.t <= t && cameOn(accounts, h))) stop('ACCOUNT_REOPENED')
     if (e.what === 'close-started') closedBy = 'approved-operation'
     const ends = isLoss(e) || e.what === 'close-started' || e.what === 'reopen-started'
     api = {
@@ -159,21 +175,28 @@ export function apiAt(w: World, until: bigint | null): Api {
   }
   explain(until, null)
 
+  const stateAt = (t: bigint) => history.filter(k => k.since <= t).at(-1)?.api.state
   // Somebody read it differently and wrote no event down: the state above is not to be believed
   for (const x of observed) {
     const t = at(x.readAt)
     if (until !== null && t > until) continue
-    const s = history.filter(k => k.since <= t).at(-1)?.api.state
+    const s = stateAt(t)
     if ((s === 'closed' || s === 'safe') && !agrees(w, x, s)) stop('READING_UNEXPLAINED')
     // Traffic that left the closing revision without a reopening was moved by somebody, and a loss has to name what shows it
     const explained = (e: RoundEvent) => (isLoss(e) && showsLeft(w, observed, e.ref)) || e.what === 'reopen-started'
     if (s && !onClosing(w, x)
       && observed.some(y => at(y.readAt) < t && onClosing(w, y) && !r.events.some(e => explained(e) && at(e.at) >= at(y.readAt) && at(e.at) <= t))
       && !r.events.some(e => isLoss(e) && e.ref === x.id)) stop('READING_UNEXPLAINED')
-    // Before the first proof and while reopening nothing can be lost, but this is "found unsafe": a revision nobody approved, or a held account that came on
+    // Before the first proof and while reopening nothing can be lost, but this is "found unsafe": a revision nobody approved, or a held account that is on
     if ((!s || s === 'unread' || s === 'reopening')
-      && (x.traffic.some(p => p.percent > 0 && p.revision !== targets.serving && p.revision !== targets.closing) || cameOn(r, x) || (s === 'reopening' && x.held.some(h => h.state === 'enabled')))
+      && (x.traffic.some(p => p.percent > 0 && p.revision !== targets.serving && p.revision !== targets.closing) || (s === 'reopening' && x.held.some(h => h.state === 'enabled')))
       && !namedNext(r, x.id, t)) stop('READING_UNEXPLAINED')
+  }
+  // The same for each account at the moment it was read, however late that was collected
+  for (const h of accounts) {
+    if (h.state !== 'enabled' || (until !== null && h.t > until)) continue
+    const s = stateAt(h.t)
+    if ((s === 'safe' || s === 'reopening' || ((!s || s === 'unread') && cameOn(accounts, h))) && !namedNext(r, h.reading, h.t)) stop('READING_UNEXPLAINED')
   }
   return api
 }

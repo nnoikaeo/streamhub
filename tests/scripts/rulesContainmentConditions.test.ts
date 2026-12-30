@@ -124,7 +124,7 @@ describe('times that meet', () => {
     ['it began and ended at one moment', FULL, { record: { ...SAFE, checks: [check('C1', '08:50:00', '08:50:00', 'passed')] } }],
     ['it ended as the API was read', FULL, { record: { ...SAFE, checks: [check('C1', '08:40:00', '09:04:00', 'passed')] } }],
     ['the held accounts were read with the API', FULL, firstSafe({ held: held('09:04:00') })],
-    ['the held accounts were read after it', 'PROOF_NOT_SHOWN', firstSafe({ held: held('09:04:30') })],
+    ['the held accounts were read after it', 'ACCOUNT_TIMES_INVALID', firstSafe({ held: held('09:04:30') })],
     ['the held accounts were read as the rules were settled', 'API_NOT_READ_AFTER_DEPLOY', { record: { ...SAFE, readings: [SAFE.readings[0]!, safe('R2', '10:14:00', '10:12:00')] } }],
     ['written down as it was read', FULL, { record: { ...SAFE, events: [event('09:04:00', 'safe-proven', 'R1')] } }],
     ['read as the deploy began', 'API_EVIDENCE_MISSING', closedAnd([closed('R3', '10:01:00')], [], { apiBefore: 'R3' })],

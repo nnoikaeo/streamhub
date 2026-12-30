@@ -54,6 +54,7 @@ An operation and its approval have to match: `deploy ER-2` needs `rules:ER-2:ful
 - **Safe**: the approved serving revision has all the traffic, a `controls` check of that very revision passed in this round, and every held account was read as `disabled`.
 - **Proof is a reading.** An event such as `close-proven` names the reading that shows it. A command that succeeded proves nothing.
 - **Order decides.** A loss (`evidence-lost`, `found-unsafe`), a closing and a reopening end all earlier evidence. A later good reading does not undo a loss: closing with an approval of its own and reading it again does. Two events at the same time are refused.
+- **An account has its own clock.** A reading collects what was read of the accounts earlier, so the time of the reading does not say which came first. What counts is `held[].readAt`. An account that was off and then on is a stop when the API is opened again (`ACCOUNT_REOPENED`), also when it was turned off once more. An account time after its reading is a stop (`ACCOUNT_TIMES_INVALID`). The same account read both off and on at one moment has no order, and that is a stop of its own (`ACCOUNT_ORDER_AMBIGUOUS`).
 - **After a loss** the API has to be closed when a closing revision is ready. When none is, or closing failed, the round stays partial.
 - **Every check that did not pass counts**, also when no reading points at it. Each one that hits what is relied on needs a loss event of its own that names it.
 - **A reading that says otherwise** and has no event to explain it is a stop.

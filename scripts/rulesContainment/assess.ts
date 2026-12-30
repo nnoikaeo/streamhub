@@ -9,7 +9,7 @@ import { createHash } from 'node:crypto'
 import { parseRunApproval, parseRunRecord } from '../rulesEvidence/inputs'
 import { EXIT, LIMITS, OPERATIONS, SCHEMA, STEP, Stop, stop, TRAFFIC, type Scope } from './contract'
 import { at, isMove, readPaper, type Round, type RoundEvent, type Server } from './inputs'
-import { ages, apiAt, isLoss, shows, weigh, type Api, type World } from './state'
+import { accountsAmbiguous, ages, apiAt, isLoss, shows, weigh, type Api, type World } from './state'
 
 export const sha256 = (s: string | Buffer) => createHash('sha256').update(s).digest('hex')
 
@@ -70,6 +70,9 @@ export const IDENTITY: readonly Guard<Facts>[] = [
   ['EVIDENCE_OF_ANOTHER_SERVER', f => [...f.record.readings, ...f.record.checks, f.approvals].every(x => sameServer(x, f.targets))],
   ['EVIDENCE_FROM_THE_FUTURE', f => [...times(f), ...f.record.usedApprovals.map(u => at(u.usedAt)), f.settled].every(t => t <= f.input.now)],
   ['CHECK_TIMES_INVALID', f => f.record.checks.every(c => c.finishedAt === null || at(c.startedAt) <= at(c.finishedAt))],
+  // A reading collects what was read of the accounts before it, never after
+  ['ACCOUNT_TIMES_INVALID', f => f.record.readings.every(x => x.held.every(h => at(h.readAt) <= at(x.readAt)))],
+  ['ACCOUNT_ORDER_AMBIGUOUS', f => !accountsAmbiguous(f.record)],
   // A pointer to nothing is not "nothing to say"
   ['REFERENCE_MISSING', ({ record: r }) => r.readings.every(x => x.controls === null || r.checks.some(c => c.id === x.controls))
     && r.events.every(e => e.ref === null || !isLoss(e) || [...r.checks, ...r.readings].some(x => x.id === e.ref))
