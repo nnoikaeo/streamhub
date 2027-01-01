@@ -9,6 +9,8 @@
 
 Any other file, even one, is a refusal. Listing it in the statement does not allow it.
 
+The build itself has a check of its own ([serverRoutes.ts](../../scripts/build/serverRoutes.ts)). It knows two sets of middleware: the three of every release, and for RC-3 the same three behind `00.closed.ts`. The closing file is accepted only in that place and with the content whose hash is in `CLOSING_MIDDLEWARE`; no flag or variable selects it. So a changed closing file needs a review and a new hash **in the release**, before the candidate is made from it. The build does not know what it is for: that a closing file is not in a normal release is checked before the release, by looking for the file and with `candidate:artifact`.
+
 > **Status: development only.** No final candidate exists. A real one can only be made when the release commit is frozen, and it stops being valid when that commit changes. A candidate is a Draft PR marked DO NOT MERGE and never enters `develop`.
 
 ## Usage

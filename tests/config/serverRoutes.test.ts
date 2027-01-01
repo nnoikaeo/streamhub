@@ -5,11 +5,13 @@
  */
 
 import { describe, it, expect } from 'vitest'
+import { createHash } from 'node:crypto'
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import {
-  BUILT_MIDDLEWARE, BUILT_ROUTES, checkBuiltRoutes, checkFrameworkOptions, checkRouteRules, checkSources, countBuiltPlugins, readBuiltHandlers,
+  BUILT_MIDDLEWARE, BUILT_ROUTES, CLOSING_MIDDLEWARE, checkBuiltRoutes, checkClosing, checkFrameworkOptions, checkRouteRules, checkSources, countBuiltPlugins, knownMiddleware, readBuiltHandlers,
 } from '../../scripts/build/serverRoutes'
+import { CLOSING_FILE, CLOSING_MARK } from '../../scripts/releaseCandidate/contract'
 import { isProtectedRoute, isPublicRoute } from '../../server/utils/authRoutes'
 
 const ROOT = join(import.meta.dirname, '../..')
@@ -84,6 +86,83 @@ describe('what stands behind the middleware and the plugins', () => {
   })
 })
 
+describe('a build that closes the server API (RC-3)', () => {
+  const root = '/any/where'
+  const at = (file: string) => `${root}/${file}`
+  const three = BUILT_MIDDLEWARE.map(at)
+  const closed = [at(CLOSING_MIDDLEWARE.file), ...three]
+  const verdict = (files: string[]) => checkSources('Middleware', files, knownMiddleware(files, root).files, root)
+
+  it('is the file the candidate check knows', () => {
+    expect([CLOSING_MIDDLEWARE.file, CLOSING_MIDDLEWARE.mark]).toEqual([CLOSING_FILE, CLOSING_MARK])
+  })
+
+  it('knows two sets and no third', () => {
+    expect(knownMiddleware(three, root)).toEqual({ closing: false, files: BUILT_MIDDLEWARE })
+    expect(knownMiddleware(closed, root)).toEqual({ closing: true, files: [CLOSING_MIDDLEWARE.file, ...BUILT_MIDDLEWARE] })
+    expect(verdict(three)).toEqual([])
+    expect(verdict(closed)).toEqual([])
+  })
+
+  it.each<[string, string[]]>([
+    ['an unknown one in front', [at('server/middleware/00.other.ts'), ...three]],
+    ['an unknown one next to the closing one', [...closed, at('server/middleware/x.ts')]],
+    ['an unknown one in place of a known one', [...closed.slice(0, 3), at('server/middleware/x.ts')]],
+    ['the closing one twice', [closed[0]!, ...closed]],
+    ['a known one twice', [...closed, three[2]!]],
+    ['a known one missing', closed.slice(0, 3)],
+    ['the closing one alone', closed.slice(0, 1)],
+    ['the closing one second', [three[0]!, closed[0]!, three[1]!, three[2]!]],
+    ['the closing one last', [...three, closed[0]!]],
+    ['the three in another order', [closed[0]!, three[1]!, three[0]!, three[2]!]],
+    ['a closing file of a package', [at('node_modules/x/server/middleware/00.closed.ts'), ...three]],
+    ['a closing file outside the project', ['/else/where/server/middleware/00.closed.ts', ...three]],
+    ['a middleware of a package under a known name', [at(`node_modules/x/${BUILT_MIDDLEWARE[0]}`), ...three.slice(1)]],
+    ['another name for the closing file', [at('server/middleware/00.Closed.ts'), ...three]],
+    ['none', []],
+  ])('refuses %s', (_what, files) => {
+    expect(verdict(files)).toHaveLength(1)
+  })
+
+  it('counts the middleware of the built server for its own set', () => {
+    const four = [line('', 'ANY', true), ...good]
+    expect(checkBuiltRoutes(readBuiltHandlers(server(four)), needsToken, 4)).toEqual([])
+    expect(checkBuiltRoutes(readBuiltHandlers(server(good)), needsToken, 4)).toHaveLength(1)
+    expect(checkBuiltRoutes(readBuiltHandlers(server(four)), needsToken)).toHaveLength(1)
+  })
+
+  describe('what the built server runs first', () => {
+    const source = 'export default closing\n'
+    const reviewed = createHash('sha256').update(source).digest('hex')
+    const handler = (name: string, body: string) => `\nconst ${name} = defineEventHandler((event) => {\n  ${body}\n});\n`
+    const list = (names: string[]) => `\nconst handlers = [\n${names.map(n => `  { route: '', handler: ${n}, lazy: false, middleware: true, method: undefined }`).join(',\n')}\n];\n`
+    const answer = 'return { code: "SERVER_CLOSED" };'
+    const built = handler('_a', answer) + handler('_b', 'return;') + list(['_a', '_b'])
+
+    it('is the closing one, in the reviewed version', () => {
+      expect(checkClosing(built, source, reviewed)).toEqual([])
+      expect(checkClosing(built, `${source}\n`, reviewed)).toEqual([expect.stringContaining('not the version that was reviewed')])
+      // Without a hash of its own the real one counts
+      expect(checkClosing(built, source)).toHaveLength(1)
+    })
+
+    it.each([
+      ['another one first', handler('_a', answer) + handler('_b', 'return;') + list(['_b', '_a'])],
+      ['a first one that does not close', handler('_a', 'return;') + handler('_b', answer) + list(['_a', '_b'])],
+      ['no closing answer at all', handler('_a', 'return;') + list(['_a'])],
+      ['a second closing answer', built + handler('_c', answer)],
+      ['a first one that is not there', handler('_b', answer) + list(['_a'])],
+    ])('refuses %s', (_what, code) => {
+      expect(checkClosing(code, source, reviewed)).toEqual([expect.stringContaining('not what the built server runs first')])
+    })
+
+    it('and an open server has no closing answer in it', () => {
+      expect(checkClosing(handler('_a', 'return;') + list(['_a']), null)).toEqual([])
+      expect(checkClosing(built, null)).toHaveLength(1)
+    })
+  })
+})
+
 describe('the settings the security review relies on', () => {
   const fine = { ssr: false, runtimeCompiler: false, componentIslands: false, iconProvider: 'none', iconFallback: false }
 
@@ -115,7 +194,7 @@ describe('the app', () => {
   const files = ['app', 'server', 'shared'].flatMap(dir => (readdirSync(join(ROOT, dir), { recursive: true }) as string[]).map(f => join(dir, f)))
 
   it('runs the checks in the build', () => {
-    for (const call of ['checkBuiltRoutes(readBuiltHandlers(', 'checkSources(\'Middleware\'', 'checkSources(\'Plugins\'', 'checkRouteRules(nitro.options.routeRules)', 'countBuiltPlugins(', 'checkFrameworkOptions({']) {
+    for (const call of ['checkBuiltRoutes(readBuiltHandlers(', 'checkSources(\'Middleware\'', 'checkSources(\'Plugins\'', 'checkRouteRules(nitro.options.routeRules)', 'countBuiltPlugins(', 'checkFrameworkOptions({', 'knownMiddleware(', 'checkClosing(']) {
       expect(config.split(call), call).toHaveLength(2)
     }
     expect(config).toContain('nitro.hooks.hook(\'compiled\'')
