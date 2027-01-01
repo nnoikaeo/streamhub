@@ -41,7 +41,7 @@ export const BUILT_ROUTES: Record<string, 'token' | 'open' | 'page'> = {
   'ANY /**': 'page',
 }
 
-/** A 404 outside dev, whatever answers below it (server/middleware/blockMockApi.ts) */
+/** For local development. Handled as a group, not classified one by one */
 const MOCK = '/api/mock/'
 
 /** Handlers that run before every route, in this order, and code that can add routes while the server starts */
