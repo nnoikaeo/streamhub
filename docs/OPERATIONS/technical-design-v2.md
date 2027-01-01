@@ -487,6 +487,17 @@ PR นี้ใช้ squash merge ตาม [workflow.md](../CONTRIBUTING/workf
 
 Route ใหม่ใต้ prefix ที่ป้องกันจะถูกตรวจเป็นค่าเริ่มต้น การยกเว้นระบุทั้ง method และ path [routeInventory.test.ts](../../tests/server/routeInventory.test.ts) เทียบทุกไฟล์กับตารางนี้
 
+Test ข้างบนอ่านเฉพาะ `server/api` จึงไม่เห็น route ที่ framework หรือ module เพิ่มเอง ทุก production build รวมถึงใน CI จึงตรวจ server ที่ build เสร็จแล้วอีกชั้น ([serverRoutes.ts](../../scripts/build/serverRoutes.ts) เรียกจาก `hooks` ใน [nuxt.config.ts](../../nuxt.config.ts)) และ build ไม่ผ่านเมื่อ:
+
+- มี route หรือ method ที่ไม่อยู่ใน `BUILT_ROUTES`, รายการใดหายไปหรือซ้ำ หรือไม่ตรงกับรายชื่อ path ที่ auth middleware ใช้ นอกจาก 17 route นี้มีได้เพียง `/__nuxt_error` กับ `/**` ซึ่งตอบหน้าเปล่าของแอป ส่วน `/api/mock/**` มีไว้พัฒนาในเครื่องและนับเป็นกลุ่มเดียว
+- จำนวน ลำดับ หรือไฟล์ต้นทางของ middleware และ server plugin เปลี่ยน
+- `ssr`, `experimental.componentIslands` หรือ `vue.runtimeCompiler` ไม่เป็น `false`, `icon.provider` ไม่เป็น `none` หรือ `icon.fallbackToApi` ไม่เป็น `false`
+- route rule มีอย่างอื่นนอกจาก `cache: false` หรือ header `cache-control` ของ `/_nuxt/**` ที่ Nitro ใส่เอง (ไม่ตรวจค่าของ header)
+
+การตรวจนี้ดูรายการ route และการตั้งค่าตอน build ไม่ใช่การทดสอบพฤติกรรมตอนทำงาน
+
+`@nuxt/icon` (มากับ `@nuxt/ui`) ถูกปิดการดึง icon จากภายนอกและถอด route ออก เพราะไม่มีหน้าไหนใช้ ถ้าจะใช้ icon ของ module นี้ต้องทบทวนส่วนนี้ก่อน
+
 #### ผลของการตรวจ token
 
 | HTTP | `code` | ความหมาย |
