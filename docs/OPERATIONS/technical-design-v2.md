@@ -490,7 +490,7 @@ Route ใหม่ใต้ prefix ที่ป้องกันจะถูก
 Test ข้างบนอ่านเฉพาะ `server/api` จึงไม่เห็น route ที่ framework หรือ module เพิ่มเอง ทุก production build รวมถึงใน CI จึงตรวจ server ที่ build เสร็จแล้วอีกชั้น ([serverRoutes.ts](../../scripts/build/serverRoutes.ts) เรียกจาก `hooks` ใน [nuxt.config.ts](../../nuxt.config.ts)) และ build ไม่ผ่านเมื่อ:
 
 - มี route หรือ method ที่ไม่อยู่ใน `BUILT_ROUTES`, รายการใดหายไปหรือซ้ำ หรือไม่ตรงกับรายชื่อ path ที่ auth middleware ใช้ นอกจาก 17 route นี้มีได้เพียง `/__nuxt_error` กับ `/**` ซึ่งตอบหน้าเปล่าของแอป ส่วน `/api/mock/**` มีไว้พัฒนาในเครื่องและนับเป็นกลุ่มเดียว
-- จำนวน ลำดับ หรือไฟล์ต้นทางของ middleware และ server plugin เปลี่ยน
+- จำนวน ลำดับ หรือไฟล์ต้นทางของ middleware และ server plugin เปลี่ยน ข้อยกเว้นเดียวคือ rollback candidate RC-3 ที่มีไฟล์ปิด API ตาม hash ที่ตรึงไว้อยู่หน้าสามตัวเดิม ([release-candidates.md](../REFERENCE/release-candidates.md))
 - `ssr`, `experimental.componentIslands` หรือ `vue.runtimeCompiler` ไม่เป็น `false`, `icon.provider` ไม่เป็น `none` หรือ `icon.fallbackToApi` ไม่เป็น `false`
 - route rule มีอย่างอื่นนอกจาก `cache: false` หรือ header `cache-control` ของ `/_nuxt/**` ที่ Nitro ใส่เอง (ไม่ตรวจค่าของ header)
 

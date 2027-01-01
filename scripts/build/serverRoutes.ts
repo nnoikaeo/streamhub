@@ -9,6 +9,8 @@
  * included, and a problem stops the build (COD-GL08C-02).
  */
 
+import { createHash } from 'node:crypto'
+
 /**
  * Every route outside `/api/mock/`, and who may call it.
  *
@@ -48,9 +50,23 @@ const MOCK = '/api/mock/'
 export const BUILT_MIDDLEWARE = ['server/middleware/auth.ts', 'server/middleware/blockMockApi.ts', 'server/middleware/securityHeaders.ts']
 export const BUILT_PLUGINS = ['@nuxtjs/color-mode/dist/runtime/nitro-plugin', 'server/plugins/validateEnv.ts']
 
-export interface BuiltHandler { route: string, method: string, middleware: boolean }
+/**
+ * The only other set of middleware there is: a rollback candidate that closes
+ * the server API (RC-3, docs/REFERENCE/release-candidates.md) has this file in
+ * front of the three. It is known by its place and its content, so no setting
+ * turns a build into a closing one. Another version of the file needs a review
+ * and its hash here, in the release the candidate is made from.
+ */
+export const CLOSING_MIDDLEWARE = {
+  file: 'server/middleware/00.closed.ts',
+  sha256: '024f04959efc84d7ae440f3b17887c50f9289fcd3d0f31df273b3a73978748de',
+  /** Is in its answer, and nowhere in a server that is open */
+  mark: 'SERVER_CLOSED',
+}
 
-const LINE = /^\{ route: '([^'\\]*)', handler: [\w$]+, lazy: (?:true|false), middleware: (true|false), method: (?:"([a-z]+)"|undefined) \},?$/
+export interface BuiltHandler { route: string, method: string, middleware: boolean, handler: string }
+
+const LINE = /^\{ route: '([^'\\]*)', handler: ([\w$]+), lazy: (?:true|false), middleware: (true|false), method: (?:"([a-z]+)"|undefined) \},?$/
 
 /** The items of `const <name> = [ … ];`, one a line, as Nitro writes them. Anything else is an error, never an empty list */
 function builtList(code: string, name: string): string[] {
@@ -66,20 +82,49 @@ export function readBuiltHandlers(code: string): BuiltHandler[] {
   return builtList(code, 'handlers').map((line) => {
     const m = line.match(LINE)
     if (!m) throw new Error(`a handler of the built server cannot be read: ${line.slice(0, 120)}`)
-    return { route: m[1]!, method: (m[3] ?? 'any').toUpperCase(), middleware: m[2] === 'true' }
+    return { route: m[1]!, handler: m[2]!, method: (m[4] ?? 'any').toUpperCase(), middleware: m[3] === 'true' }
   })
 }
 
 export const countBuiltPlugins = (code: string): number => builtList(code, 'plugins').length
 
-/** @param needsToken what the auth middleware does with a path: `isProtectedRoute(path) && !isPublicRoute(path)` */
-export function checkBuiltRoutes(handlers: BuiltHandler[], needsToken: (path: string) => boolean): string[] {
+/** The middleware this build has to have: the three, or the three behind the closing one when the project has that file */
+export function knownMiddleware(files: string[], root: string): { closing: boolean, files: string[] } {
+  const closing = files.some(file => file.replaceAll('\\', '/') === `${root.replaceAll('\\', '/')}/${CLOSING_MIDDLEWARE.file}`)
+  return { closing, files: closing ? [CLOSING_MIDDLEWARE.file, ...BUILT_MIDDLEWARE] : BUILT_MIDDLEWARE }
+}
+
+/**
+ * Whether the built server is closed exactly when it should be.
+ *
+ * @param source the closing file of the project, or `null` in every other build
+ * @param reviewed the hash it has to have; only a test gives another one
+ */
+export function checkClosing(code: string, source: string | Uint8Array | null, reviewed = CLOSING_MIDDLEWARE.sha256): string[] {
+  const { file, mark } = CLOSING_MIDDLEWARE
+  if (source === null) return code.includes(mark) ? [`${mark} is in a server that has no ${file}`] : []
+  const problems: string[] = []
+  if (createHash('sha256').update(source).digest('hex') !== reviewed) problems.push(`${file}: not the version that was reviewed`)
+  // What the list of the built server runs first, not what its source file is called
+  const start = `\nconst ${readBuiltHandlers(code)[0]!.handler} = `
+  const parts = code.split(start)
+  if (parts.length !== 2 || !parts[1]!.split('\n});\n', 1)[0]!.includes(mark) || code.split(mark).length !== 2) {
+    problems.push(`${file}: not what the built server runs first`)
+  }
+  return problems
+}
+
+/**
+ * @param needsToken what the auth middleware does with a path: `isProtectedRoute(path) && !isPublicRoute(path)`
+ * @param middlewareCount how many middleware this build has to have
+ */
+export function checkBuiltRoutes(handlers: BuiltHandler[], needsToken: (path: string) => boolean, middlewareCount = BUILT_MIDDLEWARE.length): string[] {
   const problems: string[] = []
   const seen = new Set<string>()
 
   const middleware = handlers.filter(h => h.middleware)
-  if (middleware.length !== BUILT_MIDDLEWARE.length || middleware.some(h => h.route || h.method !== 'ANY')) {
-    problems.push(`${middleware.length} middleware handlers in the built server, not the ${BUILT_MIDDLEWARE.length} known ones that run for every path`)
+  if (middleware.length !== middlewareCount || middleware.some(h => h.route || h.method !== 'ANY')) {
+    problems.push(`${middleware.length} middleware handlers in the built server, not the ${middlewareCount} known ones that run for every path`)
   }
   if (handlers.slice(0, middleware.length).some(h => !h.middleware)) problems.push('a route comes before the middleware')
 
@@ -97,10 +142,16 @@ export function checkBuiltRoutes(handlers: BuiltHandler[], needsToken: (path: st
   return problems
 }
 
-/** Compares the source files behind the middleware or the plugins, by the end of their path */
-export function checkSources(what: string, files: string[], expected: string[]): string[] {
+/**
+ * Compares the source files behind the middleware or the plugins: by their place
+ * in the project when `root` is given, by the end of their path otherwise.
+ */
+export function checkSources(what: string, files: string[], expected: string[], root?: string): string[] {
   const plain = files.map(file => file.replaceAll('\\', '/'))
-  const same = plain.length === expected.length && plain.every((file, i) => file === expected[i] || file.endsWith(`/${expected[i]}`))
+  const isFile = (file: string, name: string) => root === undefined
+    ? file === name || file.endsWith(`/${name}`)
+    : file === `${root.replaceAll('\\', '/')}/${name}`
+  const same = plain.length === expected.length && plain.every((file, i) => isFile(file, expected[i]!))
   return same ? [] : [`${what} of the server: ${plain.join(', ') || 'none'} — expected ${expected.join(', ')}`]
 }
 

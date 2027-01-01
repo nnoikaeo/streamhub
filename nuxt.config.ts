@@ -4,7 +4,7 @@ import { join } from 'path'
 import { fileURLToPath } from 'url'
 import { checkBuiltAssets, dropEntryFromDeps, tagCssNames } from './scripts/build/entryCssDeps'
 import {
-  BUILT_MIDDLEWARE, BUILT_PLUGINS, checkBuiltRoutes, checkFrameworkOptions, checkRouteRules, checkSources, countBuiltPlugins, readBuiltHandlers,
+  BUILT_PLUGINS, CLOSING_MIDDLEWARE, checkBuiltRoutes, checkClosing, checkFrameworkOptions, checkRouteRules, checkSources, countBuiltPlugins, knownMiddleware, readBuiltHandlers,
 } from './scripts/build/serverRoutes'
 import { isProtectedRoute, isPublicRoute } from './server/utils/authRoutes'
 
@@ -120,15 +120,19 @@ export default defineNuxtConfig({
           .map(file => readFileSync(join(chunks, file), 'utf8')).filter(code => code.includes('\nconst handlers = ['))
         if (servers.length !== 1) throw new Error(`${servers.length} files of the built server list the routes, not one`)
         const code = servers[0]!
-        const middleware = [...nitro.scannedHandlers, ...nitro.options.handlers].filter(handler => handler.middleware)
+        const middleware = [...nitro.scannedHandlers, ...nitro.options.handlers].filter(handler => handler.middleware).map(handler => String(handler.handler))
+        const root = nitro.options.rootDir
+        const known = knownMiddleware(middleware, root)
         const problems = [
-          ...checkBuiltRoutes(readBuiltHandlers(code), path => isProtectedRoute(path) && !isPublicRoute(path)),
-          ...checkSources('Middleware', middleware.map(handler => String(handler.handler)), BUILT_MIDDLEWARE),
+          ...checkBuiltRoutes(readBuiltHandlers(code), path => isProtectedRoute(path) && !isPublicRoute(path), known.files.length),
+          ...checkSources('Middleware', middleware, known.files, root),
+          ...checkClosing(code, known.closing ? readFileSync(join(root, CLOSING_MIDDLEWARE.file)) : null),
           ...checkSources('Plugins', nitro.options.plugins, BUILT_PLUGINS),
           ...checkRouteRules(nitro.options.routeRules),
           ...(countBuiltPlugins(code) === BUILT_PLUGINS.length ? [] : ['the built server has another number of plugins']),
         ]
         if (problems.length) throw new Error(`Server route check:\n${problems.join('\n')}`)
+        if (known.closing) console.warn(`CLOSED SERVER: this build answers 503 to everything but GET /api/livez (${CLOSING_MIDDLEWARE.file})`)
       })
     },
   },
